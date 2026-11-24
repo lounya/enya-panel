@@ -1,0 +1,11 @@
+/target
+**/target
+node_modules/
+dist/
+build/
+*.log
+*.sqlite
+*.sqlite3
+.DS_Store
+.idea/
+.vscode/
