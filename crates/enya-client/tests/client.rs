@@ -1,10 +1,12 @@
 use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, Client, ClientError, ClientMessage,
-    RequestId, ServerMessage, read_message, resolve_daemon_path, write_message,
+    RequestId, ServerMessage, connect_or_spawn_with_daemon, read_message, resolve_daemon_path,
+    write_message,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -292,6 +294,89 @@ async fn request_timeout_is_api_timeout() {
     match client.call(ApiRequest::Status).await.unwrap_err() {
         ClientError::Api(error) => assert_eq!(error.code, ApiErrorCode::Timeout),
         other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn call_after_server_disconnect_is_protocol_error() {
+    let (_dir, path) = temp_socket();
+    let server = start_server(&path, |stream| async move {
+        let (mut reader, mut writer) = stream.into_split();
+        handshake(&mut reader, &mut writer).await;
+        let (_request_id, request) = next_request(&mut reader).await;
+        assert_eq!(request, ApiRequest::Status);
+    });
+
+    let client = Client::connect(&path).await.unwrap();
+    let result =
+        tokio::time::timeout(Duration::from_secs(1), client.call(ApiRequest::Status)).await;
+    match result {
+        Ok(Err(ClientError::Protocol(_))) => {}
+        Ok(other) => panic!("unexpected result: {other:?}"),
+        Err(_) => panic!("call did not fail within one second of the server disconnecting"),
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn handshake_eof_is_protocol_error() {
+    let (_dir, path) = temp_socket();
+    let server = start_server(&path, |stream| async move {
+        let (_reader, _writer) = stream.into_split();
+    });
+
+    match Client::connect(&path).await {
+        Err(ClientError::Protocol(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+        Ok(_) => panic!("connect unexpectedly succeeded"),
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn connect_or_spawn_uses_a_running_daemon() {
+    let (_dir, path) = temp_socket();
+    let server = start_server(&path, |stream| async move {
+        let (mut reader, mut writer) = stream.into_split();
+        handshake(&mut reader, &mut writer).await;
+        let (request_id, request) = next_request(&mut reader).await;
+        assert_eq!(request, ApiRequest::Status);
+        respond(&mut writer, request_id, ApiResponse::Ok).await;
+    });
+
+    let client = connect_or_spawn_with_daemon(&path, Some(Path::new("/nonexistent/enya-daemon")))
+        .await
+        .unwrap();
+    assert_eq!(
+        client.call(ApiRequest::Status).await.unwrap(),
+        ApiResponse::Ok
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn connect_or_spawn_missing_daemon_is_spawn_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("enya.sock");
+    match connect_or_spawn_with_daemon(&path, Some(Path::new("/nonexistent/enya-daemon"))).await {
+        Err(ClientError::Spawn(_)) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+        Ok(_) => panic!("connect unexpectedly succeeded"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn connect_or_spawn_deadline_is_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("enya.sock");
+    let script = dir.path().join("exit-daemon.sh");
+    std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    match connect_or_spawn_with_daemon(&path, Some(&script)).await {
+        Err(ClientError::Timeout) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+        Ok(_) => panic!("connect unexpectedly succeeded"),
     }
 }
 
