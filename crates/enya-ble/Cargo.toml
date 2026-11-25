@@ -6,5 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+btleplug.workspace = true
 enya-ble-api.workspace = true
+futures.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true

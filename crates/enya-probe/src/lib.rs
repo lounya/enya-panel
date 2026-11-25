@@ -1,14 +1,461 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+use clap::{Parser, Subcommand};
+use enya_ble::BtleplugTransport;
+use enya_ble_api::{
+    BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter,
+};
+use enya_core::{Command, CommandId, CommandParams, DeviceProfile, Event, ProfileStore};
+use enya_protocol::codec::nexg2::Nexg2Codec;
+use enya_protocol::command_map::nexg2::Nexg2CommandMap;
+use enya_protocol::command_map::{CommandMap, CommandMapError};
+use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
+use enya_protocol::frame::{DecodeError, FrameCodec};
+use enya_protocol::link::{LinkConfig, LinkHandle, LinkTask};
+use enya_protocol::plan::{CommandPlan, PlanError, PlanOutcome, PlanStep};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Debug, Parser)]
+#[command(name = "enya-probe", version, about = "Enya BLE protocol probe")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: CliCommand,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[derive(Debug, Subcommand)]
+pub enum CliCommand {
+    Scan {
+        #[arg(long, default_value_t = 3000)]
+        timeout_ms: u64,
+    },
+    Probe {
+        #[arg(long)]
+        name: String,
+    },
+    Info {
+        #[arg(long)]
+        name: String,
+    },
+    Get {
+        path: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        bank: Option<u8>,
+        #[arg(long)]
+        preset: Option<u8>,
+    },
+    Set {
+        path: String,
+        value: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        allow_destructive: bool,
+    },
+    Replay {
+        path: std::path::PathBuf,
+    },
+}
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+#[derive(Debug, thiserror::Error)]
+pub enum ProbeError {
+    #[error("profile not found: {0}")]
+    ProfileNotFound(String),
+    #[error("profile error: {0}")]
+    Profile(#[from] enya_core::ProfileError),
+    #[error("command map error: {0}")]
+    CommandMap(#[from] CommandMapError),
+    #[error("plan error: {0}")]
+    Plan(#[from] PlanError),
+    #[error("ble error: {0}")]
+    Ble(#[from] BleError),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("hex error: {0}")]
+    Hex(#[from] hex::FromHexError),
+    #[error("decode error: {0}")]
+    Decode(#[from] DecodeError),
+    #[error("unknown response opcode: 0x{0:04X}")]
+    UnknownResponse(u16),
+    #[error("unknown path: {0}")]
+    UnknownPath(String),
+    #[error("missing argument: {0}")]
+    MissingArg(&'static str),
+    #[error("invalid value: {0}")]
+    InvalidValue(String),
+    #[error("timed out waiting for {0}")]
+    Timeout(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplayOutput {
+    pub events: Vec<Event>,
+    pub expected: Vec<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReplayRecord {
+    #[serde(default, rename = "ts")]
+    _ts: Option<serde_json::Value>,
+    direction: String,
+    bytes: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    expected_ui_values: Option<BTreeMap<String, String>>,
+}
+
+pub fn run_replay(path: &Path) -> Result<ReplayOutput, ProbeError> {
+    let map = command_map()?;
+    let mut codec = Nexg2Codec::default();
+    let mut output = ReplayOutput::default();
+    for line in BufReader::new(std::fs::File::open(path)?).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: ReplayRecord = serde_json::from_str(&line)?;
+        if record.direction != "in" {
+            continue;
+        }
+        if let Some(expected) = record.expected_ui_values {
+            output.expected.push(expected);
+        }
+        for frame in codec.decode(&hex::decode(&record.bytes)?)? {
+            let ids = match record.id.as_deref() {
+                Some(id) => vec![serde_json::from_str::<CommandId>(&format!("\"{id}\""))?],
+                None => map.ids_for_response_opcode(frame.opcode),
+            };
+            if ids.is_empty() {
+                return Err(ProbeError::UnknownResponse(frame.opcode));
+            }
+            let mut decoded = None;
+            let mut last_error = None;
+            for id in ids {
+                match map.decode(id, &frame) {
+                    Ok(events) => {
+                        decoded = Some(events);
+                        break;
+                    }
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            match decoded {
+                Some(events) => output.events.extend(events),
+                None => {
+                    return Err(last_error
+                        .map(ProbeError::Decode)
+                        .unwrap_or(ProbeError::UnknownResponse(frame.opcode)));
+                }
+            }
+        }
     }
+    Ok(output)
+}
+
+fn command_map() -> Result<Nexg2CommandMap, ProbeError> {
+    Nexg2CommandMap::from_toml(include_str!("../../../docs/protocols/nexg2/commands.toml"))
+        .map_err(Into::into)
+}
+
+fn profile_store() -> Result<ProfileStore, ProbeError> {
+    ProfileStore::from_toml(include_str!("../../../docs/protocols/models.toml")).map_err(Into::into)
+}
+
+fn step(id: CommandId, params: CommandParams) -> PlanStep {
+    PlanStep {
+        command: Command { id, params },
+        timeout: None,
+    }
+}
+
+pub async fn run_scan(timeout_ms: u64) -> Result<(), ProbeError> {
+    let transport = BtleplugTransport::new().await?;
+    let mut events = transport.events();
+    transport.scan(ScanFilter::default()).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        tokio::select! {
+            event = events.recv() => match event {
+                Ok(BleEvent::Scan(ScanEvent::Discovered { id, name, rssi })) => {
+                    println!("{} {:?} {:?}", id.0, name, rssi);
+                }
+                Ok(BleEvent::Scan(ScanEvent::Updated { id, name, rssi })) => {
+                    println!("update {} {:?} {:?}", id.0, name, rssi);
+                }
+                Ok(BleEvent::Scan(ScanEvent::Lost { id })) => println!("lost {}", id.0),
+                Ok(_) => {}
+                Err(_) => break,
+            },
+            _ = tokio::time::sleep_until(deadline) => break,
+        }
+    }
+    transport.stop_scan().await?;
+    Ok(())
+}
+
+struct Connection {
+    transport: Arc<BtleplugTransport>,
+    device: DeviceId,
+    write: CharacteristicId,
+    notify: CharacteristicId,
+    profile: DeviceProfile,
+}
+
+async fn connect_transport(name: &str) -> Result<Connection, ProbeError> {
+    let store = profile_store()?;
+    let profile = store
+        .find_by_ble_name(name)
+        .cloned()
+        .ok_or_else(|| ProbeError::ProfileNotFound(name.into()))?;
+    let transport = Arc::new(BtleplugTransport::new().await?);
+    let mut events = transport.events();
+    transport
+        .scan(ScanFilter {
+            name_prefix: Some(name.into()),
+            ..Default::default()
+        })
+        .await?;
+    let device = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match events.recv().await {
+                Ok(BleEvent::Scan(ScanEvent::Discovered {
+                    id,
+                    name: Some(found),
+                    ..
+                })) if found == name => return Ok(id),
+                Ok(_) => {}
+                Err(_) => return Err(ProbeError::Timeout(name.into())),
+            }
+        }
+    })
+    .await
+    .map_err(|_| ProbeError::Timeout(name.into()))??;
+    transport.stop_scan().await?;
+    transport.connect(&device).await?;
+    let characteristics = transport.discover(&device).await?;
+    let write = characteristics
+        .iter()
+        .find(|info| info.id.0 == profile.write_uuid)
+        .map(|info| info.id)
+        .ok_or_else(|| ProbeError::ProfileNotFound(format!("write characteristic for {name}")))?;
+    let notify = characteristics
+        .iter()
+        .find(|info| info.id.0 == profile.notify_uuid)
+        .map(|info| info.id)
+        .ok_or_else(|| ProbeError::ProfileNotFound(format!("notify characteristic for {name}")))?;
+    transport.subscribe(&device, notify).await?;
+    Ok(Connection {
+        transport,
+        device,
+        write,
+        notify,
+        profile,
+    })
+}
+
+async fn connect_link(name: &str) -> Result<LinkHandle, ProbeError> {
+    let connection = connect_transport(name).await?;
+    let map = Arc::new(command_map()?);
+    let (link, _events) = LinkTask::spawn(
+        connection.transport,
+        connection.device,
+        connection.write,
+        connection.notify,
+        Box::new(Nexg2Codec::default()),
+        map,
+        LinkConfig {
+            chunk_size: connection.profile.chunk_size,
+            ..Default::default()
+        },
+    );
+    Ok(link)
+}
+
+fn print_events(events: &[Event]) {
+    for event in events {
+        match event {
+            Event::VersionInfo(info) => println!(
+                "firmware: {} boot: {} app: {} name: {} run_mode: {}",
+                info.device_version,
+                info.boot_version,
+                info.app_version,
+                info.device_name,
+                info.run_mode
+            ),
+            Event::ActiveState(state) => println!("active_state: {state}"),
+            Event::DeviceIdentity(identity) => println!(
+                "device_id: {} device_level: {}",
+                identity.device_id, identity.device_level
+            ),
+            Event::GlobalSettings(settings) => println!(
+                "battery: {} master_volume: {}",
+                settings.battery, settings.master_volume
+            ),
+            other => println!("{other:?}"),
+        }
+    }
+}
+
+async fn execute_plan(name: &str, plan: CommandPlan) -> Result<(), ProbeError> {
+    let link = connect_link(name).await?;
+    let map = Arc::new(command_map()?);
+    let executor = Executor::new(link, map, ExecutorConfig::default());
+    match executor.execute(&plan).await? {
+        PlanOutcome::Completed { events } => print_events(&events),
+    }
+    Ok(())
+}
+
+pub async fn run_probe(name: &str) -> Result<(), ProbeError> {
+    execute_plan(
+        name,
+        CommandPlan {
+            steps: vec![
+                step(CommandId::GetVersion, CommandParams::None),
+                step(CommandId::GetActiveState, CommandParams::None),
+            ],
+            allow_destructive: false,
+        },
+    )
+    .await
+}
+
+pub async fn run_info(name: &str) -> Result<(), ProbeError> {
+    execute_plan(
+        name,
+        CommandPlan {
+            steps: vec![
+                step(CommandId::GetVersion, CommandParams::None),
+                step(CommandId::GetActiveState, CommandParams::None),
+                step(CommandId::GetDeviceId, CommandParams::None),
+                step(CommandId::GetGlobalSettings, CommandParams::None),
+            ],
+            allow_destructive: false,
+        },
+    )
+    .await
+}
+
+pub async fn run_get(
+    path: &str,
+    name: &str,
+    bank: Option<u8>,
+    preset: Option<u8>,
+) -> Result<(), ProbeError> {
+    let (id, params) = parse_get(path, bank, preset)?;
+    execute_plan(
+        name,
+        CommandPlan {
+            steps: vec![step(id, params)],
+            allow_destructive: false,
+        },
+    )
+    .await
+}
+
+pub async fn run_set(
+    path: &str,
+    value: &str,
+    name: &str,
+    allow_destructive: bool,
+) -> Result<(), ProbeError> {
+    let (id, params) = parse_set(path, value)?;
+    // fail before touching BLE while Task 9 has not added the write specs yet
+    if command_map()?.spec(id).is_none() {
+        return Err(ProbeError::Plan(PlanError::UnsupportedCommand(id)));
+    }
+    execute_plan(
+        name,
+        CommandPlan {
+            steps: vec![step(id, params)],
+            allow_destructive,
+        },
+    )
+    .await
+}
+
+fn parse_get(
+    path: &str,
+    bank: Option<u8>,
+    preset: Option<u8>,
+) -> Result<(CommandId, CommandParams), ProbeError> {
+    Ok(match path {
+        "device.version" => (CommandId::GetVersion, CommandParams::None),
+        "device.active_state" => (CommandId::GetActiveState, CommandParams::None),
+        "device.identity" => (CommandId::GetDeviceId, CommandParams::None),
+        "settings.global" => (CommandId::GetGlobalSettings, CommandParams::None),
+        "mixer.console" => (CommandId::GetSoundConsole, CommandParams::None),
+        "preset.tone_set" => (CommandId::GetToneSet, CommandParams::None),
+        "preset.tone_name" => (
+            CommandId::GetToneName,
+            CommandParams::ToneName {
+                bank: bank.ok_or(ProbeError::MissingArg("--bank"))?,
+                preset: preset.ok_or(ProbeError::MissingArg("--preset"))?,
+            },
+        ),
+        other => return Err(ProbeError::UnknownPath(other.into())),
+    })
+}
+
+fn parse_set(path: &str, value: &str) -> Result<(CommandId, CommandParams), ProbeError> {
+    let parts: Vec<&str> = value.split(':').collect();
+    let invalid = || ProbeError::InvalidValue(value.into());
+    let u8_at = |index: usize| -> Result<u8, ProbeError> {
+        parts
+            .get(index)
+            .ok_or_else(&invalid)?
+            .parse()
+            .map_err(|_| invalid())
+    };
+    Ok(match path {
+        "mixer.console" => (
+            CommandId::SetSoundConsole,
+            CommandParams::SoundConsole {
+                switch: u8_at(0)?,
+                kind: u8_at(1)?,
+                gt_in: parts
+                    .get(2)
+                    .ok_or_else(&invalid)?
+                    .parse()
+                    .map_err(|_| invalid())?,
+            },
+        ),
+        "settings.global" => (
+            CommandId::SetGlobalSettings,
+            CommandParams::GlobalSettings {
+                master_volume: u8_at(0)?,
+                screen_light: u8_at(1)?,
+                auto_close_time: u8_at(2)?,
+                language: u8_at(3)?,
+                tuner_sound: u8_at(4)?,
+            },
+        ),
+        "preset.tone_set" => (
+            CommandId::SetToneSet,
+            CommandParams::ToneSet {
+                bank: u8_at(0)?,
+                presets: [u8_at(1)?, u8_at(2)?, u8_at(3)?, u8_at(4)?],
+            },
+        ),
+        "preset.tone_name" => (
+            CommandId::SaveToneName,
+            CommandParams::SaveToneName {
+                bank: u8_at(0)?,
+                preset: u8_at(1)?,
+                name: parts.get(2..).unwrap_or_default().join(":"),
+            },
+        ),
+        "device.active_state" => (
+            CommandId::SetActiveState,
+            CommandParams::ActiveState(matches!(value, "on" | "1" | "true")),
+        ),
+        other => return Err(ProbeError::UnknownPath(other.into())),
+    })
 }

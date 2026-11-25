@@ -62,6 +62,34 @@ impl Nexg2CommandMap {
         self.fixtures.get(&id)
     }
 
+    pub fn id_for_response_opcode(&self, opcode: u16) -> Option<CommandId> {
+        self.ids_for_response_opcode(opcode).into_iter().next()
+    }
+
+    pub fn ids_for_response_opcode(&self, opcode: u16) -> Vec<CommandId> {
+        let mut ids: Vec<CommandId> = self
+            .specs
+            .values()
+            .filter(|spec| spec.response_opcode == opcode)
+            .map(|spec| spec.id)
+            .collect();
+        ids.sort_by_key(|id| u8::from(!Self::is_read_command(*id)));
+        ids
+    }
+
+    fn is_read_command(id: CommandId) -> bool {
+        matches!(
+            id,
+            CommandId::GetVersion
+                | CommandId::GetActiveState
+                | CommandId::GetDeviceId
+                | CommandId::GetGlobalSettings
+                | CommandId::GetSoundConsole
+                | CommandId::GetToneSet
+                | CommandId::GetToneName
+        )
+    }
+
     fn encode_command(&self, cmd: &Command) -> Result<Vec<Frame>, EncodeError> {
         let spec = self
             .specs
