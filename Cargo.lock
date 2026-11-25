@@ -396,6 +396,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "enya-daemon"
+version = "0.1.0"
+dependencies = [
+ "enya-client",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "enya-mock"
 version = "0.1.0"
 dependencies = [

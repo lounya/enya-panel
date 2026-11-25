@@ -9,6 +9,7 @@ members = [
     "crates/enya-client",
     "crates/enya-service",
     "crates/enya-probe",
+    "crates/enya-daemon",
 ]
 
 [workspace.package]
@@ -32,6 +33,7 @@ btleplug = "0.13.5"
 futures = "0.3"
 proptest = "1"
 tempfile = "3"
+libc = "0.2"
 
 enya-core = { path = "crates/enya-core" }
 enya-protocol = { path = "crates/enya-protocol" }
@@ -40,3 +42,4 @@ enya-ble = { path = "crates/enya-ble" }
 enya-mock = { path = "crates/enya-mock" }
 enya-client = { path = "crates/enya-client" }
 enya-service = { path = "crates/enya-service" }
+enya-daemon = { path = "crates/enya-daemon" }
