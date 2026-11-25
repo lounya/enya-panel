@@ -1,0 +1,151 @@
+# Read commands for NEXG SE (family nexg2).
+# Request opcodes: T4/Q.java. Response opcodes are 0x20XX; the presenter only
+# accepts responses whose instructHigh is "20" (T4/Q.java:201-207).
+# verified stays false until an HCI capture in Task 9 confirms the bytes.
+
+[[commands]]
+id = "get_version"
+request_opcode = 0x0000
+response_opcode = 0x2000
+request = []
+safety = "safe"
+idempotent = true
+event = "version_info"
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "device_name", offset = 0, len = 32, encoding = "utf8" },
+  { name = "boot_version", offset = 32, len = 7, encoding = "utf8" },
+  { name = "app_version", offset = 39, len = 7, encoding = "utf8" },
+  { name = "device_version", offset = 46, len = 7, encoding = "utf8" },
+  { name = "run_mode", offset = 53, len = 2, encoding = "utf8" },
+]
+
+[[commands]]
+id = "get_active_state"
+request_opcode = 0x1004
+response_opcode = 0x2004
+request = []
+safety = "safe"
+idempotent = true
+event = "active_state"
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "active_state", offset = 0, len = 1, encoding = "u8" },
+]
+
+[[commands]]
+id = "get_device_id"
+request_opcode = 0x1005
+response_opcode = 0x2005
+request = []
+safety = "safe"
+idempotent = true
+event = "device_identity"
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "device_level", offset = 0, len = 1, encoding = "u8" },
+  { name = "device_id", offset = 1, len = 8, encoding = "hex" },
+]
+
+[[commands]]
+id = "get_global_settings"
+request_opcode = 0x1021
+response_opcode = 0x2021
+request = []
+safety = "safe"
+idempotent = true
+event = "global_settings"
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "master_volume", offset = 0, len = 1, encoding = "u8" },
+  { name = "screen_light", offset = 1, len = 1, encoding = "u8" },
+  { name = "auto_close_time", offset = 2, len = 1, encoding = "u8" },
+  { name = "language", offset = 3, len = 1, encoding = "u8" },
+  { name = "tuner_sound", offset = 4, len = 1, encoding = "u8" },
+  { name = "battery", offset = 5, len = 1, encoding = "u8" },
+]
+
+[[commands]]
+id = "get_sound_console"
+request_opcode = 0x1020
+response_opcode = 0x2020
+request = []
+safety = "safe"
+idempotent = true
+event = "sound_console"
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "gt_in", offset = 2, len = 2, encoding = "u16_be" },
+]
+
+[[commands]]
+id = "get_tone_set"
+request_opcode = 0x1031
+response_opcode = 0x2031
+request = []
+safety = "safe"
+idempotent = true
+event = "tone_set"
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "bank", offset = 0, len = 1, encoding = "u8" },
+  { name = "preset0", offset = 1, len = 1, encoding = "u8" },
+  { name = "preset1", offset = 2, len = 1, encoding = "u8" },
+  { name = "preset2", offset = 3, len = 1, encoding = "u8" },
+  { name = "preset3", offset = 4, len = 1, encoding = "u8" },
+]
+
+[[commands]]
+id = "get_tone_name"
+request_opcode = 0x1032
+response_opcode = 0x2032
+request = [0x01, 0x00, 0x00]
+safety = "safe"
+idempotent = true
+event = "tone_name"
+
+[commands.request_layout]
+params = [
+  { name = "bank", offset = 1, len = 1 },
+  { name = "preset", offset = 2, len = 1 },
+]
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "bank", offset = 1, len = 1, encoding = "u8" },
+  { name = "preset", offset = 2, len = 1, encoding = "u8" },
+  { name = "name", offset = 3, len = 16, encoding = "utf8" },
+]

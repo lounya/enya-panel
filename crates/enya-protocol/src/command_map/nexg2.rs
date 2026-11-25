@@ -1,0 +1,303 @@
+use crate::command_map::{
+    CommandFixture, CommandMap, CommandMapError, CommandSpec, Correlation, EventMapping,
+    FieldEncoding, FieldValue, ResponseSpec,
+};
+use crate::frame::{DecodeError, EncodeError, Frame, RawFrame};
+use crate::plan::ResponseMatcher;
+use enya_core::{
+    Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, SoundConsoleState,
+    ToneNameState, ToneSetState, VersionInfo,
+};
+use serde::Deserialize;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone)]
+pub struct Nexg2CommandMap {
+    specs: HashMap<CommandId, CommandSpec>,
+    fixtures: HashMap<CommandId, CommandFixture>,
+}
+
+#[derive(Deserialize)]
+struct CommandFile {
+    commands: Vec<CommandSpec>,
+}
+
+impl Nexg2CommandMap {
+    pub fn from_toml(input: &str) -> Result<Self, CommandMapError> {
+        let file: CommandFile = toml::from_str(input)?;
+        let mut specs = HashMap::new();
+        let mut fixtures = HashMap::new();
+        for spec in file.commands {
+            // get_version is the only command with request opcode 0x0000 (T4/Q.java:88)
+            let zero_request = spec.request_opcode == 0 && spec.id != CommandId::GetVersion;
+            if zero_request || spec.response_opcode == 0 {
+                return Err(CommandMapError::ZeroOpcode(spec.id));
+            }
+            let fixture = match (&spec.fixture, spec.verified) {
+                (Some(fixture), _) => Some(CommandFixture {
+                    request: hex::decode(&fixture.request)
+                        .map_err(|error| CommandMapError::Hex(spec.id, error))?,
+                    response: hex::decode(&fixture.response)
+                        .map_err(|error| CommandMapError::Hex(spec.id, error))?,
+                }),
+                (None, true) => return Err(CommandMapError::MissingFixture(spec.id)),
+                (None, false) => None,
+            };
+            let id = spec.id;
+            if specs.insert(id, spec).is_some() {
+                return Err(CommandMapError::DuplicateCommand(id));
+            }
+            if let Some(fixture) = fixture {
+                fixtures.insert(id, fixture);
+            }
+        }
+        Ok(Self { specs, fixtures })
+    }
+
+    pub fn spec(&self, id: CommandId) -> Option<&CommandSpec> {
+        self.specs.get(&id)
+    }
+
+    pub fn fixture(&self, id: CommandId) -> Option<&CommandFixture> {
+        self.fixtures.get(&id)
+    }
+
+    fn encode_command(&self, cmd: &Command) -> Result<Vec<Frame>, EncodeError> {
+        let spec = self
+            .specs
+            .get(&cmd.id)
+            .ok_or(EncodeError::UnsupportedCommand)?;
+        let mut payload = spec.request.clone();
+        match &cmd.params {
+            CommandParams::None => {
+                if !spec.request_layout.params.is_empty() {
+                    return Err(EncodeError::ParamsMismatch);
+                }
+            }
+            CommandParams::GlobalSettings {
+                master_volume,
+                screen_light,
+                auto_close_time,
+                language,
+                tuner_sound,
+            } => {
+                write_param(&mut payload, spec, "master_volume", &[*master_volume])?;
+                write_param(&mut payload, spec, "screen_light", &[*screen_light])?;
+                write_param(&mut payload, spec, "auto_close_time", &[*auto_close_time])?;
+                write_param(&mut payload, spec, "language", &[*language])?;
+                write_param(&mut payload, spec, "tuner_sound", &[*tuner_sound])?;
+            }
+            CommandParams::SoundConsole {
+                switch,
+                kind,
+                gt_in,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "kind", &[*kind])?;
+                write_param(&mut payload, spec, "gt_in", &gt_in.to_be_bytes())?;
+            }
+            CommandParams::ToneSet { bank, presets } => {
+                write_param(&mut payload, spec, "bank", &[*bank])?;
+                for (index, preset) in presets.iter().enumerate() {
+                    write_param(&mut payload, spec, &format!("preset{index}"), &[*preset])?;
+                }
+            }
+            CommandParams::ToneName { bank, preset } => {
+                write_param(&mut payload, spec, "bank", &[*bank])?;
+                write_param(&mut payload, spec, "preset", &[*preset])?;
+            }
+            CommandParams::SaveToneName { bank, preset, name } => {
+                write_param(&mut payload, spec, "bank", &[*bank])?;
+                write_param(&mut payload, spec, "preset", &[*preset])?;
+                write_param(&mut payload, spec, "name", &encode_name(name)?)?;
+            }
+            CommandParams::ActiveState(active) => {
+                write_param(&mut payload, spec, "active_state", &[u8::from(*active)])?;
+            }
+        }
+        Ok(vec![Frame {
+            opcode: spec.request_opcode,
+            payload,
+        }])
+    }
+
+    fn decode_frame(&self, id: CommandId, frame: &RawFrame) -> Result<Vec<Event>, DecodeError> {
+        let spec = self.specs.get(&id).ok_or(DecodeError::Malformed)?;
+        if frame.opcode != spec.response_opcode {
+            return Err(DecodeError::Malformed);
+        }
+        let fields = decode_fields(&spec.response, &frame.payload)?;
+        match spec.event {
+            EventMapping::VersionInfo => Ok(vec![Event::VersionInfo(VersionInfo {
+                device_name: text_field(&fields, "device_name")?,
+                boot_version: text_field(&fields, "boot_version")?,
+                app_version: text_field(&fields, "app_version")?,
+                device_version: text_field(&fields, "device_version")?,
+                run_mode: text_field(&fields, "run_mode")?,
+            })]),
+            EventMapping::ActiveState => {
+                Ok(vec![Event::ActiveState(u8_field(&fields, "active_state")?)])
+            }
+            EventMapping::DeviceIdentity => Ok(vec![Event::DeviceIdentity(DeviceIdentity {
+                device_level: u8_field(&fields, "device_level")?,
+                device_id: hex_field(&fields, "device_id")?,
+            })]),
+            EventMapping::GlobalSettings => Ok(vec![Event::GlobalSettings(GlobalSettings {
+                master_volume: u8_field(&fields, "master_volume")?,
+                screen_light: u8_field(&fields, "screen_light")?,
+                auto_close_time: u8_field(&fields, "auto_close_time")?,
+                language: u8_field(&fields, "language")?,
+                tuner_sound: u8_field(&fields, "tuner_sound")?,
+                battery: u8_field(&fields, "battery")?,
+            })]),
+            EventMapping::SoundConsole => Ok(vec![Event::SoundConsole(SoundConsoleState {
+                switch: u8_field(&fields, "switch")?,
+                kind: u8_field(&fields, "kind")?,
+                gt_in: u16_field(&fields, "gt_in")?,
+            })]),
+            EventMapping::ToneSet => Ok(vec![Event::ToneSet(ToneSetState {
+                bank: u8_field(&fields, "bank")?,
+                presets: [
+                    u8_field(&fields, "preset0")?,
+                    u8_field(&fields, "preset1")?,
+                    u8_field(&fields, "preset2")?,
+                    u8_field(&fields, "preset3")?,
+                ],
+            })]),
+            EventMapping::ToneName => Ok(vec![Event::ToneName(ToneNameState {
+                bank: u8_field(&fields, "bank")?,
+                preset: u8_field(&fields, "preset")?,
+                name: text_field(&fields, "name")?,
+            })]),
+            EventMapping::None => Ok(Vec::new()),
+        }
+    }
+}
+
+impl CommandMap for Nexg2CommandMap {
+    fn spec(&self, id: CommandId) -> Option<&CommandSpec> {
+        self.specs.get(&id)
+    }
+
+    fn encode(&self, cmd: &Command) -> Result<Vec<Frame>, EncodeError> {
+        self.encode_command(cmd)
+    }
+
+    fn decode(&self, id: CommandId, frame: &RawFrame) -> Result<Vec<Event>, DecodeError> {
+        self.decode_frame(id, frame)
+    }
+
+    fn correlate(&self, expect: &ResponseMatcher, frame: &RawFrame) -> Correlation {
+        match expect {
+            ResponseMatcher::Opcode(opcode) if frame.opcode == *opcode => Correlation::Match,
+            ResponseMatcher::Opcode(_) => Correlation::Unknown,
+            ResponseMatcher::Echo { .. }
+            | ResponseMatcher::ResponseKey(_)
+            | ResponseMatcher::SingleInFlight => Correlation::Unknown,
+        }
+    }
+
+    fn matcher_for(&self, id: CommandId) -> Option<ResponseMatcher> {
+        self.specs
+            .get(&id)
+            .map(|spec| ResponseMatcher::Opcode(spec.response_opcode))
+    }
+}
+
+fn write_param(
+    payload: &mut [u8],
+    spec: &CommandSpec,
+    name: &str,
+    value: &[u8],
+) -> Result<(), EncodeError> {
+    let slot = spec
+        .request_layout
+        .params
+        .iter()
+        .find(|slot| slot.name == name)
+        .ok_or(EncodeError::ParamsMismatch)?;
+    if value.len() != slot.len || slot.offset + slot.len > payload.len() {
+        return Err(EncodeError::ParamsMismatch);
+    }
+    payload[slot.offset..slot.offset + slot.len].copy_from_slice(value);
+    Ok(())
+}
+
+fn encode_name(name: &str) -> Result<[u8; 16], EncodeError> {
+    let bytes = name.as_bytes();
+    if bytes.len() > 16 || !bytes.iter().all(|byte| (0x20..=0x7E).contains(byte)) {
+        return Err(EncodeError::ParamsMismatch);
+    }
+    let mut out = [0u8; 16];
+    out[..bytes.len()].copy_from_slice(bytes);
+    Ok(out)
+}
+
+fn decode_fields(
+    response: &ResponseSpec,
+    payload: &[u8],
+) -> Result<Vec<(String, FieldValue)>, DecodeError> {
+    let ResponseSpec::Fields { fields } = response else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for field in fields {
+        let end = field.offset + field.len;
+        let slice = payload
+            .get(field.offset..end)
+            .ok_or(DecodeError::Malformed)?;
+        let value = match field.encoding {
+            FieldEncoding::U8 => FieldValue::U8(*slice.first().ok_or(DecodeError::Malformed)?),
+            FieldEncoding::U16Be => {
+                let bytes: [u8; 2] = slice.try_into().map_err(|_| DecodeError::Malformed)?;
+                FieldValue::U16(u16::from_be_bytes(bytes))
+            }
+            FieldEncoding::Utf8 => {
+                let text = String::from_utf8_lossy(slice);
+                FieldValue::Text(text.trim_end_matches('\0').trim().to_string())
+            }
+            FieldEncoding::Hex => FieldValue::Bytes(slice.to_vec()),
+        };
+        out.push((field.name.clone(), value));
+    }
+    Ok(out)
+}
+
+fn field<'a>(
+    fields: &'a [(String, FieldValue)],
+    name: &str,
+) -> Result<&'a FieldValue, DecodeError> {
+    fields
+        .iter()
+        .find(|(field, _)| field == name)
+        .map(|(_, value)| value)
+        .ok_or(DecodeError::Malformed)
+}
+
+fn u8_field(fields: &[(String, FieldValue)], name: &str) -> Result<u8, DecodeError> {
+    match field(fields, name)? {
+        FieldValue::U8(value) => Ok(*value),
+        _ => Err(DecodeError::Malformed),
+    }
+}
+
+fn u16_field(fields: &[(String, FieldValue)], name: &str) -> Result<u16, DecodeError> {
+    match field(fields, name)? {
+        FieldValue::U16(value) => Ok(*value),
+        _ => Err(DecodeError::Malformed),
+    }
+}
+
+fn text_field(fields: &[(String, FieldValue)], name: &str) -> Result<String, DecodeError> {
+    match field(fields, name)? {
+        FieldValue::Text(value) => Ok(value.clone()),
+        _ => Err(DecodeError::Malformed),
+    }
+}
+
+fn hex_field(fields: &[(String, FieldValue)], name: &str) -> Result<String, DecodeError> {
+    match field(fields, name)? {
+        FieldValue::Bytes(bytes) => Ok(hex::encode_upper(bytes)),
+        _ => Err(DecodeError::Malformed),
+    }
+}
