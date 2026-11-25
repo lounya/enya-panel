@@ -379,6 +379,7 @@ dependencies = [
  "enya-core",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
