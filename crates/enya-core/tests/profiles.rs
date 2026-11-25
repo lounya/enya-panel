@@ -53,11 +53,77 @@ fn loads_nexg_se_profile() {
 }
 
 #[test]
+fn loads_nexg2_profile() {
+    let store = ProfileStore::from_toml(MODELS).unwrap();
+    let p = store.get(&ProfileId("nexg2/0".into())).unwrap();
+    assert_eq!(p.enum_id, EnyaGuitarDeviceEnum::Nexg2);
+    assert_eq!(p.variant_index, Some(0));
+    assert_eq!(
+        p.ble_names,
+        vec!["NEXG2 System", "ENYA_Module_BLE", "NEXG II_ble"]
+    );
+    assert_eq!(p.family, Family::Nexg2);
+    assert_eq!(
+        p.write_uuid.to_string(),
+        "0000ab0c-0000-1000-8000-00805f9b34fb"
+    );
+    assert_eq!(
+        p.notify_uuid.to_string(),
+        "0000ab0d-0000-1000-8000-00805f9b34fb"
+    );
+    assert_eq!(p.origin, ProfileOrigin::C3981g);
+    assert_eq!(p.chunk_size, 20);
+}
+
+#[test]
+fn loads_nexg2n_profiles() {
+    let store = ProfileStore::from_toml(MODELS).unwrap();
+    let standard = store.get(&ProfileId("nexg2n/0".into())).unwrap();
+    assert_eq!(standard.enum_id, EnyaGuitarDeviceEnum::Nexg2n);
+    assert_eq!(standard.variant_index, Some(0));
+    assert_eq!(standard.ble_names, vec!["NEXG2N System"]);
+    assert_eq!(standard.family, Family::Nexg2);
+
+    let lcf = store.get(&ProfileId("nexg2n/1".into())).unwrap();
+    assert_eq!(lcf.enum_id, EnyaGuitarDeviceEnum::Nexg2n);
+    assert_eq!(lcf.variant_index, Some(1));
+    assert_eq!(lcf.ble_names, vec!["NEXG2N_LCF System"]);
+    assert_eq!(lcf.family, Family::Nexg2);
+}
+
+#[test]
 fn finds_profile_by_advertised_name() {
     let store = ProfileStore::from_toml(MODELS).unwrap();
-    let p = store.find_by_ble_name("NEXG SE System").unwrap();
-    assert_eq!(p.profile_id.0, "nexg_se/0");
-    assert!(store.find_by_ble_name("NEXG2 System").is_none());
+    assert_eq!(
+        store
+            .find_by_ble_name("NEXG SE System")
+            .unwrap()
+            .profile_id
+            .0,
+        "nexg_se/0"
+    );
+    for name in ["NEXG2 System", "ENYA_Module_BLE", "NEXG II_ble"] {
+        assert_eq!(
+            store.find_by_ble_name(name).unwrap().profile_id.0,
+            "nexg2/0"
+        );
+    }
+    assert_eq!(
+        store
+            .find_by_ble_name("NEXG2N System")
+            .unwrap()
+            .profile_id
+            .0,
+        "nexg2n/0"
+    );
+    assert_eq!(
+        store
+            .find_by_ble_name("NEXG2N_LCF System")
+            .unwrap()
+            .profile_id
+            .0,
+        "nexg2n/1"
+    );
 }
 
 #[test]

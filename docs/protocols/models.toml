@@ -19,6 +19,70 @@ service_uuids = []
 probe_command = "get_version"
 expected_fields = ["device_name", "device_version"]
 
+# The 4.3.1 app resolves NEXG2 System to this profile before NEXG SE.
+[[profiles]]
+profile_id = "nexg2/0"
+enum = "NEXG2"
+variant_index = 0
+ble_names = ["NEXG2 System", "ENYA_Module_BLE", "NEXG II_ble"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG2 System", "ENYA_Module_BLE", "NEXG II_ble"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
+[[profiles]]
+profile_id = "nexg2n/0"
+enum = "NEXG2N"
+variant_index = 0
+ble_names = ["NEXG2N System"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG2N System"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
+[[profiles]]
+profile_id = "nexg2n/1"
+enum = "NEXG2N"
+variant_index = 1
+ble_names = ["NEXG2N_LCF System"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG2N_LCF System"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
 [[profiles]]
 profile_id = "x3_pro/sp1s-g"
 enum = "X3_PRO"

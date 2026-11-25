@@ -329,13 +329,13 @@ impl Service {
             DeviceSelector::Auto => {
                 let matches: Vec<&DeviceSummary> = devices
                     .iter()
-                    .filter(|summary| self.is_nexg_se(summary))
+                    .filter(|summary| self.is_supported(summary))
                     .collect();
                 match matches.len() {
                     0 => Ok(None),
                     1 => Ok(Some(matches[0].clone())),
                     _ => Err(ServiceError::InvalidArgument(
-                        "multiple NEXG SE devices found".into(),
+                        "multiple supported devices found".into(),
                     )),
                 }
             }
@@ -358,12 +358,12 @@ impl Service {
         }
     }
 
-    fn is_nexg_se(&self, summary: &DeviceSummary) -> bool {
+    fn is_supported(&self, summary: &DeviceSummary) -> bool {
         summary
             .name
             .as_deref()
             .and_then(|name| self.profiles.find_by_ble_name(name))
-            .is_some_and(|profile| profile.enum_id == EnyaGuitarDeviceEnum::NexgSe)
+            .is_some_and(is_supported_profile)
     }
 
     fn profile_for(&self, summary: &DeviceSummary) -> Result<&DeviceProfile, ServiceError> {
@@ -375,7 +375,7 @@ impl Service {
             .profiles
             .find_by_ble_name(name)
             .ok_or(ServiceError::DeviceNotFound)?;
-        if profile.enum_id != EnyaGuitarDeviceEnum::NexgSe {
+        if !is_supported_profile(profile) {
             return Err(ServiceError::DeviceNotFound);
         }
         Ok(profile)
@@ -424,6 +424,13 @@ impl Service {
             }
         }
     }
+}
+
+fn is_supported_profile(profile: &DeviceProfile) -> bool {
+    matches!(
+        profile.enum_id,
+        EnyaGuitarDeviceEnum::NexgSe | EnyaGuitarDeviceEnum::Nexg2 | EnyaGuitarDeviceEnum::Nexg2n
+    )
 }
 
 fn selector_matches(selector: &DeviceSelector, session: &DeviceSession) -> bool {

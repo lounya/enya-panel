@@ -136,7 +136,28 @@ async fn connect_by_ble_name() {
 }
 
 #[tokio::test]
-async fn connect_rejects_non_nexg_se_profile() {
+async fn connect_auto_accepts_nexg2_profile() {
+    let (service, _transport) =
+        test_service(vec![("mock-nexg2".into(), Some("NEXG2 System".into()))]).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    let summary = service.connect(DeviceSelector::Auto).await.unwrap();
+    assert_eq!(summary.id, "mock-nexg2");
+    assert_eq!(summary.name.as_deref(), Some("NEXG2 System"));
+    assert_eq!(service.info().await.unwrap().version.device_name, "NEXG SE");
+}
+
+#[tokio::test]
+async fn connect_auto_accepts_nexg2n_profile() {
+    let (service, _transport) =
+        test_service(vec![("mock-nexg2n".into(), Some("NEXG2N System".into()))]).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    let summary = service.connect(DeviceSelector::Auto).await.unwrap();
+    assert_eq!(summary.id, "mock-nexg2n");
+    assert_eq!(summary.name.as_deref(), Some("NEXG2N System"));
+}
+
+#[tokio::test]
+async fn connect_rejects_unsupported_profile() {
     let (service, _transport) = test_service(vec![("x3".into(), Some("SP1S-G_BLE".into()))]).await;
     service.scan(Duration::from_millis(100)).await.unwrap();
     let error = service
