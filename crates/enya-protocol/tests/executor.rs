@@ -1,0 +1,570 @@
+use enya_ble_api::{CharacteristicId, DeviceId, WriteMode, WriteOutcome};
+use enya_core::{Command, CommandId, CommandParams, Event, SoundConsoleState};
+use enya_mock::MockTransport;
+use enya_protocol::codec::nexg2::Nexg2Codec;
+use enya_protocol::command_map::nexg2::Nexg2CommandMap;
+use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
+use enya_protocol::frame::{Frame, FrameCodec};
+use enya_protocol::link::{LinkConfig, LinkError, LinkEvent, LinkHandle, LinkTask};
+use enya_protocol::plan::{
+    CommandPlan, PlanError, PlanOutcome, PlanStep, ResponseMatcher, RetryPolicy,
+};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+const TEST_COMMANDS: &str = r#"
+[[commands]]
+id = "get_active_state"
+request_opcode = 0x1004
+response_opcode = 0x2004
+request = []
+verified = true
+safety = "safe"
+idempotent = true
+event = "active_state"
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [{ name = "active_state", offset = 0, len = 1, encoding = "u8" }]
+
+[commands.fixture]
+request = ""
+response = "01"
+
+[[commands]]
+id = "set_sound_console"
+request_opcode = 0x0019
+response_opcode = 0x2020
+request = [0, 0, 0, 0]
+verified = true
+safety = "state_changing"
+idempotent = true
+event = "sound_console"
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "gt_in", offset = 2, len = 2 },
+]
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "gt_in", offset = 2, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = "010201F4"
+response = "010201F4"
+
+[[commands]]
+id = "set_active_state"
+request_opcode = 0x0004
+response_opcode = 0x2004
+request = [0]
+verified = true
+safety = "destructive"
+idempotent = false
+event = "active_state"
+
+[commands.request_layout]
+params = [{ name = "active_state", offset = 0, len = 1 }]
+
+[commands.response]
+kind = "fields"
+fields = [{ name = "active_state", offset = 0, len = 1, encoding = "u8" }]
+
+[commands.fixture]
+request = "01"
+response = "01"
+"#;
+
+fn test_map() -> Arc<Nexg2CommandMap> {
+    Arc::new(Nexg2CommandMap::from_toml(TEST_COMMANDS).unwrap())
+}
+
+fn config() -> LinkConfig {
+    LinkConfig {
+        chunk_size: 20,
+        write_mode: WriteMode::WithResponse,
+        write_timeout: Duration::from_millis(50),
+        stale_window: Duration::from_millis(100),
+    }
+}
+
+fn response_frame(opcode: u16, payload: Vec<u8>) -> Vec<u8> {
+    Nexg2Codec::default()
+        .encode(&Frame { opcode, payload })
+        .unwrap()
+}
+
+fn spawn_link(
+    transport: Arc<MockTransport>,
+    map: Arc<Nexg2CommandMap>,
+    config: LinkConfig,
+) -> (LinkHandle, broadcast::Receiver<LinkEvent>) {
+    LinkTask::spawn(
+        transport,
+        DeviceId("mock".into()),
+        CharacteristicId(Uuid::parse_str("0000ab0c-0000-1000-8000-00805f9b34fb").unwrap()),
+        CharacteristicId(Uuid::parse_str("0000ab0d-0000-1000-8000-00805f9b34fb").unwrap()),
+        Box::new(Nexg2Codec::default()),
+        map,
+        config,
+    )
+}
+
+fn active_state_command() -> Command {
+    Command {
+        id: CommandId::GetActiveState,
+        params: CommandParams::None,
+    }
+}
+
+fn sound_console_command() -> Command {
+    Command {
+        id: CommandId::SetSoundConsole,
+        params: CommandParams::SoundConsole {
+            switch: 1,
+            kind: 2,
+            gt_in: 500,
+        },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn plan_succeeds_on_matching_response() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    transport.respond_to_next_write(response_frame(0x2004, vec![1]));
+
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: active_state_command(),
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    assert_eq!(
+        executor.execute(&plan).await.unwrap(),
+        PlanOutcome::Completed {
+            events: vec![Event::ActiveState(1)]
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn write_does_not_block_notification_processing() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    let writer = tokio::spawn({
+        let link = link.clone();
+        async move {
+            link.write(
+                Frame {
+                    opcode: 0x1004,
+                    payload: vec![],
+                },
+                ResponseMatcher::Opcode(0x2004),
+                Duration::from_millis(50),
+            )
+            .await
+        }
+    });
+    for _ in 0..10 {
+        if !transport.writes().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    transport.push_notification(response_frame(0x2004, vec![1]));
+    let raw = writer.await.unwrap().unwrap();
+    assert_eq!(raw.opcode, 0x2004);
+}
+
+#[tokio::test(start_paused = true)]
+async fn second_write_while_pending_is_busy() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    let frame = Frame {
+        opcode: 0x1004,
+        payload: vec![],
+    };
+    let first = tokio::spawn({
+        let link = link.clone();
+        let frame = frame.clone();
+        async move {
+            link.write(
+                frame,
+                ResponseMatcher::Opcode(0x2004),
+                Duration::from_millis(50),
+            )
+            .await
+        }
+    });
+    for _ in 0..10 {
+        if !transport.writes().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let error = link
+        .write(
+            frame,
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::Busy));
+    transport.push_notification(response_frame(0x2004, vec![1]));
+    let _ = first.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn timeout_resets_codec_and_quarantines_next_write() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    let frame = Frame {
+        opcode: 0x1004,
+        payload: vec![],
+    };
+    let matcher = ResponseMatcher::Opcode(0x2004);
+
+    transport.push_notification(vec![0xAA, 0x55, 0x00]);
+    let error = link
+        .write(frame.clone(), matcher.clone(), Duration::from_millis(50))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::ResponseTimeout));
+
+    let error = link
+        .write(frame.clone(), matcher.clone(), Duration::from_millis(50))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::Quarantined { .. }));
+
+    tokio::time::advance(Duration::from_millis(150)).await;
+    let writer = tokio::spawn({
+        let link = link.clone();
+        async move { link.write(frame, matcher, Duration::from_millis(50)).await }
+    });
+    for _ in 0..10 {
+        if transport.writes().len() >= 2 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    transport.push_notification(response_frame(0x2004, vec![1]));
+    let raw = writer.await.unwrap().unwrap();
+    assert_eq!(raw.opcode, 0x2004);
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_response_during_quarantine_is_not_a_response() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    let frame = Frame {
+        opcode: 0x1004,
+        payload: vec![],
+    };
+    let matcher = ResponseMatcher::Opcode(0x2004);
+
+    let error = link
+        .write(frame.clone(), matcher.clone(), Duration::from_millis(50))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::ResponseTimeout));
+
+    transport.push_notification(response_frame(0x2004, vec![9]));
+    let late = tokio::time::timeout(Duration::from_millis(20), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    match late {
+        LinkEvent::Frame(frame) => assert_eq!(frame.payload, vec![9]),
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    tokio::time::advance(Duration::from_millis(150)).await;
+    let writer = tokio::spawn({
+        let link = link.clone();
+        async move { link.write(frame, matcher, Duration::from_millis(50)).await }
+    });
+    for _ in 0..10 {
+        if transport.writes().len() >= 2 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    transport.push_notification(response_frame(0x2004, vec![1]));
+    let raw = writer.await.unwrap().unwrap();
+    assert_eq!(raw.payload, vec![1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn partial_write_requires_reconnect() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    transport.set_write_outcome(WriteOutcome::Partial { written: 1 });
+    let frame = Frame {
+        opcode: 0x0019,
+        payload: vec![1, 2, 1, 244],
+    };
+    let matcher = ResponseMatcher::Opcode(0x2020);
+
+    let error = link
+        .write(frame.clone(), matcher.clone(), Duration::from_millis(50))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::NeedsReconnect));
+    let error = link
+        .write(frame.clone(), matcher.clone(), Duration::from_millis(50))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::NeedsReconnect));
+
+    link.reconnect().await.unwrap();
+    transport.set_write_outcome(WriteOutcome::Complete);
+    transport.respond_to_next_write(response_frame(0x2020, vec![1, 2, 1, 244]));
+    let raw = link
+        .write(frame, matcher, Duration::from_millis(50))
+        .await
+        .unwrap();
+    assert_eq!(raw.opcode, 0x2020);
+
+    let writes = transport.writes();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[1].bytes[0], 0xAA);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsolicited_same_opcode_is_classified_once() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    let writer = tokio::spawn({
+        let link = link.clone();
+        async move {
+            link.write(
+                Frame {
+                    opcode: 0x1004,
+                    payload: vec![],
+                },
+                ResponseMatcher::Opcode(0x2004),
+                Duration::from_millis(50),
+            )
+            .await
+        }
+    });
+    for _ in 0..10 {
+        if !transport.writes().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    transport.push_notification(response_frame(0x2004, vec![1]));
+    let raw = writer.await.unwrap().unwrap();
+    assert_eq!(raw.opcode, 0x2004);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), events.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn duplicate_response_is_published_as_frame() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    let frame = Frame {
+        opcode: 0x1004,
+        payload: vec![],
+    };
+    let matcher = ResponseMatcher::Opcode(0x2004);
+    transport.respond_to_next_write(response_frame(0x2004, vec![1]));
+    let _ = link
+        .write(frame, matcher, Duration::from_millis(50))
+        .await
+        .unwrap();
+
+    transport.push_notification(response_frame(0x2004, vec![1]));
+    let event = tokio::time::timeout(Duration::from_millis(20), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(event, LinkEvent::Frame(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn destructive_step_requires_permission() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: Command {
+                id: CommandId::SetActiveState,
+                params: CommandParams::ActiveState(true),
+            },
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    let error = executor.execute(&plan).await.unwrap_err();
+    assert!(matches!(
+        error,
+        PlanError::UnsafeCommand(CommandId::SetActiveState)
+    ));
+    assert!(transport.writes().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_waits_out_quarantine_and_sends_two_writes() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::Retries(1),
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: sound_console_command(),
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    let execute = tokio::spawn(async move { executor.execute(&plan).await });
+    for _ in 0..10 {
+        if !transport.writes().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    transport.respond_to_next_write(response_frame(0x2020, vec![1, 2, 1, 244]));
+    let outcome = execute.await.unwrap().unwrap();
+    assert_eq!(transport.writes().len(), 2);
+    assert_eq!(
+        outcome,
+        PlanOutcome::Completed {
+            events: vec![Event::SoundConsole(SoundConsoleState {
+                switch: 1,
+                kind: 2,
+                gt_in: 500,
+            })]
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn non_idempotent_command_rejects_retry() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::Retries(1),
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: Command {
+                id: CommandId::SetActiveState,
+                params: CommandParams::ActiveState(true),
+            },
+            timeout: None,
+        }],
+        allow_destructive: true,
+    };
+    let error = executor.execute(&plan).await.unwrap_err();
+    assert!(matches!(
+        error,
+        PlanError::NonIdempotentRetry(CommandId::SetActiveState)
+    ));
+    assert!(transport.writes().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_plan_is_rejected() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport, map.clone(), config());
+    let executor = Executor::new(link, map, ExecutorConfig::default());
+    let error = executor.execute(&CommandPlan::default()).await.unwrap_err();
+    assert!(matches!(error, PlanError::EmptyPlan));
+}
+
+#[tokio::test(start_paused = true)]
+async fn chunks_are_sent_in_order() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let mut link_config = config();
+    link_config.chunk_size = 4;
+    let (link, _events) = spawn_link(transport.clone(), map, link_config);
+    let frame = Frame {
+        opcode: 0x0019,
+        payload: vec![1, 2, 1, 244],
+    };
+    let error = link
+        .write(
+            frame.clone(),
+            ResponseMatcher::Opcode(0x2020),
+            Duration::from_millis(20),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::ResponseTimeout));
+
+    let writes = transport.writes();
+    assert_eq!(
+        writes
+            .iter()
+            .map(|write| write.bytes.len())
+            .collect::<Vec<_>>(),
+        vec![4, 4, 3]
+    );
+    let mut joined = Vec::new();
+    for write in writes {
+        joined.extend_from_slice(&write.bytes);
+    }
+    assert_eq!(joined, Nexg2Codec::default().encode(&frame).unwrap());
+}
