@@ -1,0 +1,17 @@
+[package]
+name = "enya-service"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+enya-ble-api.workspace = true
+enya-client.workspace = true
+enya-core.workspace = true
+enya-protocol.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+enya-mock.workspace = true

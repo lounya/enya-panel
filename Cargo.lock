@@ -442,6 +442,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "enya-service"
+version = "0.1.0"
+dependencies = [
+ "enya-ble-api",
+ "enya-client",
+ "enya-core",
+ "enya-mock",
+ "enya-protocol",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
