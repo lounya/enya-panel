@@ -1,7 +1,8 @@
-# Read commands for NEXG SE (family nexg2).
-# Request opcodes: T4/Q.java. Response opcodes are 0x20XX; the presenter only
+# Commands for NEXG SE (family nexg2).
+# Read opcodes: T4/Q.java. Read responses are 0x20XX; the presenter only
 # accepts responses whose instructHigh is "20" (T4/Q.java:201-207).
-# verified stays false until an HCI capture in Task 9 confirms the bytes.
+# Read specs stay unverified until an HCI capture. Write specs 0x0031/0x0032
+# were verified on hardware by read-back; see write-proof.md.
 
 [[commands]]
 id = "get_version"
@@ -149,3 +150,55 @@ fields = [
   { name = "preset", offset = 2, len = 1, encoding = "u8" },
   { name = "name", offset = 3, len = 16, encoding = "utf8" },
 ]
+
+# Write opcodes from T4/Q.java: b() uses 0x0031 for the tone set, u() uses
+# 0x0032 for the name. Both were confirmed on a NEXG SE with V0.0.5.
+[[commands]]
+id = "set_tone_set"
+request_opcode = 0x0031
+response_opcode = 0x2031
+request = [0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = true
+
+[commands.request_layout]
+params = [
+  { name = "bank", offset = 0, len = 1 },
+  { name = "preset0", offset = 1, len = 1 },
+  { name = "preset1", offset = 2, len = 1 },
+  { name = "preset2", offset = 3, len = 1 },
+  { name = "preset3", offset = 4, len = 1 },
+]
+
+[commands.response]
+kind = "ack"
+
+[commands.fixture]
+request = "0000000200"
+response = "0000000200"
+
+[[commands]]
+id = "save_tone_name"
+request_opcode = 0x0032
+response_opcode = 0x2032
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+safety = "destructive"
+idempotent = false
+event = "none"
+verified = true
+
+[commands.request_layout]
+params = [
+  { name = "bank", offset = 1, len = 1 },
+  { name = "preset", offset = 2, len = 1 },
+  { name = "name", offset = 3, len = 16 },
+]
+
+[commands.response]
+kind = "ack"
+
+[commands.fixture]
+request = "000000447265616400000000000000000000"
+response = "000000447265616400000000000000000000"

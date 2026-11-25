@@ -38,6 +38,37 @@ fn parses_get_tone_name() {
 }
 
 #[test]
+fn parses_write_raw() {
+    let cli = Cli::try_parse_from([
+        "enya-probe",
+        "write-raw",
+        "--opcode",
+        "0x0032",
+        "--payload",
+        "00 00 00 44 72 65 61 64",
+        "--name",
+        "NEXG2 System",
+        "--wait-ms",
+        "500",
+    ])
+    .unwrap();
+    match cli.command {
+        CliCommand::WriteRaw {
+            opcode,
+            payload,
+            name,
+            wait_ms,
+        } => {
+            assert_eq!(opcode, "0x0032");
+            assert_eq!(payload, "00 00 00 44 72 65 61 64");
+            assert_eq!(name, "NEXG2 System");
+            assert_eq!(wait_ms, 500);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
 fn parses_set_console() {
     let cli = Cli::try_parse_from([
         "enya-probe",

@@ -23,6 +23,12 @@ async fn main() -> Result<(), ProbeError> {
             name,
             allow_destructive,
         } => enya_probe::run_set(&path, &value, &name, allow_destructive).await,
+        CliCommand::WriteRaw {
+            opcode,
+            payload,
+            name,
+            wait_ms,
+        } => enya_probe::run_write_raw(&opcode, &payload, &name, wait_ms).await,
         CliCommand::Replay { path } => {
             let output = enya_probe::run_replay(&path)?;
             for event in &output.events {

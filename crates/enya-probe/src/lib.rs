@@ -1,7 +1,8 @@
 use clap::{Parser, Subcommand};
 use enya_ble::BtleplugTransport;
+use enya_ble_api::chunk::{ChunkError, chunk_frame};
 use enya_ble_api::{
-    BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter,
+    BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter, WriteMode,
 };
 use enya_client::{ApiValue, DeviceSelector};
 use enya_core::{Command, CommandId, CommandParams, DeviceProfile, Event, ProfileStore};
@@ -9,7 +10,7 @@ use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::command_map::{CommandMap, CommandMapError};
 use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
-use enya_protocol::frame::{DecodeError, FrameCodec};
+use enya_protocol::frame::{DecodeError, EncodeError, Frame, FrameCodec};
 use enya_protocol::link::{LinkConfig, LinkHandle, LinkTask};
 use enya_protocol::plan::{CommandPlan, PlanError, PlanOutcome, PlanStep};
 use enya_service::{Service, ServiceConfig, ServiceError};
@@ -58,6 +59,16 @@ pub enum CliCommand {
         #[arg(long)]
         allow_destructive: bool,
     },
+    WriteRaw {
+        #[arg(long)]
+        opcode: String,
+        #[arg(long, default_value = "")]
+        payload: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = 2000)]
+        wait_ms: u64,
+    },
     Replay {
         path: std::path::PathBuf,
     },
@@ -83,6 +94,10 @@ pub enum ProbeError {
     Hex(#[from] hex::FromHexError),
     #[error("decode error: {0}")]
     Decode(#[from] DecodeError),
+    #[error("encode error: {0}")]
+    Encode(#[from] EncodeError),
+    #[error("chunk error: {0}")]
+    Chunk(#[from] ChunkError),
     #[error("unknown response opcode: 0x{0:04X}")]
     UnknownResponse(u16),
     #[error("unknown path: {0}")]
@@ -433,6 +448,88 @@ pub async fn run_set(
         },
     )
     .await
+}
+
+pub async fn run_write_raw(
+    opcode: &str,
+    payload: &str,
+    name: &str,
+    wait_ms: u64,
+) -> Result<(), ProbeError> {
+    let opcode = parse_opcode(opcode)?;
+    let payload = parse_payload(payload)?;
+    let connection = connect_transport(name).await?;
+    let mut codec = Nexg2Codec::default();
+    let bytes = codec.encode(&Frame { opcode, payload })?;
+    println!("tx: {}", hex::encode(&bytes));
+
+    let mut events = connection.transport.events();
+    for chunk in chunk_frame(&bytes, connection.profile.chunk_size)? {
+        connection
+            .transport
+            .write_chunk(
+                &connection.device,
+                connection.write,
+                chunk,
+                WriteMode::WithResponse,
+            )
+            .await?;
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, events.recv()).await {
+            Ok(Ok(BleEvent::Notification { device, bytes, .. })) if device == connection.device => {
+                println!("rx: {}", hex::encode(&bytes));
+                match codec.decode(&bytes) {
+                    Ok(frames) => {
+                        for frame in frames {
+                            println!(
+                                "frame: opcode=0x{:04X} payload={}",
+                                frame.opcode,
+                                hex::encode(&frame.payload)
+                            );
+                        }
+                    }
+                    Err(error) => println!("decode error: {error}"),
+                }
+            }
+            Ok(Ok(BleEvent::Disconnected { device })) if device == connection.device => {
+                println!("disconnected");
+                break;
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => break,
+            Err(_) => break,
+        }
+    }
+
+    connection.transport.disconnect(&connection.device).await?;
+    Ok(())
+}
+
+fn parse_opcode(value: &str) -> Result<u16, ProbeError> {
+    let trimmed = value.trim();
+    let digits = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    u16::from_str_radix(digits, 16).map_err(|_| ProbeError::InvalidValue(value.into()))
+}
+
+fn parse_payload(value: &str) -> Result<Vec<u8>, ProbeError> {
+    let digits: String = value
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace() && *ch != ':' && *ch != '_')
+        .collect();
+    if digits.is_empty() {
+        return Ok(Vec::new());
+    }
+    hex::decode(digits).map_err(Into::into)
 }
 
 fn parse_set(path: &str, value: &str) -> Result<(CommandId, CommandParams), ProbeError> {

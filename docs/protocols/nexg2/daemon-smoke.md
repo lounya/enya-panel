@@ -42,3 +42,5 @@ battery: 4 master_volume: 5
 $ ./target/debug/enya daemon stop
 stopped
 ```
+
+Write proof for the same unit: `docs/protocols/nexg2/write-proof.md`.

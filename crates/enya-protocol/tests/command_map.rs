@@ -195,6 +195,59 @@ fn decodes_tone_name() {
 }
 
 #[test]
+fn loads_write_specs_with_exact_opcodes() {
+    let map = map();
+    for (id, request_opcode, response_opcode) in [
+        (CommandId::SetToneSet, 0x0031, 0x2031),
+        (CommandId::SaveToneName, 0x0032, 0x2032),
+    ] {
+        let spec = map
+            .spec(id)
+            .unwrap_or_else(|| panic!("missing spec for {id:?}"));
+        assert_eq!(spec.request_opcode, request_opcode);
+        assert_eq!(spec.response_opcode, response_opcode);
+        assert!(spec.verified, "write spec for {id:?} is hardware-verified");
+        assert!(
+            map.fixture(id).is_some(),
+            "verified spec for {id:?} has a fixture"
+        );
+    }
+}
+
+#[test]
+fn encodes_tone_set_write() {
+    let frames = map()
+        .encode(&Command {
+            id: CommandId::SetToneSet,
+            params: CommandParams::ToneSet {
+                bank: 0,
+                presets: [0, 0, 2, 0],
+            },
+        })
+        .unwrap();
+    assert_eq!(frames[0].opcode, 0x0031);
+    assert_eq!(frames[0].payload, vec![0, 0, 0, 2, 0]);
+}
+
+#[test]
+fn encodes_tone_name_write() {
+    let frames = map()
+        .encode(&Command {
+            id: CommandId::SaveToneName,
+            params: CommandParams::SaveToneName {
+                bank: 0,
+                preset: 0,
+                name: "Dread".into(),
+            },
+        })
+        .unwrap();
+    let mut expected = vec![0, 0, 0];
+    expected.extend(fixed("Dread", 16));
+    assert_eq!(frames[0].opcode, 0x0032);
+    assert_eq!(frames[0].payload, expected);
+}
+
+#[test]
 fn synthetic_write_table_encodes_and_matches_fixture() {
     let table = r#"
 [[commands]]
