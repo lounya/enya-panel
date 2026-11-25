@@ -1,0 +1,38 @@
+[[profiles]]
+profile_id = "nexg_se/0"
+enum = "NEXG_SE"
+variant_index = 0
+ble_names = ["NEXG SE System"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG SE System"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
+[[profiles]]
+profile_id = "x3_pro/sp1s-g"
+enum = "X3_PRO"
+ble_names = ["SP1S-G_BLE"]
+family = "generic_aa55"
+write_uuid = "0000ab09-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0a-0000-1000-8000-00805f9b34fb"
+origin = "manual"
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["SP1S-G_BLE"]
+service_uuids = []
+expected_fields = []
