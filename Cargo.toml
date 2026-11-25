@@ -43,5 +43,3 @@ enya-ble = { path = "crates/enya-ble" }
 enya-mock = { path = "crates/enya-mock" }
 enya-client = { path = "crates/enya-client" }
 enya-service = { path = "crates/enya-service" }
-enya-daemon = { path = "crates/enya-daemon" }
-enya-cli = { path = "crates/enya-cli" }

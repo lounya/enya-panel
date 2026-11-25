@@ -58,7 +58,14 @@ async fn scan_merges_rssi_update_without_losing_name() {
         let service = service.clone();
         async move { service.scan(Duration::from_millis(1000)).await }
     });
-    sleep(Duration::from_millis(50)).await;
+    let started = tokio::time::Instant::now();
+    while transport.event_subscriber_count() == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "scan never subscribed to transport events"
+        );
+        sleep(Duration::from_millis(5)).await;
+    }
     transport.push_scan(ScanEvent::Updated {
         id: DeviceId(NEXG_SE_DEVICE_ID.into()),
         name: None,

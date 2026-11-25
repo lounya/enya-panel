@@ -49,9 +49,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{ApiRequest, ApiResponse, ApiValue, ServerMessage};
+    use crate::api::{ApiErrorCode, ApiRequest, ApiResponse, ApiValue, ServerMessage};
     use crate::error::ClientError;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test]
     async fn record_round_trip() {
@@ -130,6 +130,28 @@ mod tests {
             .unwrap();
         let error = read_message::<_, ServerMessage>(&mut b).await.unwrap_err();
         assert!(matches!(error, ClientError::Protocol(_)));
+    }
+
+    #[tokio::test]
+    async fn overlong_payload_is_rejected_before_writing() {
+        let (mut a, mut b) = tokio::io::duplex(64);
+        let message = ServerMessage::Response {
+            request_id: 3,
+            response: ApiResponse::Error {
+                code: ApiErrorCode::Internal,
+                message: "x".repeat(MAX_RECORD_LEN + 1),
+            },
+        };
+        let error = write_message(&mut a, &message).await.unwrap_err();
+        assert!(matches!(error, ClientError::Protocol(_)));
+        drop(a);
+        let mut written = Vec::new();
+        b.read_to_end(&mut written).await.unwrap();
+        assert!(
+            written.is_empty(),
+            "the writer emitted {} bytes for an overlong payload",
+            written.len()
+        );
     }
 
     #[tokio::test]

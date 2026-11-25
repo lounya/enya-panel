@@ -299,6 +299,72 @@ async fn request_before_hello_is_rejected() {
 }
 
 #[tokio::test]
+async fn hello_version_mismatch_is_rejected() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let stream = UnixStream::connect(&daemon.socket).await.unwrap();
+    let (mut reader, mut writer) = stream.into_split();
+    write_message(
+        &mut writer,
+        &ClientMessage::Request {
+            request_id: 0,
+            request: ApiRequest::Hello {
+                version: API_VERSION + 1,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    match read_message::<_, ServerMessage>(&mut reader).await.unwrap() {
+        ServerMessage::Response {
+            request_id,
+            response,
+        } => {
+            assert_eq!(request_id, 0);
+            match response {
+                ApiResponse::Error { code, .. } => assert_eq!(code, ApiErrorCode::VersionMismatch),
+                other => panic!("unexpected response: {other:?}"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn request_id_zero_after_handshake_closes_connection() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let (mut reader, mut writer) = raw_handshake(&daemon.socket).await;
+    write_message(
+        &mut writer,
+        &ClientMessage::Request {
+            request_id: 0,
+            request: ApiRequest::Status,
+        },
+    )
+    .await
+    .unwrap();
+    match read_message::<_, ServerMessage>(&mut reader).await.unwrap() {
+        ServerMessage::Response {
+            request_id,
+            response,
+        } => {
+            assert_eq!(request_id, 0);
+            match response {
+                ApiResponse::Error { code, .. } => assert_eq!(code, ApiErrorCode::VersionMismatch),
+                other => panic!("unexpected response: {other:?}"),
+            }
+        }
+    }
+    let closed = timeout(
+        Duration::from_secs(2),
+        read_message::<_, ServerMessage>(&mut reader),
+    )
+    .await
+    .expect("the daemon must close the connection after request id 0");
+    assert!(closed.is_err(), "expected the connection to close");
+}
+
+#[tokio::test]
 async fn silent_client_does_not_block_another() {
     let daemon = Daemon::spawn();
     wait_for_socket(&daemon.socket).await;
@@ -397,7 +463,7 @@ async fn client_disconnect_during_scan_keeps_daemon_alive() {
         &mut writer,
         &ClientMessage::Request {
             request_id: 1,
-            request: ApiRequest::Scan { timeout_ms: 1000 },
+            request: ApiRequest::Scan { timeout_ms: 3000 },
         },
     )
     .await

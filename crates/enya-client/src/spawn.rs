@@ -96,13 +96,24 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let socket = dir.path().join("enya.sock");
         spawn_detached(&script, &socket).unwrap();
-        for _ in 0..100 {
-            if out.exists() {
-                break;
+        let expected = format!(
+            "--socket-path\n{}\nENV={}\n",
+            socket.display(),
+            socket.display()
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let written = loop {
+            if let Ok(written) = std::fs::read_to_string(&out)
+                && written == expected
+            {
+                break written;
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the fake daemon did not write its full argument list"
+            );
             std::thread::sleep(Duration::from_millis(10));
-        }
-        let written = std::fs::read_to_string(&out).unwrap();
+        };
         let lines: Vec<&str> = written.lines().collect();
         assert_eq!(lines[0], "--socket-path");
         assert_eq!(lines[1], socket.to_str().unwrap());

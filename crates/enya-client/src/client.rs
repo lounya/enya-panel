@@ -19,6 +19,17 @@ use crate::wire::{read_message, write_message};
 type PendingSender = oneshot::Sender<Result<ApiResponse, ClientError>>;
 type PendingMap = Arc<Mutex<HashMap<RequestId, PendingSender>>>;
 
+struct PendingGuard {
+    pending: PendingMap,
+    request_id: RequestId,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        let _ = self.pending.lock().unwrap().remove(&self.request_id);
+    }
+}
+
 pub struct Client {
     next_request_id: AtomicU64,
     requests: mpsc::Sender<ClientMessage>,
@@ -175,8 +186,12 @@ impl Client {
     ) -> Result<ApiResponse, ClientError> {
         let (sender, receiver) = oneshot::channel();
         self.pending.lock().unwrap().insert(request_id, sender);
+        // A cancelled caller drops the receiver; the guard keeps the map from leaking its sender.
+        let _guard = PendingGuard {
+            pending: self.pending.clone(),
+            request_id,
+        };
         if self.closed.load(Ordering::SeqCst) {
-            let _ = self.pending.lock().unwrap().remove(&request_id);
             return Err(ClientError::Protocol("daemon connection closed".into()));
         }
         if self
@@ -188,7 +203,6 @@ impl Client {
             .await
             .is_err()
         {
-            let _ = self.pending.lock().unwrap().remove(&request_id);
             return Err(ClientError::Protocol("daemon connection closed".into()));
         }
         receiver
