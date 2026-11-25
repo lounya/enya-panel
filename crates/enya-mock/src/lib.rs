@@ -1,3 +1,7 @@
+pub mod canned;
+
+pub use canned::{CannedTransport, NEXG_SE_BLE_NAME, NEXG_SE_DEVICE_ID, NOTIFY_UUID, WRITE_UUID};
+
 use enya_ble_api::{
     BleError, BleEvent, BleTransport, CharacteristicId, CharacteristicInfo,
     CharacteristicProperties, DeviceId, ScanEvent, ScanFilter, WriteMode, WriteOutcome,
