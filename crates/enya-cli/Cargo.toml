@@ -1,0 +1,20 @@
+[package]
+name = "enya-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "enya"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+enya-client.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+enya-core.workspace = true
+tempfile.workspace = true

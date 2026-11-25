@@ -10,6 +10,7 @@ members = [
     "crates/enya-service",
     "crates/enya-probe",
     "crates/enya-daemon",
+    "crates/enya-cli",
 ]
 
 [workspace.package]
@@ -43,3 +44,4 @@ enya-mock = { path = "crates/enya-mock" }
 enya-client = { path = "crates/enya-client" }
 enya-service = { path = "crates/enya-service" }
 enya-daemon = { path = "crates/enya-daemon" }
+enya-cli = { path = "crates/enya-cli" }

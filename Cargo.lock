@@ -373,6 +373,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "enya-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "enya-client",
+ "enya-core",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "enya-client"
 version = "0.1.0"
 dependencies = [

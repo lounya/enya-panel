@@ -1,0 +1,139 @@
+use std::path::PathBuf;
+
+#[derive(Debug, clap::Parser)]
+#[command(name = "enya", version, about = "Enya guitar control panel")]
+pub struct Cli {
+    #[arg(long, global = true)]
+    pub socket_path: Option<PathBuf>,
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum Command {
+    Daemon {
+        #[command(subcommand)]
+        command: DaemonCommand,
+    },
+    Scan {
+        #[arg(long, default_value_t = 5000)]
+        timeout_ms: u64,
+    },
+    Info {
+        #[arg(long, conflicts_with = "name")]
+        device: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    Get {
+        path: String,
+        #[arg(long)]
+        bank: Option<u8>,
+        #[arg(long)]
+        preset: Option<u8>,
+        #[arg(long, conflicts_with = "name")]
+        device: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum DaemonCommand {
+    Start,
+    Status,
+    Stop,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn parses_all_daemon_commands() {
+        let start = Cli::try_parse_from(["enya", "daemon", "start"]).unwrap();
+        assert!(matches!(
+            start.command,
+            Command::Daemon {
+                command: DaemonCommand::Start
+            }
+        ));
+        let status = Cli::try_parse_from(["enya", "daemon", "status"]).unwrap();
+        assert!(matches!(
+            status.command,
+            Command::Daemon {
+                command: DaemonCommand::Status
+            }
+        ));
+        let stop = Cli::try_parse_from(["enya", "daemon", "stop"]).unwrap();
+        assert!(matches!(
+            stop.command,
+            Command::Daemon {
+                command: DaemonCommand::Stop
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_scan_with_timeout_and_json() {
+        let cli = Cli::try_parse_from(["enya", "scan", "--timeout-ms", "1000", "--json"]).unwrap();
+        assert!(cli.json);
+        assert!(matches!(cli.command, Command::Scan { timeout_ms: 1000 }));
+    }
+
+    #[test]
+    fn parses_global_socket_path_before_and_after_subcommand() {
+        let before = Cli::try_parse_from(["enya", "--socket-path", "/tmp/a.sock", "scan"]).unwrap();
+        assert_eq!(before.socket_path, Some(PathBuf::from("/tmp/a.sock")));
+        let after = Cli::try_parse_from(["enya", "scan", "--socket-path", "/tmp/b.sock"]).unwrap();
+        assert_eq!(after.socket_path, Some(PathBuf::from("/tmp/b.sock")));
+    }
+
+    #[test]
+    fn parses_info_and_get_selectors() {
+        let info = Cli::try_parse_from(["enya", "info", "--device", "abc"]).unwrap();
+        assert!(matches!(
+            info.command,
+            Command::Info {
+                device: Some(_),
+                name: None
+            }
+        ));
+        let info = Cli::try_parse_from(["enya", "info", "--name", "NEXG SE"]).unwrap();
+        assert!(matches!(
+            info.command,
+            Command::Info {
+                device: None,
+                name: Some(_)
+            }
+        ));
+        let get = Cli::try_parse_from(["enya", "get", "mixer.console", "--device", "abc"]).unwrap();
+        assert!(matches!(
+            get.command,
+            Command::Get {
+                device: Some(_),
+                name: None,
+                ..
+            }
+        ));
+        let get =
+            Cli::try_parse_from(["enya", "get", "mixer.console", "--name", "NEXG SE"]).unwrap();
+        assert!(matches!(
+            get.command,
+            Command::Get {
+                device: None,
+                name: Some(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn device_and_name_conflict() {
+        assert!(Cli::try_parse_from(["enya", "info", "--device", "a", "--name", "b"]).is_err());
+        assert!(Cli::try_parse_from(["enya", "get", "p", "--device", "a", "--name", "b"]).is_err());
+    }
+}
