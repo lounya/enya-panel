@@ -6,6 +6,7 @@ members = [
     "crates/enya-ble-api",
     "crates/enya-ble",
     "crates/enya-mock",
+    "crates/enya-client",
     "crates/enya-probe",
 ]
 
@@ -15,7 +16,7 @@ license = "MIT"
 rust-version = "1.100"
 
 [workspace.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util", "net", "io-util", "signal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -36,3 +37,4 @@ enya-protocol = { path = "crates/enya-protocol" }
 enya-ble-api = { path = "crates/enya-ble-api" }
 enya-ble = { path = "crates/enya-ble" }
 enya-mock = { path = "crates/enya-mock" }
+enya-client = { path = "crates/enya-client" }

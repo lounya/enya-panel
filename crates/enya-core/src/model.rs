@@ -154,7 +154,7 @@ pub enum Event {
     Raw { opcode: u16, payload: Vec<u8> },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct VersionInfo {
     pub device_name: String,
     pub boot_version: String,
@@ -163,13 +163,13 @@ pub struct VersionInfo {
     pub run_mode: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeviceIdentity {
     pub device_level: u8,
     pub device_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GlobalSettings {
     pub master_volume: u8,
     pub screen_light: u8,
@@ -179,20 +179,20 @@ pub struct GlobalSettings {
     pub battery: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SoundConsoleState {
     pub switch: u8,
     pub kind: u8,
     pub gt_in: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ToneSetState {
     pub bank: u8,
     pub presets: [u8; 4],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ToneNameState {
     pub bank: u8,
     pub preset: u8,
