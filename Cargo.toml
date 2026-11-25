@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/enya-core",
+    "crates/enya-protocol",
+    "crates/enya-ble-api",
+    "crates/enya-ble",
+    "crates/enya-mock",
+    "crates/enya-probe",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }
+uuid = { version = "1", features = ["serde"] }
+async-trait = "0.1"
+toml = "1"
+hex = "0.4"
+btleplug = "0.13.5"
+futures = "0.3"
+proptest = "1"
+tempfile = "3"
+
+enya-core = { path = "crates/enya-core" }
+enya-protocol = { path = "crates/enya-protocol" }
+enya-ble-api = { path = "crates/enya-ble-api" }
+enya-ble = { path = "crates/enya-ble" }
+enya-mock = { path = "crates/enya-mock" }
