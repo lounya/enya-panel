@@ -99,6 +99,16 @@ pub struct ReplayOutput {
     pub expected: Vec<BTreeMap<String, String>>,
 }
 
+impl ReplayOutput {
+    pub fn into_state(self) -> enya_core::DeviceState {
+        let mut state = enya_core::DeviceState::default();
+        for event in &self.events {
+            state.apply(event);
+        }
+        state
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct ReplayRecord {
     #[serde(default, rename = "ts")]
