@@ -6,11 +6,20 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+clap.workspace = true
+enya-ble.workspace = true
+enya-ble-api.workspace = true
 enya-client.workspace = true
+enya-mock.workspace = true
+enya-service.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
+enya-core.workspace = true
 tempfile.workspace = true

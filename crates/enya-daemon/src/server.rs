@@ -1,0 +1,421 @@
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use enya_ble::BtleplugTransport;
+use enya_ble_api::{BleError, BleTransport};
+use enya_client::{
+    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ClientError, ClientMessage, ServerMessage,
+    read_message, write_message,
+};
+#[cfg(debug_assertions)]
+use enya_mock::CannedTransport;
+use enya_service::{Service, ServiceConfig, ServiceError};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::task::JoinSet;
+
+use crate::lifecycle::{LifecycleError, LockOutcome, SocketPaths, acquire_lock, remove_socket};
+
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+const WRITER_QUEUE: usize = 32;
+const REQUEST_PERMITS: usize = 32;
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonError {
+    #[error("lifecycle error: {0}")]
+    Lifecycle(#[from] LifecycleError),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("service error: {0}")]
+    Service(#[from] ServiceError),
+    #[error("ble error: {0}")]
+    Ble(#[from] BleError),
+}
+
+#[derive(Debug, clap::Parser)]
+#[command(name = "enya-daemon", version, about = "Enya BLE control daemon")]
+pub struct Args {
+    #[arg(long)]
+    pub socket_path: Option<PathBuf>,
+    #[cfg(debug_assertions)]
+    #[arg(long)]
+    pub mock: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunOutcome {
+    Stopped,
+    AlreadyRunning,
+}
+
+pub async fn run(args: Args) -> Result<RunOutcome, DaemonError> {
+    let paths = SocketPaths::resolve(args.socket_path.as_deref());
+    paths.ensure_parent()?;
+
+    let lock = match acquire_lock(&paths.lock)? {
+        LockOutcome::Acquired(lock) => lock,
+        LockOutcome::AlreadyRunning { pid } => {
+            if let Some(pid) = pid {
+                tracing::info!(pid, "another enya-daemon holds the lock");
+            } else {
+                tracing::info!("another enya-daemon holds the lock, owner pid unavailable");
+            }
+            return Ok(RunOutcome::AlreadyRunning);
+        }
+    };
+
+    let transport = match make_transport(&args).await {
+        Ok(transport) => transport,
+        Err(error) => {
+            lock.release();
+            return Err(error);
+        }
+    };
+    let service = match Service::new(transport, ServiceConfig::embedded()) {
+        Ok(service) => Arc::new(service),
+        Err(error) => {
+            lock.release();
+            return Err(error.into());
+        }
+    };
+
+    let listener = match bind_socket(&paths.socket) {
+        Ok(listener) => listener,
+        Err(error) => {
+            service.shutdown().await;
+            lock.release();
+            return Err(error);
+        }
+    };
+
+    let (shutdown, _) = watch::channel(false);
+    let signals = match spawn_signals(shutdown.clone()) {
+        Ok(signals) => signals,
+        Err(error) => {
+            let _ = remove_socket(&paths.socket);
+            service.shutdown().await;
+            lock.release();
+            return Err(error.into());
+        }
+    };
+
+    let served = serve(listener, service.clone(), shutdown).await;
+    signals.abort();
+    service.shutdown().await;
+    let cleaned = remove_socket(&paths.socket);
+    lock.release();
+    served?;
+    cleaned?;
+    Ok(RunOutcome::Stopped)
+}
+
+#[cfg(debug_assertions)]
+async fn make_transport(args: &Args) -> Result<Arc<dyn BleTransport>, DaemonError> {
+    if args.mock {
+        return Ok(Arc::new(CannedTransport::nexg_se()));
+    }
+    Ok(Arc::new(BtleplugTransport::new().await?))
+}
+
+#[cfg(not(debug_assertions))]
+async fn make_transport(_args: &Args) -> Result<Arc<dyn BleTransport>, DaemonError> {
+    Ok(Arc::new(BtleplugTransport::new().await?))
+}
+
+fn bind_socket(path: &Path) -> Result<UnixListener, DaemonError> {
+    remove_socket(path)?;
+    let listener = UnixListener::bind(path)?;
+    if let Err(error) = std::fs::set_permissions(path, Permissions::from_mode(0o600)) {
+        let _ = remove_socket(path);
+        return Err(error.into());
+    }
+    Ok(listener)
+}
+
+fn spawn_signals(shutdown: watch::Sender<bool>) -> std::io::Result<tokio::task::JoinHandle<()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    Ok(tokio::spawn(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        let _ = shutdown.send(true);
+    }))
+}
+
+pub async fn serve(
+    listener: UnixListener,
+    service: Arc<Service>,
+    shutdown: watch::Sender<bool>,
+) -> Result<(), DaemonError> {
+    let mut shutdown_rx = shutdown.subscribe();
+    if *shutdown_rx.borrow() {
+        return Ok(());
+    }
+
+    let mut connections: JoinSet<()> = JoinSet::new();
+    loop {
+        tokio::select! {
+            _ = shutdown_rx.changed() => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, peer)) => {
+                    let service = service.clone();
+                    let shutdown = shutdown.clone();
+                    connections.spawn(async move {
+                        let peer = std::os::unix::net::SocketAddr::from(peer);
+                        if let Err(error) =
+                            serve_client(stream, service, shutdown, peer.clone()).await
+                        {
+                            tracing::debug!(?peer, %error, "client connection failed");
+                        }
+                    });
+                }
+                Err(error) => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                    return Err(error.into());
+                }
+            },
+            joined = connections.join_next(), if !connections.is_empty() => match joined {
+                None => {}
+                Some(Err(error)) => tracing::debug!(%error, "connection task failed"),
+                Some(Ok(())) => {}
+            },
+        }
+    }
+
+    let deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
+    while !connections.is_empty() {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        tokio::select! {
+            joined = connections.join_next() => match joined {
+                None => break,
+                Some(Err(error)) => tracing::debug!(%error, "connection task failed"),
+                Some(Ok(())) => {}
+            },
+            _ = tokio::time::sleep(remaining) => break,
+        }
+    }
+    connections.abort_all();
+    while connections.join_next().await.is_some() {}
+    Ok(())
+}
+
+async fn serve_client(
+    stream: UnixStream,
+    service: Arc<Service>,
+    shutdown: watch::Sender<bool>,
+    peer: SocketAddr,
+) -> Result<(), ClientError> {
+    tracing::debug!(?peer, "client connected");
+    let (mut reader, mut writer) = stream.into_split();
+    let (messages, mut outgoing) = mpsc::channel::<ServerMessage>(WRITER_QUEUE);
+    let writer_task = tokio::spawn(async move {
+        while let Some(message) = outgoing.recv().await {
+            if let Err(error) = write_message(&mut writer, &message).await {
+                tracing::debug!(%error, "failed to write a response");
+                break;
+            }
+        }
+    });
+
+    let first = match tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        read_message::<_, ClientMessage>(&mut reader),
+    )
+    .await
+    {
+        Ok(Ok(message)) => message,
+        Ok(Err(error)) => {
+            drop(messages);
+            let _ = writer_task.await;
+            return Err(error);
+        }
+        Err(_) => {
+            tracing::debug!(?peer, "handshake timed out");
+            drop(messages);
+            let _ = writer_task.await;
+            return Err(ClientError::Timeout);
+        }
+    };
+
+    let ClientMessage::Request {
+        request_id,
+        request,
+    } = first;
+    match &request {
+        ApiRequest::Hello { version } if request_id == 0 => {
+            if *version != API_VERSION {
+                let response = ApiResponse::Error {
+                    code: ApiErrorCode::VersionMismatch,
+                    message: format!("daemon API version {API_VERSION}, client sent {version}"),
+                };
+                let _ = messages
+                    .send(ServerMessage::Response {
+                        request_id: 0,
+                        response,
+                    })
+                    .await;
+                drop(messages);
+                let _ = writer_task.await;
+                return Ok(());
+            }
+            let response = ApiResponse::Hello {
+                version: API_VERSION,
+                daemon_version: env!("CARGO_PKG_VERSION").into(),
+            };
+            if messages
+                .send(ServerMessage::Response {
+                    request_id: 0,
+                    response,
+                })
+                .await
+                .is_err()
+            {
+                let _ = writer_task.await;
+                return Ok(());
+            }
+        }
+        _ => {
+            let response = ApiResponse::Error {
+                code: ApiErrorCode::VersionMismatch,
+                message: "the first message must be hello with request id 0".into(),
+            };
+            let _ = messages
+                .send(ServerMessage::Response {
+                    request_id,
+                    response,
+                })
+                .await;
+            drop(messages);
+            let _ = writer_task.await;
+            return Ok(());
+        }
+    }
+
+    let permits = Arc::new(Semaphore::new(REQUEST_PERMITS));
+    let mut requests: JoinSet<()> = JoinSet::new();
+    loop {
+        let message = match read_message::<_, ClientMessage>(&mut reader).await {
+            Ok(message) => message,
+            Err(error) => {
+                tracing::debug!(?peer, %error, "client read loop ended");
+                break;
+            }
+        };
+        let ClientMessage::Request {
+            request_id,
+            request,
+        } = message;
+        if request_id == 0 {
+            let response = ApiResponse::Error {
+                code: ApiErrorCode::VersionMismatch,
+                message: "request id 0 is reserved for the handshake".into(),
+            };
+            let _ = messages
+                .send(ServerMessage::Response {
+                    request_id,
+                    response,
+                })
+                .await;
+            break;
+        }
+        if matches!(request, ApiRequest::Shutdown) {
+            let response = ApiResponse::Ok;
+            // a full queue means the client is not reading; the reply is best effort
+            let _ = messages.try_send(ServerMessage::Response {
+                request_id,
+                response,
+            });
+            let _ = shutdown.send(true);
+            requests.abort_all();
+            while requests.join_next().await.is_some() {}
+            drop(messages);
+            let _ = writer_task.await;
+            return Ok(());
+        }
+        let Ok(permit) = permits.clone().acquire_owned().await else {
+            break;
+        };
+        let service = service.clone();
+        let responses = messages.clone();
+        requests.spawn(async move {
+            let _permit = permit;
+            let response = dispatch(&service, request).await;
+            let _ = responses
+                .send(ServerMessage::Response {
+                    request_id,
+                    response,
+                })
+                .await;
+        });
+        while let Some(joined) = requests.try_join_next() {
+            if let Err(error) = joined {
+                tracing::debug!(%error, "request task failed");
+            }
+        }
+    }
+
+    // A dropped client must not cancel a side effect that is already running.
+    while let Some(joined) = requests.join_next().await {
+        if let Err(error) = joined {
+            tracing::debug!(%error, "request task failed");
+        }
+    }
+    drop(messages);
+    let _ = writer_task.await;
+    Ok(())
+}
+
+async fn dispatch(service: &Service, request: ApiRequest) -> ApiResponse {
+    let result = match request {
+        ApiRequest::Status => {
+            let status = service.status();
+            Ok(ApiResponse::Status {
+                pid: std::process::id(),
+                connected: status.connected,
+                device: status.device,
+            })
+        }
+        ApiRequest::Scan { timeout_ms } => service
+            .scan(Duration::from_millis(timeout_ms))
+            .await
+            .map(|devices| ApiResponse::Devices { devices }),
+        ApiRequest::Connect { selector } => service
+            .connect(selector)
+            .await
+            .map(|device| ApiResponse::Connected { device }),
+        ApiRequest::Info => service.info().await.map(|info| ApiResponse::Info { info }),
+        ApiRequest::Get { path, bank, preset } => service
+            .get(&path, bank, preset)
+            .await
+            .map(|value| ApiResponse::Value { value }),
+        ApiRequest::Disconnect => service.disconnect().await.map(|()| ApiResponse::Ok),
+        ApiRequest::Hello { .. } => Err(ServiceError::InvalidArgument(
+            "unexpected hello after the handshake".into(),
+        )),
+        ApiRequest::Shutdown => Err(ServiceError::InvalidArgument(
+            "unexpected shutdown request".into(),
+        )),
+    };
+    match result {
+        Ok(response) => response,
+        Err(error) => ApiResponse::Error {
+            code: error.code(),
+            message: error.to_string(),
+        },
+    }
+}

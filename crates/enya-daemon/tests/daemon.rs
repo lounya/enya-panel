@@ -1,0 +1,558 @@
+#![cfg(debug_assertions)]
+
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use enya_client::{
+    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, Client, ClientError,
+    ClientMessage, DeviceInfo, DeviceSelector, DeviceSummary, ServerMessage,
+    connect_or_spawn_with_daemon, lock_path_for, read_message, write_message,
+};
+use tempfile::TempDir;
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::time::{Instant, sleep, timeout};
+
+struct Daemon {
+    child: Option<std::process::Child>,
+    _dir: TempDir,
+    socket: PathBuf,
+}
+
+impl Daemon {
+    fn spawn() -> Self {
+        Self::spawn_in(tempfile::tempdir().unwrap())
+    }
+
+    fn spawn_in(dir: TempDir) -> Self {
+        let socket = dir.path().join("enya.sock");
+        let child = Self::child(&socket);
+        Self {
+            child: Some(child),
+            _dir: dir,
+            socket,
+        }
+    }
+
+    fn spawn_at(socket: PathBuf) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let child = Self::child(&socket);
+        Self {
+            child: Some(child),
+            _dir: dir,
+            socket,
+        }
+    }
+
+    fn child(socket: &Path) -> Child {
+        Command::new(env!("CARGO_BIN_EXE_enya-daemon"))
+            .arg("--mock")
+            .arg("--socket-path")
+            .arg(socket)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn enya-daemon")
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.as_ref().unwrap().id()
+    }
+
+    fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
+        let child = self.child.as_mut()?;
+        let status = child.try_wait().expect("query daemon status");
+        if status.is_some() {
+            self.child.take();
+        }
+        status
+    }
+
+    fn wait(&mut self) -> std::process::ExitStatus {
+        self.child.take().unwrap().wait().unwrap()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+async fn wait_for_socket(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if path.exists() {
+            return;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("socket {} did not appear", path.display());
+}
+
+async fn wait_for_gone(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if !path.exists() {
+            return;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("socket {} was not removed", path.display());
+}
+
+async fn raw_handshake(path: &Path) -> (OwnedReadHalf, OwnedWriteHalf) {
+    let stream = UnixStream::connect(path).await.expect("connect to daemon");
+    let (mut reader, mut writer) = stream.into_split();
+    write_message(
+        &mut writer,
+        &ClientMessage::Request {
+            request_id: 0,
+            request: ApiRequest::Hello {
+                version: API_VERSION,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    match read_message::<_, ServerMessage>(&mut reader).await.unwrap() {
+        ServerMessage::Response {
+            request_id,
+            response,
+        } => {
+            assert_eq!(request_id, 0);
+            match response {
+                ApiResponse::Hello { version, .. } => assert_eq!(version, API_VERSION),
+                other => panic!("unexpected handshake response: {other:?}"),
+            }
+        }
+    }
+    (reader, writer)
+}
+
+async fn connect_client(socket: &Path) -> Client {
+    Client::connect(socket).await.expect("connect client")
+}
+
+async fn status_of(client: &Client) -> (u32, bool) {
+    match client.call(ApiRequest::Status).await.unwrap() {
+        ApiResponse::Status { pid, connected, .. } => (pid, connected),
+        other => panic!("unexpected status response: {other:?}"),
+    }
+}
+
+async fn scan(client: &Client, timeout_ms: u64) -> Vec<DeviceSummary> {
+    match client.call(ApiRequest::Scan { timeout_ms }).await.unwrap() {
+        ApiResponse::Devices { devices } => devices,
+        other => panic!("unexpected scan response: {other:?}"),
+    }
+}
+
+async fn connect_auto(client: &Client) -> DeviceSummary {
+    match client
+        .call(ApiRequest::Connect {
+            selector: DeviceSelector::Auto,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::Connected { device } => device,
+        other => panic!("unexpected connect response: {other:?}"),
+    }
+}
+
+async fn info(client: &Client) -> DeviceInfo {
+    match client.call(ApiRequest::Info).await.unwrap() {
+        ApiResponse::Info { info } => info,
+        other => panic!("unexpected info response: {other:?}"),
+    }
+}
+
+async fn get(client: &Client, path: &str, bank: Option<u8>, preset: Option<u8>) -> ApiValue {
+    match client
+        .call(ApiRequest::Get {
+            path: path.into(),
+            bank,
+            preset,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::Value { value } => value,
+        other => panic!("unexpected get response: {other:?}"),
+    }
+}
+
+async fn shutdown(client: &Client) {
+    match client.call(ApiRequest::Shutdown).await.unwrap() {
+        ApiResponse::Ok => {}
+        other => panic!("unexpected shutdown response: {other:?}"),
+    }
+}
+
+fn mode_of(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn inode_of(path: &Path) -> u64 {
+    std::fs::metadata(path).unwrap().ino()
+}
+
+fn write_stale_lock(socket: &Path) {
+    let lock = lock_path_for(socket);
+    std::fs::write(&lock, r#"{"pid":4294967295,"start_time":1}"#).unwrap();
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[tokio::test]
+async fn socket_and_lock_are_private() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let (_reader, _writer) = raw_handshake(&daemon.socket).await;
+    assert_eq!(mode_of(&daemon.socket), 0o600);
+    let lock = lock_path_for(&daemon.socket);
+    assert_eq!(mode_of(&lock), 0o600);
+}
+
+#[tokio::test]
+async fn hello_and_status() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    let (pid, connected) = status_of(&client).await;
+    assert_eq!(pid, daemon.pid());
+    assert!(!connected);
+}
+
+#[tokio::test]
+async fn scan_connect_info_and_get() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+
+    let devices = scan(&client, 100).await;
+    let found = devices
+        .iter()
+        .find(|device| device.id == "mock-nexg-se")
+        .expect("mock device in scan results");
+    assert_eq!(found.name.as_deref(), Some("NEXG SE System"));
+
+    let device = connect_auto(&client).await;
+    assert_eq!(device.id, "mock-nexg-se");
+
+    let info = info(&client).await;
+    assert_eq!(info.version.app_version, "4.3.1");
+    assert_eq!(info.global.battery, 75);
+
+    assert_eq!(
+        get(&client, "mixer.console", None, None).await,
+        ApiValue::SoundConsole(enya_core::SoundConsoleState {
+            switch: 1,
+            kind: 2,
+            gt_in: 3,
+        })
+    );
+    assert_eq!(
+        get(&client, "preset.tone_name", Some(2), Some(3)).await,
+        ApiValue::ToneName(enya_core::ToneNameState {
+            bank: 2,
+            preset: 3,
+            name: "Tone 2-3".into(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn request_before_hello_is_rejected() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let stream = UnixStream::connect(&daemon.socket).await.unwrap();
+    let (mut reader, mut writer) = stream.into_split();
+    write_message(
+        &mut writer,
+        &ClientMessage::Request {
+            request_id: 1,
+            request: ApiRequest::Status,
+        },
+    )
+    .await
+    .unwrap();
+    match read_message::<_, ServerMessage>(&mut reader).await.unwrap() {
+        ServerMessage::Response {
+            request_id,
+            response,
+        } => {
+            assert_eq!(request_id, 1);
+            match response {
+                ApiResponse::Error { code, .. } => assert_eq!(code, ApiErrorCode::VersionMismatch),
+                other => panic!("unexpected response: {other:?}"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn silent_client_does_not_block_another() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let silent = UnixStream::connect(&daemon.socket).await.unwrap();
+    let client = connect_client(&daemon.socket).await;
+    let (pid, _) = timeout(Duration::from_secs(2), status_of(&client))
+        .await
+        .expect("status while a silent client is connected");
+    assert_eq!(pid, daemon.pid());
+    drop(silent);
+}
+
+#[tokio::test]
+async fn slow_reader_does_not_block_another() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let (reader, writer) = raw_handshake(&daemon.socket).await;
+    let flood = tokio::spawn(async move {
+        let mut writer = writer;
+        for request_id in 1..=100_000u64 {
+            write_message(
+                &mut writer,
+                &ClientMessage::Request {
+                    request_id,
+                    request: ApiRequest::Status,
+                },
+            )
+            .await
+            .expect("write flood request");
+        }
+    });
+    sleep(Duration::from_millis(200)).await;
+    assert!(
+        !flood.is_finished(),
+        "the flood client must be blocked on the unread socket"
+    );
+
+    let client = connect_client(&daemon.socket).await;
+    let (pid, _) = timeout(Duration::from_secs(2), status_of(&client))
+        .await
+        .expect("status while another client floods the daemon");
+    assert_eq!(pid, daemon.pid());
+
+    flood.abort();
+    drop(reader);
+}
+
+#[tokio::test]
+async fn client_disconnect_mid_request_keeps_daemon_alive() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+    assert_eq!(info(&client).await.version.app_version, "4.3.1");
+
+    let (reader, mut writer) = raw_handshake(&daemon.socket).await;
+    write_message(
+        &mut writer,
+        &ClientMessage::Request {
+            request_id: 1,
+            request: ApiRequest::Disconnect,
+        },
+    )
+    .await
+    .unwrap();
+    drop(writer);
+    drop(reader);
+
+    let prober = connect_client(&daemon.socket).await;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match prober.call(ApiRequest::Info).await {
+            Err(ClientError::Api(error)) if error.code == ApiErrorCode::NotConnected => break,
+            Ok(_) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the disconnect side effect was cancelled"
+                );
+                sleep(Duration::from_millis(10)).await;
+            }
+            Err(other) => panic!("unexpected info error: {other}"),
+        }
+    }
+
+    connect_auto(&prober).await;
+    assert_eq!(info(&prober).await.version.app_version, "4.3.1");
+}
+
+#[tokio::test]
+async fn client_disconnect_during_scan_keeps_daemon_alive() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let (reader, mut writer) = raw_handshake(&daemon.socket).await;
+    write_message(
+        &mut writer,
+        &ClientMessage::Request {
+            request_id: 1,
+            request: ApiRequest::Scan { timeout_ms: 1000 },
+        },
+    )
+    .await
+    .unwrap();
+    drop(writer);
+    drop(reader);
+
+    let client = connect_client(&daemon.socket).await;
+    let (pid, _) = timeout(Duration::from_millis(900), status_of(&client))
+        .await
+        .expect("status while the dropped scan is still running");
+    assert_eq!(pid, daemon.pid());
+
+    let devices = timeout(Duration::from_secs(5), scan(&client, 100))
+        .await
+        .expect("scan after the dropped scan finished");
+    assert!(devices.iter().any(|device| device.id == "mock-nexg-se"));
+}
+
+#[tokio::test]
+async fn zero_length_record_closes_only_that_client() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let (reader, mut writer) = raw_handshake(&daemon.socket).await;
+    writer.write_all(&0u32.to_be_bytes()).await.unwrap();
+    drop(writer);
+    drop(reader);
+
+    let client = connect_client(&daemon.socket).await;
+    let (pid, _) = timeout(Duration::from_secs(2), status_of(&client))
+        .await
+        .expect("status after a zero-length record");
+    assert_eq!(pid, daemon.pid());
+}
+
+#[tokio::test]
+async fn lock_contention_leaves_one_daemon() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let inode = inode_of(&daemon.socket);
+
+    let mut second = Daemon::spawn_at(daemon.socket.clone());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = second.try_wait() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the losing daemon did not exit");
+        sleep(Duration::from_millis(10)).await;
+    };
+    assert!(status.success(), "the losing daemon must exit successfully");
+    assert_eq!(
+        inode_of(&daemon.socket),
+        inode,
+        "the losing daemon must not replace the socket"
+    );
+
+    for _ in 0..2 {
+        let client = connect_client(&daemon.socket).await;
+        let (pid, _) = status_of(&client).await;
+        assert_eq!(pid, daemon.pid());
+    }
+}
+
+#[tokio::test]
+async fn racing_daemons_leave_one_winner() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("enya.sock");
+    write_stale_lock(&socket);
+
+    let mut first = Daemon::spawn_at(socket.clone());
+    let mut second = Daemon::spawn_at(socket.clone());
+    let first_pid = first.pid();
+    let second_pid = second.pid();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let pid = loop {
+        let first_exit = first.try_wait();
+        let second_exit = second.try_wait();
+        match (first_exit, second_exit) {
+            (Some(status), None) => {
+                assert!(status.success(), "the losing daemon must exit successfully");
+                break second_pid;
+            }
+            (None, Some(status)) => {
+                assert!(status.success(), "the losing daemon must exit successfully");
+                break first_pid;
+            }
+            (Some(_), Some(_)) => panic!("both daemons exited"),
+            (None, None) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "no daemon exited within 5 seconds"
+                );
+                sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+
+    wait_for_socket(&socket).await;
+    let client = connect_client(&socket).await;
+    let (reported, _) = status_of(&client).await;
+    assert_eq!(reported, pid);
+}
+
+#[tokio::test]
+async fn leftover_lock_with_dead_pid_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("enya.sock");
+    write_stale_lock(&socket);
+
+    let daemon = Daemon::spawn_in(dir);
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    let (pid, _) = status_of(&client).await;
+    assert_eq!(pid, daemon.pid());
+}
+
+#[tokio::test]
+async fn shutdown_removes_socket_and_keeps_lock() {
+    let mut daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    shutdown(&client).await;
+    wait_for_gone(&daemon.socket).await;
+    assert!(lock_path_for(&daemon.socket).exists());
+
+    let status = tokio::task::spawn_blocking(move || daemon.wait())
+        .await
+        .unwrap();
+    assert!(status.success(), "the daemon must exit successfully");
+}
+
+#[tokio::test]
+async fn auto_spawn_from_client_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("enya.sock");
+    let wrapper = dir.path().join("enya-daemon-mock");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec '{}' --mock \"$@\"\n",
+            env!("CARGO_BIN_EXE_enya-daemon")
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let client = connect_or_spawn_with_daemon(&socket, Some(&wrapper))
+        .await
+        .expect("spawn the daemon through the wrapper");
+    let (pid, connected) = status_of(&client).await;
+    assert!(pid > 0);
+    assert!(!connected);
+
+    shutdown(&client).await;
+    wait_for_gone(&socket).await;
+}
