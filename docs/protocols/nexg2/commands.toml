@@ -202,3 +202,24 @@ kind = "ack"
 [commands.fixture]
 request = "000000447265616400000000000000000000"
 response = "000000447265616400000000000000000000"
+
+# Experimental activation write from T4/Q.java a()/t(). 00/01 and persistence
+# were verified on a NEXG SE V0.0.5 on 2026-11-26, but the raw 0x2004 response
+# shape was not captured, so verified stays false.
+[[commands]]
+id = "set_active_state"
+request_opcode = 0x0004
+response_opcode = 0x2004
+request = [0x01]
+safety = "destructive"
+idempotent = true
+event = "none"
+verified = false
+
+[commands.request_layout]
+params = [
+  { name = "active_state", offset = 0, len = 1 },
+]
+
+[commands.response]
+kind = "ack"
