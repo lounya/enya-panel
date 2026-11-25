@@ -3,6 +3,7 @@ use enya_ble::BtleplugTransport;
 use enya_ble_api::{
     BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter,
 };
+use enya_client::{ApiValue, DeviceSelector};
 use enya_core::{Command, CommandId, CommandParams, DeviceProfile, Event, ProfileStore};
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -11,6 +12,7 @@ use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
 use enya_protocol::frame::{DecodeError, FrameCodec};
 use enya_protocol::link::{LinkConfig, LinkHandle, LinkTask};
 use enya_protocol::plan::{CommandPlan, PlanError, PlanOutcome, PlanStep};
+use enya_service::{Service, ServiceConfig, ServiceError};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -85,12 +87,12 @@ pub enum ProbeError {
     UnknownResponse(u16),
     #[error("unknown path: {0}")]
     UnknownPath(String),
-    #[error("missing argument: {0}")]
-    MissingArg(&'static str),
     #[error("invalid value: {0}")]
     InvalidValue(String),
     #[error("timed out waiting for {0}")]
     Timeout(String),
+    #[error("service error: {0}")]
+    Service(#[from] ServiceError),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -185,28 +187,26 @@ fn step(id: CommandId, params: CommandParams) -> PlanStep {
     }
 }
 
+async fn connect_service(name: &str) -> Result<Service, ProbeError> {
+    let transport = Arc::new(BtleplugTransport::new().await?);
+    let service = Service::new(transport, ServiceConfig::embedded())?;
+    service
+        .connect(DeviceSelector::BleName { name: name.into() })
+        .await?;
+    Ok(service)
+}
+
 pub async fn run_scan(timeout_ms: u64) -> Result<(), ProbeError> {
-    let transport = BtleplugTransport::new().await?;
-    let mut events = transport.events();
-    transport.scan(ScanFilter::default()).await?;
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
-        tokio::select! {
-            event = events.recv() => match event {
-                Ok(BleEvent::Scan(ScanEvent::Discovered { id, name, rssi })) => {
-                    println!("{} {:?} {:?}", id.0, name, rssi);
-                }
-                Ok(BleEvent::Scan(ScanEvent::Updated { id, name, rssi })) => {
-                    println!("update {} {:?} {:?}", id.0, name, rssi);
-                }
-                Ok(BleEvent::Scan(ScanEvent::Lost { id })) => println!("lost {}", id.0),
-                Ok(_) => {}
-                Err(_) => break,
-            },
-            _ = tokio::time::sleep_until(deadline) => break,
+    let transport = Arc::new(BtleplugTransport::new().await?);
+    let service = Service::new(transport, ServiceConfig::embedded())?;
+    let result = service.scan(Duration::from_millis(timeout_ms)).await;
+    if let Ok(devices) = &result {
+        for device in devices {
+            println!("{} {:?} {:?}", device.id, device.name, device.rssi);
         }
     }
-    transport.stop_scan().await?;
+    service.shutdown().await;
+    result?;
     Ok(())
 }
 
@@ -338,19 +338,34 @@ pub async fn run_probe(name: &str) -> Result<(), ProbeError> {
 }
 
 pub async fn run_info(name: &str) -> Result<(), ProbeError> {
-    execute_plan(
-        name,
-        CommandPlan {
-            steps: vec![
-                step(CommandId::GetVersion, CommandParams::None),
-                step(CommandId::GetActiveState, CommandParams::None),
-                step(CommandId::GetDeviceId, CommandParams::None),
-                step(CommandId::GetGlobalSettings, CommandParams::None),
-            ],
-            allow_destructive: false,
-        },
-    )
-    .await
+    let service = connect_service(name).await?;
+    let result = service.info().await;
+    if let Ok(info) = &result {
+        let active_state = info
+            .active_state
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "-".to_string());
+        println!(
+            "firmware: {} boot: {} app: {} name: {} run_mode: {}",
+            info.version.device_version,
+            info.version.boot_version,
+            info.version.app_version,
+            info.version.device_name,
+            info.version.run_mode,
+        );
+        println!("active_state: {active_state}");
+        println!(
+            "device_id: {} device_level: {}",
+            info.identity.device_id, info.identity.device_level,
+        );
+        println!(
+            "battery: {} master_volume: {}",
+            info.global.battery, info.global.master_volume,
+        );
+    }
+    service.shutdown().await;
+    result?;
+    Ok(())
 }
 
 pub async fn run_get(
@@ -359,15 +374,44 @@ pub async fn run_get(
     bank: Option<u8>,
     preset: Option<u8>,
 ) -> Result<(), ProbeError> {
-    let (id, params) = parse_get(path, bank, preset)?;
-    execute_plan(
-        name,
-        CommandPlan {
-            steps: vec![step(id, params)],
-            allow_destructive: false,
-        },
-    )
-    .await
+    let service = connect_service(name).await?;
+    let result = service.get(path, bank, preset).await;
+    if let Ok(value) = &result {
+        match value {
+            ApiValue::VersionInfo(info) => println!(
+                "firmware: {} boot: {} app: {} name: {} run_mode: {}",
+                info.device_version,
+                info.boot_version,
+                info.app_version,
+                info.device_name,
+                info.run_mode,
+            ),
+            ApiValue::ActiveState(state) => println!("active_state: {state}"),
+            ApiValue::DeviceIdentity(identity) => println!(
+                "device_id: {} device_level: {}",
+                identity.device_id, identity.device_level,
+            ),
+            ApiValue::GlobalSettings(settings) => println!(
+                "battery: {} master_volume: {}",
+                settings.battery, settings.master_volume,
+            ),
+            ApiValue::SoundConsole(console) => println!(
+                "switch: {} kind: {} gt_in: {}",
+                console.switch, console.kind, console.gt_in,
+            ),
+            ApiValue::ToneSet(set) => println!(
+                "bank: {} presets: [{}, {}, {}, {}]",
+                set.bank, set.presets[0], set.presets[1], set.presets[2], set.presets[3],
+            ),
+            ApiValue::ToneName(name) => println!(
+                "bank: {} preset: {} name: {}",
+                name.bank, name.preset, name.name,
+            ),
+        }
+    }
+    service.shutdown().await;
+    result?;
+    Ok(())
 }
 
 pub async fn run_set(
@@ -389,29 +433,6 @@ pub async fn run_set(
         },
     )
     .await
-}
-
-fn parse_get(
-    path: &str,
-    bank: Option<u8>,
-    preset: Option<u8>,
-) -> Result<(CommandId, CommandParams), ProbeError> {
-    Ok(match path {
-        "device.version" => (CommandId::GetVersion, CommandParams::None),
-        "device.active_state" => (CommandId::GetActiveState, CommandParams::None),
-        "device.identity" => (CommandId::GetDeviceId, CommandParams::None),
-        "settings.global" => (CommandId::GetGlobalSettings, CommandParams::None),
-        "mixer.console" => (CommandId::GetSoundConsole, CommandParams::None),
-        "preset.tone_set" => (CommandId::GetToneSet, CommandParams::None),
-        "preset.tone_name" => (
-            CommandId::GetToneName,
-            CommandParams::ToneName {
-                bank: bank.ok_or(ProbeError::MissingArg("--bank"))?,
-                preset: preset.ok_or(ProbeError::MissingArg("--preset"))?,
-            },
-        ),
-        other => return Err(ProbeError::UnknownPath(other.into())),
-    })
 }
 
 fn parse_set(path: &str, value: &str) -> Result<(CommandId, CommandParams), ProbeError> {
