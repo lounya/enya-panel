@@ -1,5 +1,5 @@
 use clap::Parser;
-use enya_probe::{Cli, CliCommand, ProbeError};
+use enya_probe::{Cli, CliCommand, ExperimentCommand, ProbeError};
 
 #[tokio::main]
 async fn main() -> Result<(), ProbeError> {
@@ -16,7 +16,14 @@ async fn main() -> Result<(), ProbeError> {
             name,
             bank,
             preset,
-        } => enya_probe::run_get(&path, &name, bank, preset).await,
+            json,
+        } => enya_probe::run_get(&path, &name, bank, preset, json).await,
+        CliCommand::Dump { name, out } => enya_probe::run_dump(&name, &out).await,
+        CliCommand::Experiment { name, experiment } => match experiment {
+            ExperimentCommand::StateReads => enya_probe::run_experiment_state_reads(&name).await,
+            ExperimentCommand::Mixer => enya_probe::run_experiment_mixer(&name).await,
+            ExperimentCommand::ToneSet => enya_probe::run_experiment_tone_set(&name).await,
+        },
         CliCommand::Set {
             path,
             value,

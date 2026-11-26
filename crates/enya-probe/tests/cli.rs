@@ -27,14 +27,40 @@ fn parses_get_tone_name() {
             name,
             bank,
             preset,
+            json,
         } => {
             assert_eq!(path, "preset.tone_name");
             assert_eq!(name, "NEXG SE System");
             assert_eq!(bank, Some(3));
             assert_eq!(preset, Some(4));
+            assert!(!json);
         }
         other => panic!("unexpected command: {other:?}"),
     }
+}
+
+#[test]
+fn parses_get_json_and_dump() {
+    let get = Cli::try_parse_from([
+        "enya-probe",
+        "get",
+        "preset.tone_set",
+        "--name",
+        "NEXG2 System",
+        "--json",
+    ])
+    .unwrap();
+    assert!(matches!(get.command, CliCommand::Get { json: true, .. }));
+    let dump = Cli::try_parse_from([
+        "enya-probe",
+        "dump",
+        "--name",
+        "NEXG2 System",
+        "--out",
+        "/tmp/dump.json",
+    ])
+    .unwrap();
+    assert!(matches!(dump.command, CliCommand::Dump { .. }));
 }
 
 #[test]
