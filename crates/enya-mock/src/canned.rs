@@ -36,7 +36,10 @@ struct Inner {
     active_state_payload: Vec<u8>,
     active_reads: usize,
     active_after_reads: Option<(usize, u8)>,
+    reset_active_reads_on_next: bool,
     drop_responses: Vec<u16>,
+    ignore_tone_set_writes: bool,
+    ignore_tone_name_writes: bool,
     ignore_mixer_writes: bool,
     short_mixer_after_write: bool,
     short_mixer_read_pending: bool,
@@ -64,7 +67,10 @@ impl Inner {
             active_state_payload: vec![0x01],
             active_reads: 0,
             active_after_reads: None,
+            reset_active_reads_on_next: false,
             drop_responses: Vec::new(),
+            ignore_tone_set_writes: false,
+            ignore_tone_name_writes: false,
             ignore_mixer_writes: false,
             short_mixer_after_write: false,
             short_mixer_read_pending: false,
@@ -177,6 +183,14 @@ impl CannedTransport {
         self.inner.lock().unwrap().ignore_mixer_writes = true;
     }
 
+    pub fn ignore_tone_set_writes(&self) {
+        self.inner.lock().unwrap().ignore_tone_set_writes = true;
+    }
+
+    pub fn ignore_tone_name_writes(&self) {
+        self.inner.lock().unwrap().ignore_tone_name_writes = true;
+    }
+
     pub fn short_mixer_after_write(&self) {
         self.inner.lock().unwrap().short_mixer_after_write = true;
     }
@@ -224,8 +238,9 @@ impl BleTransport for CannedTransport {
         if inner.fail_connect {
             return Err(BleError::Transport("connect failed".into()));
         }
-        // active_after_reads counts reads inside the session, not the resync
+        // the resync read is consumed by the session handshake, not by a preset action
         inner.active_reads = 0;
+        inner.reset_active_reads_on_next = true;
         Ok(())
     }
 
@@ -403,7 +418,12 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
             delay,
         )),
         0x1004 => {
-            inner.active_reads += 1;
+            if inner.reset_active_reads_on_next {
+                inner.reset_active_reads_on_next = false;
+                inner.active_reads = 0;
+            } else {
+                inner.active_reads += 1;
+            }
             let state = match inner.active_after_reads {
                 Some((reads, state)) if inner.active_reads > reads => vec![state],
                 _ => inner.active_state_payload.clone(),
@@ -440,11 +460,15 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
         )),
         0x0020 => mixer_write_response(inner, payload),
         0x0031 => {
-            inner.tone_set_payload = payload.to_vec();
+            if !inner.ignore_tone_set_writes {
+                inner.tone_set_payload = payload.to_vec();
+            }
             Some((build_frame(0x2031, payload), delay))
         }
         0x0032 => {
-            save_tone_name(inner, payload);
+            if !inner.ignore_tone_name_writes {
+                save_tone_name(inner, payload);
+            }
             Some((build_frame(0x2032, payload), delay))
         }
         0x0023 => None,

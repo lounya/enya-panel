@@ -10,11 +10,11 @@ use enya_client::{
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams,
     DeviceProfile, DeviceState, EnyaGuitarDeviceEnum, Event, ProfileStore, SafetyLevel,
-    SoundConsoleState, StatePath, ToneNameState, state_paths_for,
+    SoundConsoleState, StatePath, ToneNameState, ToneSetState, state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
-use enya_protocol::command_map::{CommandSpec, SwitchPolicy};
+use enya_protocol::command_map::{CommandSpec, SwitchPolicy, ToneMode};
 use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
 use enya_protocol::link::{LinkConfig, LinkError, LinkHandle, LinkTask};
 use enya_protocol::plan::{CommandPlan, PlanError, PlanOutcome, PlanStep};
@@ -69,6 +69,10 @@ impl PresetCache {
 
     pub fn insert(&mut self, bank: u8, preset: u8, name: String) {
         self.names.insert((bank, preset), name);
+    }
+
+    pub fn remove(&mut self, bank: u8, preset: u8) {
+        self.names.remove(&(bank, preset));
     }
 
     pub fn to_vec(&self) -> Vec<ToneNameState> {
@@ -415,6 +419,220 @@ impl Service {
         Ok(slot.preset_cache.to_vec())
     }
 
+    pub async fn preset_select(&self, bank: u8, preset: u8) -> Result<ToneSetState, ServiceError> {
+        validate_preset_index(bank, preset)?;
+        let mut slot = self.session.lock().await;
+        let SessionSlot {
+            session,
+            state,
+            preset_cache: _,
+        } = &mut *slot;
+        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+        if !session.profile.hardware_verified {
+            return Err(ServiceError::Unavailable("hardware_verified".into()));
+        }
+        let spec = self
+            .command_map
+            .spec(CommandId::SetToneSet)
+            .ok_or_else(|| ServiceError::Unavailable("preset.grid.select".into()))?;
+        preset_select_available(spec.tone_mode, spec.effect_verified)?;
+        if self.command_map.spec(CommandId::GetActiveState).is_none() {
+            return Err(ServiceError::Unavailable("active_state".into()));
+        }
+        let mode = spec.tone_mode;
+        let needs_mode = matches!(mode, ToneMode::Single { .. } | ToneMode::PerBank { .. });
+        if needs_mode && self.command_map.spec(CommandId::SetToneMode).is_none() {
+            return Err(ServiceError::Unavailable("tone_mode".into()));
+        }
+
+        Self::require_active_guitar(state, &session.executor).await?;
+        let current = Self::read_tone_set(&session.executor).await?;
+        let mut expected = current;
+        expected.bank = bank;
+        expected.presets[usize::from(bank)] = preset;
+
+        if needs_mode {
+            Self::require_active_guitar(state, &session.executor).await?;
+            let mode_value = match mode {
+                ToneMode::Single { mode } => mode,
+                ToneMode::PerBank { modes } => modes[usize::from(bank)],
+                _ => unreachable!("needs_mode only covers single and per-bank"),
+            };
+            let plan = CommandPlan {
+                steps: vec![PlanStep {
+                    command: Command {
+                        id: CommandId::SetToneMode,
+                        params: CommandParams::ToneMode { mode: mode_value },
+                    },
+                    timeout: None,
+                }],
+                allow_destructive: false,
+            };
+            Self::execute_write(&session.executor, &plan).await?;
+            if spec.mode_settle_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(spec.mode_settle_ms)).await;
+            }
+        }
+
+        Self::require_active_guitar(state, &session.executor).await?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetToneSet,
+                    params: CommandParams::ToneSet {
+                        bank: expected.bank,
+                        presets: expected.presets,
+                    },
+                },
+                timeout: None,
+            }],
+            allow_destructive: false,
+        };
+        if let Err(error) = Self::execute_write(&session.executor, &plan).await {
+            state.tone_set = None;
+            return Err(error);
+        }
+        let actual = match Self::read_tone_set(&session.executor).await {
+            Ok(actual) => actual,
+            Err(error) => {
+                state.tone_set = None;
+                return Err(error);
+            }
+        };
+        state.tone_set = Some(actual.clone());
+        if actual != expected {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneSet { expected, actual },
+            });
+        }
+        Ok(actual)
+    }
+
+    pub async fn preset_rename(
+        &self,
+        bank: u8,
+        preset: u8,
+        name: &str,
+        allow_destructive: bool,
+    ) -> Result<ToneNameState, ServiceError> {
+        validate_preset_index(bank, preset)?;
+        let mut slot = self.session.lock().await;
+        let SessionSlot {
+            session,
+            state: _,
+            preset_cache,
+        } = &mut *slot;
+        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+        if !session.profile.hardware_verified {
+            return Err(ServiceError::Unavailable("hardware_verified".into()));
+        }
+        let spec = self
+            .command_map
+            .spec(CommandId::SaveToneName)
+            .ok_or_else(|| ServiceError::Unavailable("preset.grid.rename".into()))?;
+        if !spec.effect_verified {
+            return Err(ServiceError::Unavailable("effect_verified".into()));
+        }
+        if !allow_destructive {
+            return Err(ServiceError::ConfirmationRequired);
+        }
+        validate_preset_name(name)?;
+        let expected = ToneNameState {
+            bank,
+            preset,
+            name: name.to_string(),
+        };
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SaveToneName,
+                    params: CommandParams::SaveToneName {
+                        bank,
+                        preset,
+                        name: name.to_string(),
+                    },
+                },
+                timeout: None,
+            }],
+            allow_destructive: true,
+        };
+        if let Err(error) = Self::execute_write(&session.executor, &plan).await {
+            preset_cache.remove(bank, preset);
+            return Err(error);
+        }
+        let actual = match Self::read_tone_name(&session.executor, bank, preset).await {
+            Ok(actual) => actual,
+            Err(error) => {
+                preset_cache.remove(bank, preset);
+                return Err(error);
+            }
+        };
+        preset_cache.insert(actual.bank, actual.preset, actual.name.clone());
+        if actual != expected {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneName { expected, actual },
+            });
+        }
+        Ok(actual)
+    }
+
+    async fn require_active_guitar(
+        state: &mut DeviceState,
+        executor: &Executor,
+    ) -> Result<(), ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetActiveState,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        let mut active = None;
+        for event in &events {
+            state.apply(event);
+            if let Event::ActiveState(value) = event {
+                active = Some(*value);
+            }
+        }
+        if active == Some(1) {
+            Ok(())
+        } else {
+            Err(ServiceError::Unavailable("active_state".into()))
+        }
+    }
+
+    async fn read_tone_set(executor: &Executor) -> Result<ToneSetState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetToneSet,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::ToneSet(set) => Some(set.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))
+    }
+
+    async fn read_tone_name(
+        executor: &Executor,
+        bank: u8,
+        preset: u8,
+    ) -> Result<ToneNameState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetToneName,
+            params: CommandParams::ToneName { bank, preset },
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::ToneName(name) => Some(name.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))
+    }
+
     pub async fn set_capability(
         &self,
         id: &CapabilityId,
@@ -743,6 +961,52 @@ impl Service {
     }
 }
 
+fn validate_preset_index(bank: u8, preset: u8) -> Result<(), ServiceError> {
+    if bank > 3 {
+        return Err(ServiceError::InvalidArgument(format!(
+            "bank {bank} is outside 0..=3"
+        )));
+    }
+    if preset > 4 {
+        return Err(ServiceError::InvalidArgument(format!(
+            "preset {preset} is outside 0..=4"
+        )));
+    }
+    Ok(())
+}
+
+fn preset_select_available(mode: ToneMode, effect_verified: bool) -> Result<(), ServiceError> {
+    if !effect_verified {
+        return Err(ServiceError::Unavailable("effect_verified".into()));
+    }
+    match mode {
+        ToneMode::None | ToneMode::Single { .. } | ToneMode::PerBank { .. } => Ok(()),
+        ToneMode::Partial { .. } | ToneMode::Unsupported => {
+            Err(ServiceError::Unavailable("tone_mode".into()))
+        }
+    }
+}
+
+fn validate_preset_name(name: &str) -> Result<(), ServiceError> {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 16 {
+        return Err(ServiceError::InvalidArgument(
+            "preset name must be 1..=16 bytes".into(),
+        ));
+    }
+    if !bytes.iter().all(|byte| (0x20..=0x7E).contains(byte)) {
+        return Err(ServiceError::InvalidArgument(
+            "preset name must be printable ASCII".into(),
+        ));
+    }
+    if name.starts_with(' ') || name.ends_with(' ') {
+        return Err(ServiceError::InvalidArgument(
+            "preset name must not have leading or trailing whitespace".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_value(kind: &CapabilityKind, value: &CapabilityValue) -> Result<(), ServiceError> {
     if let CapabilityValue::Text(text) = value
         && text.is_empty()
@@ -926,8 +1190,44 @@ mod tests {
     use enya_client::ApiErrorCode;
     use enya_core::{CapabilityKind, MixerChannels, SoundConsoleState};
     use enya_mock::CannedTransport;
-    use enya_protocol::command_map::SwitchPolicy;
+    use enya_protocol::command_map::{SwitchPolicy, ToneMode};
     use std::sync::Arc;
+
+    #[test]
+    fn partial_or_unsupported_tone_mode_disables_select() {
+        assert!(
+            preset_select_available(
+                ToneMode::Partial {
+                    modes: [5, -1, 2, -1]
+                },
+                true
+            )
+            .is_err()
+        );
+        assert!(preset_select_available(ToneMode::Unsupported, true).is_err());
+        assert!(preset_select_available(ToneMode::None, true).is_ok());
+        assert!(preset_select_available(ToneMode::Single { mode: 5 }, true).is_ok());
+        assert!(
+            preset_select_available(
+                ToneMode::PerBank {
+                    modes: [5, 0, 2, 5]
+                },
+                true
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn preset_name_boundary_and_whitespace() {
+        assert!(validate_preset_name("0123456789abcde").is_ok());
+        assert!(validate_preset_name("0123456789abcdef").is_ok());
+        assert!(validate_preset_name("0123456789abcdefg").is_err());
+        assert!(validate_preset_name("Clean Tone").is_ok());
+        assert!(validate_preset_name(" Clean").is_err());
+        assert!(validate_preset_name("Clean ").is_err());
+        assert!(validate_preset_name("Пресет").is_err());
+    }
 
     #[test]
     fn slider_step_is_validated() {

@@ -1107,3 +1107,334 @@ async fn set_capability_write_timeout_removes_mixer_state() {
         .expect("mixer write after re-read");
     assert!(read < write);
 }
+
+const SINGLE_MODE_COMMANDS: &str = include_str!("fixtures/stage2-commands-single-mode.toml");
+const PER_BANK_COMMANDS: &str = include_str!("fixtures/stage2-commands-per-bank.toml");
+
+#[tokio::test]
+async fn preset_select_preserves_other_banks() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let selected = service.preset_select(1, 3).await.unwrap();
+    assert_eq!(selected.bank, 1);
+    assert_eq!(selected.presets, [1, 3, 3, 4]);
+}
+
+#[tokio::test]
+async fn preset_select_sends_single_mode_before_the_tone_set() {
+    let (service, transport) =
+        test_service_with_command_map(SINGLE_MODE_COMMANDS, Duration::from_millis(100)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.preset_select(1, 3).await.unwrap();
+    let frames = written_frames(&transport);
+    let mode = frames
+        .iter()
+        .position(|f| f.opcode == 0x0023)
+        .expect("mode write");
+    let tone_set = frames
+        .iter()
+        .position(|f| f.opcode == 0x0031)
+        .expect("tone-set write");
+    assert!(mode < tone_set);
+    assert_eq!(frames[mode].payload, vec![5, 0]);
+}
+
+#[tokio::test]
+async fn preset_select_sends_per_bank_mode_before_the_tone_set() {
+    let (service, transport) =
+        test_service_with_command_map(PER_BANK_COMMANDS, Duration::from_millis(100)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.preset_select(1, 3).await.unwrap();
+    let frames = written_frames(&transport);
+    let mode = frames
+        .iter()
+        .position(|f| f.opcode == 0x0023)
+        .expect("mode write");
+    let tone_set = frames
+        .iter()
+        .position(|f| f.opcode == 0x0031)
+        .expect("tone-set write");
+    assert!(mode < tone_set);
+    assert_eq!(frames[mode].payload, vec![0, 0]);
+}
+
+#[tokio::test]
+async fn preset_actions_reject_out_of_range_indices() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    for (bank, preset) in [(4, 0), (0, 5)] {
+        assert!(matches!(
+            service.preset_select(bank, preset).await.unwrap_err(),
+            ServiceError::InvalidArgument(_)
+        ));
+        assert!(matches!(
+            service
+                .preset_rename(bank, preset, "Clean", true)
+                .await
+                .unwrap_err(),
+            ServiceError::InvalidArgument(_)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn preset_select_without_a_mode_does_not_send_0x0023() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.preset_select(1, 3).await.unwrap();
+    let frames = written_frames(&transport);
+    assert!(
+        !frames.iter().any(|f| f.opcode == 0x0023),
+        "no mode required"
+    );
+    assert!(frames.iter().any(|f| f.opcode == 0x0031));
+}
+
+#[tokio::test]
+async fn preset_select_read_back_mismatch_is_effect_not_applied() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.ignore_tone_set_writes();
+    let error = service.preset_select(1, 3).await.unwrap_err();
+    assert!(matches!(error, ServiceError::EffectNotApplied { .. }));
+}
+
+#[tokio::test]
+async fn preset_select_rejects_unverified_profile() {
+    let (service, _transport) =
+        test_service(vec![("mock-nexg2n".into(), Some("NEXG2N System".into()))]).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.preset_select(0, 0).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+}
+
+#[tokio::test]
+async fn preset_select_rejects_inactive_guitar() {
+    let (service, transport) = nexg2_service().await;
+    transport.set_active_state(0);
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.preset_select(0, 0).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+    let frames = written_frames(&transport);
+    assert!(
+        !frames
+            .iter()
+            .any(|f| f.opcode == 0x0023 || f.opcode == 0x0031),
+        "inactive guitar must not receive a tone write"
+    );
+}
+
+#[tokio::test]
+async fn preset_select_rechecks_active_state_before_the_tone_set() {
+    let (service, transport) = nexg2_service().await;
+    transport.set_active_state_after_reads(1, 0);
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.preset_select(0, 0).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+    assert_eq!(
+        written_frames(&transport)
+            .iter()
+            .filter(|f| f.opcode == 0x0031)
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn preset_select_rechecks_active_state_before_the_mode_write() {
+    let (service, transport) =
+        test_service_with_command_map(SINGLE_MODE_COMMANDS, Duration::from_millis(100)).await;
+    transport.set_active_state_after_reads(1, 0);
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.preset_select(1, 3).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+    let frames = written_frames(&transport);
+    assert_eq!(
+        frames
+            .iter()
+            .filter(|f| f.opcode == 0x0023 || f.opcode == 0x0031)
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn preset_select_rechecks_active_state_before_the_tone_set_after_the_mode() {
+    let (service, transport) =
+        test_service_with_command_map(SINGLE_MODE_COMMANDS, Duration::from_millis(100)).await;
+    transport.set_active_state_after_reads(2, 0);
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.preset_select(1, 3).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+    let frames = written_frames(&transport);
+    assert_eq!(frames.iter().filter(|f| f.opcode == 0x0023).count(), 1);
+    assert_eq!(frames.iter().filter(|f| f.opcode == 0x0031).count(), 0);
+}
+
+#[tokio::test]
+async fn preset_select_disabled_for_partial_mode() {
+    let (service, transport) =
+        test_service_with_command_map(PARTIAL_COMMANDS, Duration::from_millis(50)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let before = transport.writes().len();
+    let error = service.preset_select(0, 0).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+    assert_eq!(
+        transport.writes().len(),
+        before,
+        "partial mode must not send 0x0031"
+    );
+}
+
+#[tokio::test]
+async fn preset_rename_requires_confirmation() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service
+        .preset_rename(0, 0, "Dread", false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::ConfirmationRequired));
+}
+
+#[tokio::test]
+async fn preset_rename_rejects_unverified_profile() {
+    let (service, _transport) =
+        test_service(vec![("mock-nexg2n".into(), Some("NEXG2N System".into()))]).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service
+        .preset_rename(0, 0, "Clean", true)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+}
+
+#[tokio::test]
+async fn preset_rename_validates_the_name() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    for name in ["", " leading", "trailing ", "0123456789abcdefg", "Пресет"] {
+        assert!(matches!(
+            service.preset_rename(0, 0, name, true).await.unwrap_err(),
+            ServiceError::InvalidArgument(_)
+        ));
+    }
+    assert!(
+        service
+            .preset_rename(0, 0, "Clean Tone", true)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn preset_rename_read_back_mismatch_is_effect_not_applied() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.ignore_tone_name_writes();
+    let error = service
+        .preset_rename(0, 0, "Clean", true)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::EffectNotApplied { .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn preset_rename_is_not_retried_after_a_timeout() {
+    let (service, transport) = test_service_with_timeout(Duration::from_millis(50)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.drop_response_once(0x0032);
+    let error = service
+        .preset_rename(0, 0, "Clean", true)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    assert_eq!(
+        written_frames(&transport)
+            .iter()
+            .filter(|f| f.opcode == 0x0032)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preset_select_timeout_clears_the_tone_set() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let service = Service::new(transport.clone(), ServiceConfig::mock()).unwrap();
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.state().await.unwrap();
+    transport.drop_response_once(0x0031);
+    let error = service.preset_select(1, 3).await.unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone_set.is_none());
+    assert!(
+        snapshot.state.mixer.is_some(),
+        "preset select must not clear the mixer"
+    );
+    assert_eq!(
+        written_frames(&transport)
+            .iter()
+            .filter(|f| f.opcode == 0x0031)
+            .count(),
+        1
+    );
+    assert_eq!(
+        written_frames(&transport)
+            .iter()
+            .filter(|f| f.opcode == 0x0023)
+            .count(),
+        0
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preset_rename_timeout_removes_the_cached_name() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let service = Service::new(transport.clone(), ServiceConfig::mock()).unwrap();
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.presets().await.unwrap();
+    let snapshot = service.test_snapshot().await;
+    assert_eq!(snapshot.preset_cache.len(), 20);
+    service.state().await.unwrap();
+    let snapshot = service.test_snapshot().await;
+    assert_eq!(
+        snapshot.preset_cache.len(),
+        20,
+        "state must not clear the preset cache"
+    );
+    transport.drop_response_once(0x0032);
+    assert!(service.preset_rename(0, 0, "Clean", true).await.is_err());
+    let snapshot = service.test_snapshot().await;
+    assert_eq!(snapshot.preset_cache.len(), 19);
+    assert!(
+        !snapshot
+            .preset_cache
+            .iter()
+            .any(|name| name.bank == 0 && name.preset == 0)
+    );
+    assert!(
+        snapshot.state.mixer.is_some(),
+        "preset rename must not clear the mixer"
+    );
+}
