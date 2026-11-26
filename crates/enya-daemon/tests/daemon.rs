@@ -258,7 +258,15 @@ async fn scan_connect_info_and_get() {
             switch: 1,
             kind: 2,
             gt_in: 3,
-            channels: None,
+            channels: Some(enya_core::MixerChannels {
+                line_out: 50,
+                line_in: 60,
+                otg: 70,
+                mic: 80,
+                hp: 90,
+                bt: 40,
+                gt: 30
+            }),
         })
     );
     assert_eq!(

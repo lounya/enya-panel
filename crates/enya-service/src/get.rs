@@ -13,6 +13,8 @@ pub(crate) fn command_for(
         "settings.global" => (CommandId::GetGlobalSettings, CommandParams::None),
         "mixer.console" => (CommandId::GetSoundConsole, CommandParams::None),
         "preset.tone_set" => (CommandId::GetToneSet, CommandParams::None),
+        "device.reset_status" => (CommandId::GetResetStatus, CommandParams::None),
+        "device.wireless_pair" => (CommandId::GetWirelessPair, CommandParams::None),
         "preset.tone_name" => (
             CommandId::GetToneName,
             CommandParams::ToneName {

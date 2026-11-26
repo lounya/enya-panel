@@ -3,17 +3,23 @@ use enya_ble_api::{
     BleError, BleEvent, BleTransport, CharacteristicId, CharacteristicInfo,
     CharacteristicProperties, DeviceId, ScanEvent, ScanFilter, WriteMode, WriteOutcome,
 };
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
 pub const NEXG_SE_DEVICE_ID: &str = "mock-nexg-se";
 pub const NEXG_SE_BLE_NAME: &str = "NEXG SE System";
+pub const NEXG2_DEVICE_ID: &str = "mock-nexg2";
+pub const NEXG2_BLE_NAME: &str = "NEXG2 System";
 pub const WRITE_UUID: &str = "0000ab0c-0000-1000-8000-00805f9b34fb";
 pub const NOTIFY_UUID: &str = "0000ab0d-0000-1000-8000-00805f9b34fb";
 const MIN_RESPONSE_DELAY: Duration = Duration::from_millis(10);
 const MAX_FRAME_LEN: usize = 512;
 const HEADER: [u8; 2] = [0xAA, 0x55];
+const DEFAULT_DEVICE_NAME: &str = "NEXG SE";
+const DEFAULT_MIXER: [u8; 18] = [1, 2, 0, 3, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30];
+const DEFAULT_TONE_SET: [u8; 5] = [2, 1, 2, 3, 4];
 
 struct Inner {
     buffer: Vec<u8>,
@@ -23,6 +29,52 @@ struct Inner {
     max_in_flight: usize,
     fail_connect: bool,
     fail_disconnect: bool,
+    device_name: String,
+    mixer_payload: Vec<u8>,
+    tone_set_payload: Vec<u8>,
+    tone_names: BTreeMap<(u8, u8), String>,
+    active_state_payload: Vec<u8>,
+    active_reads: usize,
+    active_after_reads: Option<(usize, u8)>,
+    drop_responses: Vec<u16>,
+    ignore_mixer_writes: bool,
+    short_mixer_after_write: bool,
+    short_mixer_read_pending: bool,
+    malformed_mixer_echo: bool,
+    silent_mixer_writes: bool,
+    delay_mixer_echo: Option<Duration>,
+    delay_mixer_read: Option<Duration>,
+    fail_next_write: bool,
+}
+
+impl Inner {
+    fn new(device_name: &str) -> Self {
+        Self {
+            buffer: Vec::new(),
+            writes: Vec::new(),
+            response_delay: Duration::ZERO,
+            in_flight: 0,
+            max_in_flight: 0,
+            fail_connect: false,
+            fail_disconnect: false,
+            device_name: device_name.to_string(),
+            mixer_payload: DEFAULT_MIXER.to_vec(),
+            tone_set_payload: DEFAULT_TONE_SET.to_vec(),
+            tone_names: default_tone_names(),
+            active_state_payload: vec![0x01],
+            active_reads: 0,
+            active_after_reads: None,
+            drop_responses: Vec::new(),
+            ignore_mixer_writes: false,
+            short_mixer_after_write: false,
+            short_mixer_read_pending: false,
+            malformed_mixer_echo: false,
+            silent_mixer_writes: false,
+            delay_mixer_echo: None,
+            delay_mixer_read: None,
+            fail_next_write: false,
+        }
+    }
 }
 
 pub struct CannedTransport {
@@ -35,24 +87,33 @@ pub struct CannedTransport {
 
 impl CannedTransport {
     pub fn nexg_se() -> Self {
-        Self::with_devices(vec![(
-            NEXG_SE_DEVICE_ID.to_string(),
-            Some(NEXG_SE_BLE_NAME.to_string()),
-        )])
+        Self::with_device_name(
+            vec![(
+                NEXG_SE_DEVICE_ID.to_string(),
+                Some(NEXG_SE_BLE_NAME.to_string()),
+            )],
+            "NEXG SE",
+        )
+    }
+
+    pub fn nexg2() -> Self {
+        Self::with_device_name(
+            vec![(
+                NEXG2_DEVICE_ID.to_string(),
+                Some(NEXG2_BLE_NAME.to_string()),
+            )],
+            "NEXG2",
+        )
     }
 
     pub fn with_devices(devices: Vec<(String, Option<String>)>) -> Self {
+        Self::with_device_name(devices, DEFAULT_DEVICE_NAME)
+    }
+
+    fn with_device_name(devices: Vec<(String, Option<String>)>, device_name: &str) -> Self {
         let (events, _) = broadcast::channel(8);
         Self {
-            inner: Arc::new(Mutex::new(Inner {
-                buffer: Vec::new(),
-                writes: Vec::new(),
-                response_delay: Duration::ZERO,
-                in_flight: 0,
-                max_in_flight: 0,
-                fail_connect: false,
-                fail_disconnect: false,
-            })),
+            inner: Arc::new(Mutex::new(Inner::new(device_name))),
             events,
             devices,
             write: CharacteristicId(uuid::Uuid::parse_str(WRITE_UUID).expect("valid write uuid")),
@@ -89,6 +150,56 @@ impl CannedTransport {
     pub fn event_subscriber_count(&self) -> usize {
         self.events.receiver_count()
     }
+
+    pub fn drop_response_once(&self, request_opcode: u16) {
+        self.inner
+            .lock()
+            .unwrap()
+            .drop_responses
+            .push(request_opcode);
+    }
+
+    pub fn set_mixer_payload(&self, payload: Vec<u8>) {
+        self.inner.lock().unwrap().mixer_payload = payload;
+    }
+
+    pub fn set_active_state(&self, state: u8) {
+        self.inner.lock().unwrap().active_state_payload = vec![state];
+    }
+
+    pub fn set_active_state_after_reads(&self, reads: usize, state: u8) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.active_reads = 0;
+        inner.active_after_reads = Some((reads, state));
+    }
+
+    pub fn ignore_mixer_writes(&self) {
+        self.inner.lock().unwrap().ignore_mixer_writes = true;
+    }
+
+    pub fn short_mixer_after_write(&self) {
+        self.inner.lock().unwrap().short_mixer_after_write = true;
+    }
+
+    pub fn malformed_mixer_echo(&self) {
+        self.inner.lock().unwrap().malformed_mixer_echo = true;
+    }
+
+    pub fn silent_mixer_writes(&self) {
+        self.inner.lock().unwrap().silent_mixer_writes = true;
+    }
+
+    pub fn delay_mixer_echo(&self, delay: Duration) {
+        self.inner.lock().unwrap().delay_mixer_echo = Some(delay);
+    }
+
+    pub fn delay_mixer_read(&self, delay: Duration) {
+        self.inner.lock().unwrap().delay_mixer_read = Some(delay);
+    }
+
+    pub fn fail_next_write(&self) {
+        self.inner.lock().unwrap().fail_next_write = true;
+    }
 }
 
 #[async_trait::async_trait]
@@ -109,9 +220,12 @@ impl BleTransport for CannedTransport {
     }
 
     async fn connect(&self, _id: &DeviceId) -> Result<(), BleError> {
-        if self.inner.lock().unwrap().fail_connect {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.fail_connect {
             return Err(BleError::Transport("connect failed".into()));
         }
+        // active_after_reads counts reads inside the session, not the resync
+        inner.active_reads = 0;
         Ok(())
     }
 
@@ -160,6 +274,10 @@ impl BleTransport for CannedTransport {
     ) -> Result<WriteOutcome, BleError> {
         let responses = {
             let mut inner = self.inner.lock().unwrap();
+            if inner.fail_next_write {
+                inner.fail_next_write = false;
+                return Err(BleError::Transport("write failed".into()));
+            }
             inner.writes.push(WriteRecord {
                 device: id.clone(),
                 characteristic,
@@ -167,10 +285,9 @@ impl BleTransport for CannedTransport {
                 mode,
             });
             inner.buffer.extend_from_slice(bytes);
-            let delay = inner.response_delay.max(MIN_RESPONSE_DELAY);
             let mut responses = Vec::new();
             for (opcode, payload) in take_frames(&mut inner.buffer) {
-                let Some(response) = response_for(opcode, &payload) else {
+                let Some((response, delay)) = response_for(&mut inner, opcode, &payload) else {
                     continue;
                 };
                 inner.in_flight += 1;
@@ -185,7 +302,7 @@ impl BleTransport for CannedTransport {
             let device = id.clone();
             let notify = self.notify;
             tokio::spawn(async move {
-                tokio::time::sleep(delay).await;
+                tokio::time::sleep(delay.max(MIN_RESPONSE_DELAY)).await;
                 let _ = events.send(BleEvent::Notification {
                     device,
                     characteristic: notify,
@@ -201,6 +318,16 @@ impl BleTransport for CannedTransport {
     fn events(&self) -> broadcast::Receiver<BleEvent> {
         self.events.subscribe()
     }
+}
+
+fn default_tone_names() -> BTreeMap<(u8, u8), String> {
+    let mut names = BTreeMap::new();
+    for bank in 0..4 {
+        for preset in 0..5 {
+            names.insert((bank, preset), format!("Tone {bank}-{preset}"));
+        }
+    }
+    names
 }
 
 fn checksum(bytes: &[u8]) -> u8 {
@@ -255,39 +382,133 @@ fn take_frames(buffer: &mut Vec<u8>) -> Vec<(u16, Vec<u8>)> {
     frames
 }
 
-fn response_for(opcode: u16, payload: &[u8]) -> Option<Vec<u8>> {
-    let (opcode, response) = match opcode {
-        0x0000 => (0x2000, version_payload()),
-        0x1004 => (0x2004, vec![0x01]),
-        0x1005 => (
-            0x2005,
-            vec![0x02, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08],
-        ),
-        0x1020 => (0x2020, vec![0x01, 0x02, 0x00, 0x03]),
-        0x1021 => (0x2021, vec![0x50, 0x03, 0x1E, 0x01, 0x00, 0x4B]),
-        0x1031 => (0x2031, vec![0x02, 0x01, 0x02, 0x03, 0x04]),
-        0x1032 => (0x2032, tone_name_payload(payload)),
-        _ => return None,
-    };
-    Some(build_frame(opcode, &response))
+fn response_for(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
+    let response = build_response(inner, opcode, payload);
+    if let Some(index) = inner
+        .drop_responses
+        .iter()
+        .position(|dropped| *dropped == opcode)
+    {
+        inner.drop_responses.remove(index);
+        return None;
+    }
+    response
 }
 
-fn version_payload() -> Vec<u8> {
+fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
+    let delay = inner.response_delay;
+    match opcode {
+        0x0000 => Some((
+            build_frame(0x2000, &version_payload(&inner.device_name)),
+            delay,
+        )),
+        0x1004 => {
+            inner.active_reads += 1;
+            let state = match inner.active_after_reads {
+                Some((reads, state)) if inner.active_reads > reads => vec![state],
+                _ => inner.active_state_payload.clone(),
+            };
+            Some((build_frame(0x2004, &state), delay))
+        }
+        0x1005 => Some((
+            build_frame(
+                0x2005,
+                &[0x02, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08],
+            ),
+            delay,
+        )),
+        0x1020 => {
+            let payload = if inner.short_mixer_read_pending {
+                inner.short_mixer_read_pending = false;
+                inner.mixer_payload[..4].to_vec()
+            } else {
+                inner.mixer_payload.clone()
+            };
+            let delay = inner.delay_mixer_read.unwrap_or(delay);
+            Some((build_frame(0x2020, &payload), delay))
+        }
+        0x1021 => Some((
+            build_frame(0x2021, &[0x50, 0x03, 0x1E, 0x01, 0x00, 0x4B]),
+            delay,
+        )),
+        0x1024 => Some((build_frame(0x2024, &[0x02, 0x00]), delay)),
+        0x1029 => Some((build_frame(0x2029, &[0x01]), delay)),
+        0x1031 => Some((build_frame(0x2031, &inner.tone_set_payload.clone()), delay)),
+        0x1032 => Some((
+            build_frame(0x2032, &tone_name_payload(inner, payload)),
+            delay,
+        )),
+        0x0020 => mixer_write_response(inner, payload),
+        0x0031 => {
+            inner.tone_set_payload = payload.to_vec();
+            Some((build_frame(0x2031, payload), delay))
+        }
+        0x0032 => {
+            save_tone_name(inner, payload);
+            Some((build_frame(0x2032, payload), delay))
+        }
+        0x0023 => None,
+        _ => None,
+    }
+}
+
+fn mixer_write_response(inner: &mut Inner, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
+    if inner.short_mixer_after_write {
+        inner.short_mixer_after_write = false;
+        inner.short_mixer_read_pending = true;
+    } else if !inner.ignore_mixer_writes {
+        inner.mixer_payload = payload.to_vec();
+    }
+    let malformed = inner.malformed_mixer_echo;
+    if malformed {
+        inner.malformed_mixer_echo = false;
+    }
+    let response = if malformed {
+        payload[..payload.len().min(5)].to_vec()
+    } else {
+        payload.to_vec()
+    };
+    if inner.silent_mixer_writes && inner.delay_mixer_echo.is_none() {
+        return None;
+    }
+    let delay = inner.delay_mixer_echo.unwrap_or(inner.response_delay);
+    Some((build_frame(0x2020, &response), delay))
+}
+
+fn save_tone_name(inner: &mut Inner, payload: &[u8]) {
+    let bank = payload.get(1).copied().unwrap_or(0);
+    let preset = payload.get(2).copied().unwrap_or(0);
+    let name = payload
+        .get(3..19)
+        .map(|bytes| {
+            String::from_utf8_lossy(bytes)
+                .trim_end_matches('\0')
+                .to_string()
+        })
+        .unwrap_or_default();
+    inner.tone_names.insert((bank, preset), name);
+}
+
+fn tone_name_payload(inner: &Inner, payload: &[u8]) -> Vec<u8> {
+    let bank = payload.get(1).copied().unwrap_or(0);
+    let preset = payload.get(2).copied().unwrap_or(0);
+    let name = inner
+        .tone_names
+        .get(&(bank, preset))
+        .cloned()
+        .unwrap_or_default();
+    let mut out = vec![0x01, bank, preset];
+    out.extend_from_slice(&fixed_text(&name, 16));
+    out
+}
+
+fn version_payload(device_name: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(55);
-    out.extend_from_slice(&fixed_text("NEXG SE", 32));
+    out.extend_from_slice(&fixed_text(device_name, 32));
     out.extend_from_slice(&fixed_text("1.0.0", 7));
     out.extend_from_slice(&fixed_text("4.3.1", 7));
     out.extend_from_slice(&fixed_text("1.0.0", 7));
     out.extend_from_slice(&fixed_text("AP", 2));
-    out
-}
-
-fn tone_name_payload(payload: &[u8]) -> Vec<u8> {
-    let bank = payload.get(1).copied().unwrap_or(0);
-    let preset = payload.get(2).copied().unwrap_or(0);
-    let name = format!("Tone {bank}-{preset}");
-    let mut out = vec![0x01, bank, preset];
-    out.extend_from_slice(&fixed_text(&name, 16));
     out
 }
 

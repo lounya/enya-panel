@@ -1,21 +1,58 @@
 use enya_ble_api::{BleError, DeviceId, ScanEvent};
-use enya_client::{ApiValue, DeviceSelector, DeviceSummary};
-use enya_mock::{CannedTransport, NEXG_SE_BLE_NAME, NEXG_SE_DEVICE_ID};
+use enya_client::{ApiValue, DeviceSelector, DeviceSummary, StateIssueReason};
+use enya_core::WirelessPairState;
+use enya_mock::{
+    CannedTransport, NEXG_SE_BLE_NAME, NEXG_SE_DEVICE_ID, NEXG2_BLE_NAME, NEXG2_DEVICE_ID,
+};
+use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_service::{Service, ServiceConfig, ServiceError, ServiceStatus};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
+
+const TEST_COMMANDS: &str = include_str!("../src/mock_commands.toml");
+const PARTIAL_COMMANDS: &str = include_str!("fixtures/stage2-commands-partial.toml");
 
 async fn test_service(
     devices: Vec<(String, Option<String>)>,
 ) -> (Arc<Service>, Arc<CannedTransport>) {
     let transport = Arc::new(CannedTransport::with_devices(devices));
     let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
         default_scan_timeout: Duration::from_millis(100),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
     (service, transport)
+}
+
+async fn test_service_with_command_map(
+    command_map_toml: &'static str,
+    executor_timeout: Duration,
+) -> (Arc<Service>, Arc<CannedTransport>) {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let config = ServiceConfig {
+        command_map_toml,
+        default_scan_timeout: Duration::from_millis(100),
+        executor_timeout,
+        ..ServiceConfig::embedded()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    (service, transport)
+}
+
+async fn nexg2_service() -> (Arc<Service>, Arc<CannedTransport>) {
+    test_service(vec![(
+        NEXG2_DEVICE_ID.to_string(),
+        Some(NEXG2_BLE_NAME.to_string()),
+    )])
+    .await
+}
+
+async fn test_service_with_timeout(
+    executor_timeout: Duration,
+) -> (Arc<Service>, Arc<CannedTransport>) {
+    test_service_with_command_map(TEST_COMMANDS, executor_timeout).await
 }
 
 async fn nexg_se_service() -> (Arc<Service>, Arc<CannedTransport>) {
@@ -397,4 +434,106 @@ async fn status_is_readable_during_scan() {
         }
     );
     scanner.await.unwrap().unwrap();
+}
+
+#[test]
+fn mock_command_maps_parse() {
+    assert!(Nexg2CommandMap::from_toml(TEST_COMMANDS).is_ok());
+    assert!(Nexg2CommandMap::from_toml(PARTIAL_COMMANDS).is_ok());
+    assert!(
+        Nexg2CommandMap::from_toml(include_str!("fixtures/stage2-commands-single-mode.toml"))
+            .is_ok()
+    );
+    assert!(
+        Nexg2CommandMap::from_toml(include_str!("fixtures/stage2-commands-per-bank.toml")).is_ok()
+    );
+}
+
+#[tokio::test]
+async fn state_returns_the_full_snapshot() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let snapshot = service.state().await.unwrap();
+    assert!(snapshot.missing.is_empty());
+    assert_eq!(snapshot.state.active_state, Some(1));
+    assert_eq!(snapshot.state.reset_status, Some(1));
+    assert_eq!(
+        snapshot.state.wireless,
+        Some(WirelessPairState {
+            fs_status: 2,
+            mic_status: 0
+        })
+    );
+    assert_eq!(
+        snapshot
+            .state
+            .mixer
+            .as_ref()
+            .unwrap()
+            .channels
+            .as_ref()
+            .unwrap()
+            .line_out,
+        50
+    );
+}
+
+#[tokio::test]
+async fn state_returns_partial_data_on_a_command_timeout() {
+    let (service, transport) = test_service_with_timeout(Duration::from_millis(50)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    // drop the last read so the timeout quarantine cannot delay a later step
+    transport.drop_response_once(0x1024);
+    let snapshot = service.state().await.unwrap();
+    assert_eq!(snapshot.state.wireless, None);
+    assert_eq!(snapshot.state.reset_status, Some(1));
+    assert!(snapshot.missing.iter().any(|issue| {
+        issue.reason == StateIssueReason::Timeout
+            && issue.paths.iter().any(|p| p.0 == "wireless.fs_status")
+    }));
+    assert!(snapshot.missing.iter().any(|issue| {
+        issue.reason == StateIssueReason::Timeout
+            && issue.paths.iter().any(|p| p.0 == "wireless.mic_status")
+    }));
+    assert_eq!(snapshot.state.active_state, Some(1));
+}
+
+#[tokio::test]
+async fn state_reads_eight_commands_and_no_names() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let before = transport.writes().len();
+    service.state().await.unwrap();
+    assert_eq!(transport.writes().len() - before, 8);
+}
+
+#[tokio::test]
+async fn presets_returns_twenty_names_and_fails_on_a_partial_read() {
+    let (service, transport) = test_service_with_timeout(Duration::from_millis(50)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    assert_eq!(service.presets().await.unwrap().len(), 20);
+    transport.drop_response_once(0x1032);
+    assert!(service.presets().await.is_err());
+}
+
+#[tokio::test]
+async fn scan_marks_supported_devices() {
+    let (service, _transport) = test_service(vec![
+        (NEXG_SE_DEVICE_ID.into(), Some(NEXG_SE_BLE_NAME.into())),
+        ("x3".into(), Some("SP1S-G_BLE".into())),
+    ])
+    .await;
+    let devices = service.scan(Duration::from_millis(100)).await.unwrap();
+    assert!(
+        devices
+            .iter()
+            .find(|d| d.id == NEXG_SE_DEVICE_ID)
+            .unwrap()
+            .supported
+    );
+    assert!(!devices.iter().find(|d| d.id == "x3").unwrap().supported);
 }

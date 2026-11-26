@@ -2,10 +2,13 @@ use crate::config::ServiceConfig;
 use crate::error::ServiceError;
 use crate::get::command_for;
 use enya_ble_api::{BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter};
-use enya_client::{ApiValue, DeviceInfo, DeviceSelector, DeviceSummary};
+use enya_client::{
+    ApiValue, DeviceInfo, DeviceSelector, DeviceSummary, StateIssue, StateIssueReason,
+    StateSnapshot,
+};
 use enya_core::{
-    Command, CommandId, CommandParams, DeviceProfile, DeviceState, EnyaGuitarDeviceEnum,
-    ProfileStore,
+    Command, CommandId, CommandParams, DeviceProfile, DeviceState, EnyaGuitarDeviceEnum, Event,
+    ProfileStore, StatePath, ToneNameState, state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -43,6 +46,37 @@ pub struct Service {
 struct SessionSlot {
     session: Option<DeviceSession>,
     state: DeviceState,
+    preset_cache: PresetCache,
+}
+
+#[derive(Debug, Default)]
+pub struct PresetCache {
+    names: BTreeMap<(u8, u8), String>,
+}
+
+impl PresetCache {
+    pub fn replace(&mut self, names: BTreeMap<(u8, u8), String>) {
+        self.names = names;
+    }
+
+    pub fn get(&self, bank: u8, preset: u8) -> Option<&str> {
+        self.names.get(&(bank, preset)).map(String::as_str)
+    }
+
+    pub fn insert(&mut self, bank: u8, preset: u8, name: String) {
+        self.names.insert((bank, preset), name);
+    }
+
+    pub fn to_vec(&self) -> Vec<ToneNameState> {
+        self.names
+            .iter()
+            .map(|((bank, preset), name)| ToneNameState {
+                bank: *bank,
+                preset: *preset,
+                name: name.clone(),
+            })
+            .collect()
+    }
 }
 
 struct DeviceSession {
@@ -126,7 +160,10 @@ impl Service {
                 _ = tokio::time::sleep_until(deadline) => break,
             }
         }
-        let devices: Vec<DeviceSummary> = seen.into_values().collect();
+        let mut devices: Vec<DeviceSummary> = seen.into_values().collect();
+        for device in &mut devices {
+            device.supported = self.is_supported_name(device.name.as_deref());
+        }
         // keep the partial list even when stopping the scan fails
         *self.last_scan.lock().unwrap() = devices.clone();
         self.transport.stop_scan().await?;
@@ -178,6 +215,7 @@ impl Service {
             Err(error) => {
                 let _ = self.transport.disconnect(&device_id).await;
                 slot.state = DeviceState::default();
+                slot.preset_cache = PresetCache::default();
                 return Err(error);
             }
         };
@@ -196,12 +234,16 @@ impl Service {
         let executor = Executor::new(
             link.clone(),
             self.command_map.clone(),
-            ExecutorConfig::default(),
+            ExecutorConfig {
+                default_timeout: self.config.executor_timeout,
+                ..Default::default()
+            },
         );
         if let Err(error) = Self::resync(&executor, &mut slot.state).await {
             let _ = link.shutdown().await;
             let _ = self.transport.disconnect(&device_id).await;
             slot.state = DeviceState::default();
+            slot.preset_cache = PresetCache::default();
             return Err(error);
         }
         slot.session = Some(DeviceSession {
@@ -221,6 +263,7 @@ impl Service {
         let mut slot = self.session.lock().await;
         let session = slot.session.take();
         slot.state = DeviceState::default();
+        slot.preset_cache = PresetCache::default();
         let mut first_error: Option<ServiceError> = None;
         if let Some(session) = session {
             if let Err(error) = session.link.shutdown().await {
@@ -267,7 +310,11 @@ impl Service {
         preset: Option<u8>,
     ) -> Result<ApiValue, ServiceError> {
         let mut slot = self.session.lock().await;
-        let SessionSlot { session, state } = &mut *slot;
+        let SessionSlot {
+            session,
+            state,
+            preset_cache: _,
+        } = &mut *slot;
         let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
         let (id, params) = command_for(path, bank, preset)?;
         let plan = CommandPlan {
@@ -288,10 +335,75 @@ impl Service {
             .ok_or_else(|| ServiceError::Internal(format!("no value returned for {path}")))
     }
 
+    pub async fn state(&self) -> Result<StateSnapshot, ServiceError> {
+        let mut slot = self.session.lock().await;
+        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+        let mut state = DeviceState::default();
+        let mut missing = Vec::new();
+        for id in [
+            CommandId::GetVersion,
+            CommandId::GetActiveState,
+            CommandId::GetDeviceId,
+            CommandId::GetGlobalSettings,
+            CommandId::GetSoundConsole,
+            CommandId::GetToneSet,
+            CommandId::GetResetStatus,
+            CommandId::GetWirelessPair,
+        ] {
+            let plan = Self::read_plan(Command {
+                id,
+                params: CommandParams::None,
+            });
+            match Self::execute_read(&session.executor, &plan).await {
+                Ok(PlanOutcome::Completed { events }) => {
+                    for event in &events {
+                        state.apply(event);
+                    }
+                }
+                Err(ServiceError::Plan(PlanError::Link(LinkError::ResponseTimeout))) => {
+                    missing.push(state_issue(id, StateIssueReason::Timeout));
+                }
+                Err(ServiceError::Plan(PlanError::Decode(_))) => {
+                    missing.push(state_issue(id, StateIssueReason::Decode));
+                }
+                Err(ServiceError::Plan(PlanError::UnsupportedCommand(_))) => {
+                    missing.push(state_issue(id, StateIssueReason::Unsupported));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        slot.state = state.clone();
+        Ok(StateSnapshot { state, missing })
+    }
+
+    pub async fn presets(&self) -> Result<Vec<ToneNameState>, ServiceError> {
+        let mut slot = self.session.lock().await;
+        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+        let mut names = BTreeMap::new();
+        for bank in 0..4 {
+            for preset in 0..5 {
+                let plan = Self::read_plan(Command {
+                    id: CommandId::GetToneName,
+                    params: CommandParams::ToneName { bank, preset },
+                });
+                let PlanOutcome::Completed { events } =
+                    Self::execute_read(&session.executor, &plan).await?;
+                for event in &events {
+                    if let Event::ToneName(name) = event {
+                        names.insert((name.bank, name.preset), name.name.clone());
+                    }
+                }
+            }
+        }
+        slot.preset_cache.replace(names);
+        Ok(slot.preset_cache.to_vec())
+    }
+
     pub async fn shutdown(&self) {
         let mut slot = self.session.lock().await;
         let session = slot.session.take();
         slot.state = DeviceState::default();
+        slot.preset_cache = PresetCache::default();
         if let Some(session) = session {
             let _ = session.link.shutdown().await;
             let _ = self.transport.disconnect(&session.device_id).await;
@@ -358,12 +470,13 @@ impl Service {
         }
     }
 
-    fn is_supported(&self, summary: &DeviceSummary) -> bool {
-        summary
-            .name
-            .as_deref()
-            .and_then(|name| self.profiles.find_by_ble_name(name))
+    fn is_supported_name(&self, name: Option<&str>) -> bool {
+        name.and_then(|name| self.profiles.find_by_ble_name(name))
             .is_some_and(is_supported_profile)
+    }
+
+    fn is_supported(&self, summary: &DeviceSummary) -> bool {
+        self.is_supported_name(summary.name.as_deref())
     }
 
     fn profile_for(&self, summary: &DeviceSummary) -> Result<&DeviceProfile, ServiceError> {
@@ -379,6 +492,16 @@ impl Service {
             return Err(ServiceError::DeviceNotFound);
         }
         Ok(profile)
+    }
+
+    fn read_plan(command: Command) -> CommandPlan {
+        CommandPlan {
+            steps: vec![PlanStep {
+                command,
+                timeout: None,
+            }],
+            allow_destructive: false,
+        }
     }
 
     async fn resync(executor: &Executor, state: &mut DeviceState) -> Result<(), ServiceError> {
@@ -423,6 +546,36 @@ impl Service {
                 result => return result.map_err(Into::into),
             }
         }
+    }
+}
+
+#[cfg(any(test, debug_assertions))]
+#[derive(Debug, Clone)]
+pub struct TestSnapshot {
+    pub state: DeviceState,
+    pub preset_cache: Vec<ToneNameState>,
+    pub connected: bool,
+}
+
+#[cfg(any(test, debug_assertions))]
+impl Service {
+    pub async fn test_snapshot(&self) -> TestSnapshot {
+        let slot = self.session.lock().await;
+        TestSnapshot {
+            state: slot.state.clone(),
+            preset_cache: slot.preset_cache.to_vec(),
+            connected: slot.session.is_some(),
+        }
+    }
+}
+
+fn state_issue(id: CommandId, reason: StateIssueReason) -> StateIssue {
+    StateIssue {
+        paths: state_paths_for(id)
+            .iter()
+            .map(|path| StatePath((*path).to_string()))
+            .collect(),
+        reason,
     }
 }
 

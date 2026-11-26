@@ -1,0 +1,364 @@
+# Mock command map for the stage 2 service tests. Every read is verified with a
+# synthetic fixture so the map parses without the hardware prologue. The
+# fixtures are test data, not hardware claims; CannedTransport supplies the
+# real payloads.
+# Write specs 0x0031/0x0032 were verified on hardware by read-back; see
+# write-proof.md.
+
+[[commands]]
+id = "get_version"
+request_opcode = 0x0000
+response_opcode = 0x2000
+request = []
+safety = "safe"
+idempotent = true
+event = "version_info"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "device_name", offset = 0, len = 32, encoding = "utf8" },
+  { name = "boot_version", offset = 32, len = 7, encoding = "utf8" },
+  { name = "app_version", offset = 39, len = 7, encoding = "utf8" },
+  { name = "device_version", offset = 46, len = 7, encoding = "utf8" },
+  { name = "run_mode", offset = 53, len = 2, encoding = "utf8" },
+]
+
+[commands.fixture]
+request = ""
+response = "454e59415f4e4558475f5345000000000000000000000000000000000000000056312e302e300056312e302e340056302e302e35004100"
+
+[[commands]]
+id = "get_active_state"
+request_opcode = 0x1004
+response_opcode = 0x2004
+request = []
+safety = "safe"
+idempotent = true
+event = "active_state"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "active_state", offset = 0, len = 1, encoding = "u8" },
+]
+
+[commands.fixture]
+request = ""
+response = "01"
+
+[[commands]]
+id = "get_device_id"
+request_opcode = 0x1005
+response_opcode = 0x2005
+request = []
+safety = "safe"
+idempotent = true
+event = "device_identity"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "device_level", offset = 0, len = 1, encoding = "u8" },
+  { name = "device_id", offset = 1, len = 8, encoding = "hex" },
+]
+
+[commands.fixture]
+request = ""
+response = "020102030405060708"
+
+[[commands]]
+id = "get_global_settings"
+request_opcode = 0x1021
+response_opcode = 0x2021
+request = []
+safety = "safe"
+idempotent = true
+event = "global_settings"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "master_volume", offset = 0, len = 1, encoding = "u8" },
+  { name = "screen_light", offset = 1, len = 1, encoding = "u8" },
+  { name = "auto_close_time", offset = 2, len = 1, encoding = "u8" },
+  { name = "language", offset = 3, len = 1, encoding = "u8" },
+  { name = "tuner_sound", offset = 4, len = 1, encoding = "u8" },
+  { name = "battery", offset = 5, len = 1, encoding = "u8" },
+]
+
+[commands.fixture]
+request = ""
+response = "50031e01004b"
+
+[[commands]]
+id = "get_sound_console"
+request_opcode = 0x1020
+response_opcode = 0x2020
+request = []
+safety = "safe"
+idempotent = true
+event = "sound_console"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "gt_in", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "line_out", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "line_in", offset = 6, len = 2, encoding = "u16_be" },
+  { name = "otg", offset = 8, len = 2, encoding = "u16_be" },
+  { name = "mic", offset = 10, len = 2, encoding = "u16_be" },
+  { name = "hp", offset = 12, len = 2, encoding = "u16_be" },
+  { name = "bt", offset = 14, len = 2, encoding = "u16_be" },
+  { name = "gt", offset = 16, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "010200030032003c00460050005a0028001e"
+
+[[commands]]
+id = "get_tone_set"
+request_opcode = 0x1031
+response_opcode = 0x2031
+request = []
+safety = "safe"
+idempotent = true
+event = "tone_set"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "bank", offset = 0, len = 1, encoding = "u8" },
+  { name = "preset0", offset = 1, len = 1, encoding = "u8" },
+  { name = "preset1", offset = 2, len = 1, encoding = "u8" },
+  { name = "preset2", offset = 3, len = 1, encoding = "u8" },
+  { name = "preset3", offset = 4, len = 1, encoding = "u8" },
+]
+
+[commands.fixture]
+request = ""
+response = "0000000200"
+
+[[commands]]
+id = "get_tone_name"
+request_opcode = 0x1032
+response_opcode = 0x2032
+request = [0x01, 0x00, 0x00]
+safety = "safe"
+idempotent = true
+event = "tone_name"
+verified = true
+
+[commands.request_layout]
+params = [
+  { name = "bank", offset = 1, len = 1 },
+  { name = "preset", offset = 2, len = 1 },
+]
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "bank", offset = 1, len = 1, encoding = "u8" },
+  { name = "preset", offset = 2, len = 1, encoding = "u8" },
+  { name = "name", offset = 3, len = 16, encoding = "utf8" },
+]
+
+[commands.fixture]
+request = "010000"
+response = "0000005a5a5445535400000000000000000000"
+
+[[commands]]
+id = "get_reset_status"
+request_opcode = 0x1029
+response_opcode = 0x2029
+request = []
+safety = "safe"
+idempotent = true
+event = "reset_status"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "status", offset = 0, len = 1, encoding = "u8" },
+]
+
+[commands.fixture]
+request = ""
+response = "01"
+
+[[commands]]
+id = "get_wireless_pair"
+request_opcode = 0x1024
+response_opcode = 0x2024
+request = []
+safety = "safe"
+idempotent = true
+event = "wireless_pair"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "fs_status", offset = 0, len = 1, encoding = "u8" },
+  { name = "mic_status", offset = 1, len = 1, encoding = "u8" },
+]
+
+[commands.fixture]
+request = ""
+response = "0200"
+
+# Mixer write from NEXG2SoundConsoleLandView.g(): 18 bytes, switch, type,
+# gt_in, then seven u16 BE channel levels. The mock answers with a full 18-byte
+# 0x2020 ack so the write path never races a late echo.
+[[commands]]
+id = "set_sound_console"
+request_opcode = 0x0020
+response_opcode = 0x2020
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "sound_console"
+verified = false
+effect_verified = true
+switch_policy = "preserve"
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "gt_in", offset = 2, len = 2 },
+  { name = "line_out", offset = 4, len = 2 },
+  { name = "line_in", offset = 6, len = 2 },
+  { name = "otg", offset = 8, len = 2 },
+  { name = "mic", offset = 10, len = 2 },
+  { name = "hp", offset = 12, len = 2 },
+  { name = "bt", offset = 14, len = 2 },
+  { name = "gt", offset = 16, len = 2 },
+]
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "gt_in", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "line_out", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "line_in", offset = 6, len = 2, encoding = "u16_be" },
+  { name = "otg", offset = 8, len = 2, encoding = "u16_be" },
+  { name = "mic", offset = 10, len = 2, encoding = "u16_be" },
+  { name = "hp", offset = 12, len = 2, encoding = "u16_be" },
+  { name = "bt", offset = 14, len = 2, encoding = "u16_be" },
+  { name = "gt", offset = 16, len = 2, encoding = "u16_be" },
+]
+
+# Write opcodes from T4/Q.java: b() uses 0x0031 for the tone set, u() uses
+# 0x0032 for the name. Both were confirmed on a NEXG SE with V0.0.5.
+[[commands]]
+id = "set_tone_set"
+request_opcode = 0x0031
+response_opcode = 0x2031
+request = [0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = true
+effect_verified = true
+tone_mode = { kind = "none" }
+mode_settle_ms = 0
+
+[commands.request_layout]
+params = [
+  { name = "bank", offset = 0, len = 1 },
+  { name = "preset0", offset = 1, len = 1 },
+  { name = "preset1", offset = 2, len = 1 },
+  { name = "preset2", offset = 3, len = 1 },
+  { name = "preset3", offset = 4, len = 1 },
+]
+
+[commands.response]
+kind = "ack"
+
+[commands.fixture]
+request = "0000000200"
+response = "0000000200"
+
+[[commands]]
+id = "save_tone_name"
+request_opcode = 0x0032
+response_opcode = 0x2032
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+safety = "destructive"
+idempotent = false
+event = "none"
+verified = true
+effect_verified = true
+
+[commands.request_layout]
+params = [
+  { name = "bank", offset = 1, len = 1 },
+  { name = "preset", offset = 2, len = 1 },
+  { name = "name", offset = 3, len = 16 },
+]
+
+[commands.response]
+kind = "ack"
+
+[commands.fixture]
+request = "000000447265616400000000000000000000"
+response = "000000447265616400000000000000000000"
+
+# Experimental activation write from T4/Q.java a()/t(). 00/01 and persistence
+# were verified on a NEXG SE V0.0.5 on 2026-11-26, but the raw 0x2004 response
+# shape was not captured, so verified stays false.
+[[commands]]
+id = "set_active_state"
+request_opcode = 0x0004
+response_opcode = 0x2004
+request = [0x01]
+safety = "destructive"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = true
+
+[commands.request_layout]
+params = [
+  { name = "active_state", offset = 0, len = 1 },
+]
+
+[commands.response]
+kind = "ack"
