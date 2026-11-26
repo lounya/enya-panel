@@ -98,11 +98,14 @@ pub enum CommandId {
     GetSoundConsole,
     GetToneSet,
     GetToneName,
+    GetResetStatus,
+    GetWirelessPair,
     SetGlobalSettings,
     SetSoundConsole,
     SetToneSet,
     SaveToneName,
     SetActiveState,
+    SetToneMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +128,7 @@ pub enum CommandParams {
         switch: u8,
         kind: u8,
         gt_in: u16,
+        channels: Option<MixerChannels>,
     },
     ToneSet {
         bank: u8,
@@ -140,6 +144,9 @@ pub enum CommandParams {
         name: String,
     },
     ActiveState(bool),
+    ToneMode {
+        mode: u8,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +158,8 @@ pub enum Event {
     SoundConsole(SoundConsoleState),
     ToneSet(ToneSetState),
     ToneName(ToneNameState),
+    ResetStatus(u8),
+    WirelessPair(WirelessPairState),
     Raw { opcode: u16, payload: Vec<u8> },
 }
 
@@ -179,11 +188,30 @@ pub struct GlobalSettings {
     pub battery: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MixerChannels {
+    pub line_out: u16,
+    pub line_in: u16,
+    pub otg: u16,
+    pub mic: u16,
+    pub hp: u16,
+    pub bt: u16,
+    pub gt: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SoundConsoleState {
     pub switch: u8,
+    #[serde(rename = "type")]
     pub kind: u8,
     pub gt_in: u16,
+    pub channels: Option<MixerChannels>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WirelessPairState {
+    pub fs_status: u8,
+    pub mic_status: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -199,16 +227,16 @@ pub struct ToneNameState {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeviceState {
     pub version: Option<VersionInfo>,
     pub active_state: Option<u8>,
     pub identity: Option<DeviceIdentity>,
     pub global: Option<GlobalSettings>,
-    pub sound_console: Option<SoundConsoleState>,
+    pub mixer: Option<SoundConsoleState>,
     pub tone_set: Option<ToneSetState>,
-    pub tone_name: Option<ToneNameState>,
-    pub battery: Option<u8>,
+    pub reset_status: Option<u8>,
+    pub wireless: Option<WirelessPairState>,
 }
 
 #[test]
@@ -226,14 +254,66 @@ fn device_state_starts_empty() {
     assert_eq!(state.active_state, None);
     assert_eq!(state.identity, None);
     assert_eq!(state.global, None);
-    assert_eq!(state.sound_console, None);
+    assert_eq!(state.mixer, None);
     assert_eq!(state.tone_set, None);
-    assert_eq!(state.tone_name, None);
-    assert_eq!(state.battery, None);
+    assert_eq!(state.reset_status, None);
+    assert_eq!(state.wireless, None);
 }
 
 #[test]
 fn command_id_serde_uses_snake_case() {
     let json = serde_json::to_string(&CommandId::GetGlobalSettings).unwrap();
     assert_eq!(json, "\"get_global_settings\"");
+}
+
+#[test]
+fn sound_console_short_state_has_no_channels() {
+    let state = SoundConsoleState {
+        switch: 1,
+        kind: 2,
+        gt_in: 3,
+        channels: None,
+    };
+    let json = serde_json::to_value(state).unwrap();
+    assert_eq!(json["type"], 2);
+    assert!(json["channels"].is_null());
+}
+
+#[test]
+fn sound_console_full_state_round_trips() {
+    let state = SoundConsoleState {
+        switch: 1,
+        kind: 2,
+        gt_in: 3,
+        channels: Some(MixerChannels {
+            line_out: 50,
+            line_in: 60,
+            otg: 70,
+            mic: 80,
+            hp: 90,
+            bt: 40,
+            gt: 30,
+        }),
+    };
+    let back: SoundConsoleState =
+        serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+    assert_eq!(back, state);
+}
+
+#[test]
+fn device_state_applies_reset_status_and_wireless() {
+    let mut state = DeviceState::default();
+    state.apply(&Event::ResetStatus(1));
+    state.apply(&Event::WirelessPair(WirelessPairState {
+        fs_status: 2,
+        mic_status: 0,
+    }));
+    assert_eq!(state.reset_status, Some(1));
+    assert_eq!(
+        state.wireless,
+        Some(WirelessPairState {
+            fs_status: 2,
+            mic_status: 0
+        })
+    );
 }

@@ -119,6 +119,7 @@ impl Nexg2CommandMap {
                 switch,
                 kind,
                 gt_in,
+                ..
             } => {
                 write_param(&mut payload, spec, "switch", &[*switch])?;
                 write_param(&mut payload, spec, "kind", &[*kind])?;
@@ -141,6 +142,9 @@ impl Nexg2CommandMap {
             }
             CommandParams::ActiveState(active) => {
                 write_param(&mut payload, spec, "active_state", &[u8::from(*active)])?;
+            }
+            CommandParams::ToneMode { mode } => {
+                write_param(&mut payload, spec, "mode", &[*mode])?;
             }
         }
         Ok(vec![Frame {
@@ -182,6 +186,7 @@ impl Nexg2CommandMap {
                 switch: u8_field(&fields, "switch")?,
                 kind: u8_field(&fields, "kind")?,
                 gt_in: u16_field(&fields, "gt_in")?,
+                channels: None,
             })]),
             EventMapping::ToneSet => Ok(vec![Event::ToneSet(ToneSetState {
                 bank: u8_field(&fields, "bank")?,

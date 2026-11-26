@@ -157,6 +157,7 @@ fn decodes_sound_console() {
             switch: 1,
             kind: 2,
             gt_in: 500,
+            channels: None,
         })]
     );
 }
@@ -286,6 +287,7 @@ response = "010201F4"
             switch: 1,
             kind: 2,
             gt_in: 500,
+            channels: None,
         },
     };
     let frames = map.encode(&command).unwrap();

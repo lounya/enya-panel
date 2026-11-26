@@ -257,6 +257,7 @@ async fn scan_connect_info_and_get() {
             switch: 1,
             kind: 2,
             gt_in: 3,
+            channels: None,
         })
     );
     assert_eq!(

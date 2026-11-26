@@ -136,6 +136,7 @@ fn sound_console_command() -> Command {
             switch: 1,
             kind: 2,
             gt_in: 500,
+            channels: None,
         },
     }
 }
@@ -487,6 +488,7 @@ async fn retry_waits_out_quarantine_and_sends_two_writes() {
                 switch: 1,
                 kind: 2,
                 gt_in: 500,
+                channels: None,
             })]
         }
     );

@@ -92,6 +92,7 @@ fn state_applies_typed_events() {
         switch: 1,
         kind: 0,
         gt_in: 500,
+        channels: None,
     }));
     state.apply(&Event::ToneSet(ToneSetState {
         bank: 3,
@@ -107,10 +108,9 @@ fn state_applies_typed_events() {
     assert_eq!(state.active_state, Some(1));
     assert_eq!(state.identity.as_ref().unwrap().device_id, "A1B2C3D4");
     assert_eq!(state.global.as_ref().unwrap().master_volume, 70);
-    assert_eq!(state.battery, Some(87));
-    assert_eq!(state.sound_console.as_ref().unwrap().gt_in, 500);
+    assert_eq!(state.global.as_ref().unwrap().battery, 87);
+    assert_eq!(state.mixer.as_ref().unwrap().gt_in, 500);
     assert_eq!(state.tone_set.as_ref().unwrap().presets, [1, 2, 3, 4]);
-    assert_eq!(state.tone_name.as_ref().unwrap().name, "Clean");
 }
 
 #[test]
@@ -134,7 +134,7 @@ fn replay_updates_battery_from_response_payload() {
 
     let output = run_replay(&path).unwrap();
     let state = output.into_state();
-    assert_eq!(state.battery, Some(87));
+    assert_eq!(state.global.as_ref().unwrap().battery, 87);
     assert_eq!(state.global.as_ref().unwrap().master_volume, 70);
     assert_eq!(state.global.as_ref().unwrap().tuner_sound, 1);
 }

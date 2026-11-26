@@ -553,6 +553,7 @@ fn parse_set(path: &str, value: &str) -> Result<(CommandId, CommandParams), Prob
                     .ok_or_else(&invalid)?
                     .parse()
                     .map_err(|_| invalid())?,
+                channels: None,
             },
         ),
         "settings.global" => (

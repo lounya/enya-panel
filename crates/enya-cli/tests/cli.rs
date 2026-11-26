@@ -125,6 +125,7 @@ async fn serve(stream: UnixStream, socket: PathBuf) {
                     switch: 1,
                     kind: 2,
                     gt_in: 3,
+                    channels: None,
                 }),
             },
             ApiRequest::Shutdown => ApiResponse::Ok,
