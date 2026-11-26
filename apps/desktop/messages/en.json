@@ -52,7 +52,7 @@
   "preset_cancel": "Cancel",
   "preset_name": "Preset name",
   "preset_confirm": "This changes the guitar state. Continue?",
-  "preset_invalid_name": "Use ASCII letters, digits and single spaces only.",
+  "preset_invalid_name": "Use 1 to 16 printable ASCII characters, with no leading or trailing spaces.",
 
   "capability.device": "Device",
   "capability.device.battery": "Battery",

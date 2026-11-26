@@ -52,7 +52,7 @@
   "preset_cancel": "Отмена",
   "preset_name": "Название пресета",
   "preset_confirm": "Это изменит состояние гитары. Продолжить?",
-  "preset_invalid_name": "Только ASCII-буквы, цифры и одиночные пробелы.",
+  "preset_invalid_name": "От 1 до 16 печатных ASCII-символов, без пробелов в начале и конце.",
 
   "capability.device": "Устройство",
   "capability.device.battery": "Батарея",

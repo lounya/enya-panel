@@ -4,6 +4,7 @@
   import { actionAvailability } from "../lib/availability";
   import { labelFor } from "../lib/i18n";
   import { m } from "../lib/paraglide/messages.js";
+  import { validPresetName } from "../lib/preset_name";
   import { getPath } from "../lib/state_paths";
   import type { PanelStore } from "../lib/store.svelte";
 
@@ -70,13 +71,6 @@
     );
   }
 
-  function validName(name: string): boolean {
-    if (name.length === 0 || name.length > nameMaxLen) {
-      return false;
-    }
-    return /^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$/.test(name);
-  }
-
   function chooseBank(index: number): void {
     bank = index;
     picked = null;
@@ -106,7 +100,7 @@
   }
 
   async function saveRename(): Promise<void> {
-    if (renameTarget === null || !validName(draftName)) {
+    if (renameTarget === null || !validPresetName(draftName)) {
       return;
     }
     const renamed = await store.renamePreset(bank, renameTarget, draftName);
@@ -188,7 +182,7 @@
         <span>{m.preset_name()}</span>
         <input type="text" maxlength={nameMaxLen} bind:value={draftName} />
       </label>
-      {#if draftName.length > 0 && !validName(draftName)}
+      {#if draftName.length > 0 && !validPresetName(draftName)}
         <p class="reason">{m.preset_invalid_name()}</p>
       {/if}
       {#if store.error}
@@ -196,7 +190,7 @@
       {/if}
       <div class="actions">
         <button onclick={closeRename}>{m.preset_cancel()}</button>
-        <button class="primary" disabled={!validName(draftName) || store.busy} onclick={saveRename}>
+        <button class="primary" disabled={!validPresetName(draftName) || store.busy} onclick={saveRename}>
           {m.preset_save()}
         </button>
       </div>
