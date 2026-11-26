@@ -1,0 +1,27 @@
+{
+  "name": "enya-panel",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "generate": "cargo run --manifest-path ../../Cargo.toml -p enya-client --bin export_bindings && paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --emit-ts-declarations",
+    "dev": "vite",
+    "build": "npm run generate && vite build",
+    "check": "npm run generate && svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12",
+    "lucide-svelte": "^1.0.0"
+  },
+  "devDependencies": {
+    "@inlang/paraglide-js": "^3.2",
+    "@sveltejs/vite-plugin-svelte": "^6",
+    "@tauri-apps/cli": "^2.12",
+    "svelte": "^5",
+    "svelte-check": "^4",
+    "typescript": "^5",
+    "vite": "^7",
+    "vitest": "^3"
+  }
+}
