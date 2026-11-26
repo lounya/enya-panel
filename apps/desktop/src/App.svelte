@@ -1,215 +1,119 @@
 <script lang="ts">
-  import {
-    Cable,
-    Gauge,
-    Languages,
-    Music,
-    ScanLine,
-    SlidersHorizontal,
-    Wifi,
-    WifiOff,
-  } from "lucide-svelte";
+  import { Cable, Gauge, Languages, Music, SlidersHorizontal, Wifi, WifiOff } from "lucide-svelte";
   import { onMount } from "svelte";
-  import type { DeviceSelector } from "./lib/api/DeviceSelector";
-  import type { DeviceState } from "./lib/api/DeviceState";
-  import type { DeviceSummary } from "./lib/api/DeviceSummary";
-  import * as daemon from "./lib/daemon";
   import { m } from "./lib/paraglide/messages.js";
-  import { getLocale, setLocale } from "./lib/paraglide/runtime.js";
+  import { getPath } from "./lib/state_paths";
+  import { PanelStore } from "./lib/store.svelte";
+  import Connect from "./screens/Connect.svelte";
+  import Device from "./screens/Device.svelte";
+  import Mixer from "./screens/Mixer.svelte";
+  import Presets from "./screens/Presets.svelte";
 
   type Screen = "connect" | "device" | "mixer" | "presets";
 
+  const store = new PanelStore();
   let screen = $state<Screen>("connect");
-  let locale = $state(getLocale());
-  let online = $state(false);
-  let device = $state<DeviceSummary | null>(null);
-  let deviceState = $state<DeviceState | null>(null);
-  let devices = $state<DeviceSummary[]>([]);
-  let error = $state<string | null>(null);
-  let busy = $state(false);
 
-  const battery = $derived(deviceState?.global?.battery ?? null);
-  const activeState = $derived(deviceState?.active_state ?? null);
-
-  async function refresh() {
-    try {
-      const status = await daemon.daemonStatus();
-      if (status.type === "status") {
-        online = true;
-        device = status.data.device;
-        if (status.data.connected) {
-          const snapshot = await daemon.state();
-          if (snapshot.type === "state") {
-            deviceState = snapshot.data.state;
-          }
-        } else {
-          deviceState = null;
-        }
-      } else if (status.type === "error") {
-        online = false;
-        error = status.data.message;
-      }
-    } catch (failure) {
-      online = false;
-      error = String(failure);
-    }
-  }
-
-  async function scan() {
-    busy = true;
-    error = null;
-    try {
-      const response = await daemon.scan(5000);
-      if (response.type === "devices") {
-        devices = response.data.devices;
-      } else if (response.type === "error") {
-        error = response.data.message;
-      }
-    } catch (failure) {
-      error = String(failure);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function connectTo(selector: DeviceSelector) {
-    busy = true;
-    error = null;
-    try {
-      const response = await daemon.connect(selector);
-      if (response.type === "connected") {
-        device = response.data.device;
-        await refresh();
-        screen = "device";
-      } else if (response.type === "error") {
-        error = response.data.message;
-      }
-    } catch (failure) {
-      error = String(failure);
-    } finally {
-      busy = false;
-    }
-  }
-
-  function toggleLocale() {
-    setLocale(locale === "en" ? "ru" : "en");
-  }
+  const battery = $derived(getPath(store.state, "global.battery"));
+  const activeState = $derived(store.state?.active_state ?? null);
 
   onMount(() => {
-    void refresh();
+    void store.refreshStatus().then(() => {
+      if (store.connected) {
+        screen = "device";
+      }
+    });
   });
+
+  function batteryLabel(): string {
+    return typeof battery === "number" ? `${battery}/4` : "-";
+  }
 </script>
 
-<div class="app">
-  <header class="topbar">
-    <div class="brand">
-      <Music size={18} />
-      <h1>{m.app_title()}</h1>
-    </div>
-    <div class="readouts">
-      <span class="chip">
-        {#if online}
-          <Wifi size={15} />
-        {:else}
-          <WifiOff size={15} />
-        {/if}
-        {online ? m.app_online() : m.app_offline()}
-      </span>
-      <span class="chip">
-        <Gauge size={15} />
-        {device?.name ?? m.device_unknown()}
-      </span>
-      <span class="chip">
-        {m.app_battery()}: {battery ?? "-"}/4
-      </span>
-      <span class="chip">
-        {m.app_active_state()}: {activeState ?? "-"}
-      </span>
-      <button class="language" onclick={toggleLocale} title={m.app_language()}>
-        <Languages size={15} />
-        {locale === "en" ? "RU" : "EN"}
-      </button>
-    </div>
-  </header>
-
-  <div class="body">
-    <nav class="sidebar" aria-label={m.app_title()}>
-      <button class:active={screen === "connect"} onclick={() => (screen = "connect")}>
-        <Cable size={16} />
-        {m.nav_connect()}
-      </button>
-      <button class:active={screen === "device"} onclick={() => (screen = "device")}>
-        <Gauge size={16} />
-        {m.nav_device()}
-      </button>
-      <button class:active={screen === "mixer"} onclick={() => (screen = "mixer")}>
-        <SlidersHorizontal size={16} />
-        {m.nav_mixer()}
-      </button>
-      <button class:active={screen === "presets"} onclick={() => (screen = "presets")}>
-        <Music size={16} />
-        {m.nav_presets()}
-      </button>
-    </nav>
-
-    <main>
-      {#if error}
-        <p class="error" role="alert">{error}</p>
-      {/if}
-
-      {#if screen === "connect"}
-        <section class="panel">
-          <h2>{m.connect_title()}</h2>
-          <p class="muted">{m.connect_hint()}</p>
-          <div class="row">
-            <button onclick={scan} disabled={busy}>
-              <ScanLine size={16} />
-              {busy ? m.connect_scanning() : m.connect_scan()}
-            </button>
-          </div>
-          {#if devices.length === 0}
-            <p class="muted">{m.connect_no_devices()}</p>
+{#key store.locale}
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <Music size={18} />
+        <h1>{m.app_title()}</h1>
+      </div>
+      <div class="readouts">
+        <span class="chip">
+          {#if store.connection === "offline"}
+            <WifiOff size={15} />
+            {m.app_offline()}
           {:else}
-            <ul class="devices">
-              {#each devices as candidate (candidate.id)}
-                <li>
-                  <div class="device-name">
-                    <strong>{candidate.name ?? candidate.id}</strong>
-                    <span class="badge">
-                      {candidate.supported ? m.connect_supported() : m.connect_unsupported()}
-                    </span>
-                  </div>
-                  <div class="row">
-                    <span class="muted">{m.connect_rssi()}: {candidate.rssi ?? "-"}</span>
-                    <button
-                      onclick={() =>
-                        connectTo({ type: "id", data: { id: candidate.id } })}
-                      disabled={busy || !candidate.supported}
-                    >
-                      {m.connect_button()}
-                    </button>
-                  </div>
-                </li>
-              {/each}
-            </ul>
+            <Wifi size={15} />
+            {store.connection === "connected" ? m.device_connected() : m.app_online()}
           {/if}
-        </section>
-      {:else if screen === "device"}
-        <section class="panel">
-          <h2>{m.device_title()}</h2>
-        </section>
-      {:else if screen === "mixer"}
-        <section class="panel">
-          <h2>{m.mixer_title()}</h2>
-        </section>
-      {:else}
-        <section class="panel">
-          <h2>{m.preset_title()}</h2>
-        </section>
-      {/if}
-    </main>
+        </span>
+        <span class="chip">
+          <Gauge size={15} />
+          {store.device?.name ?? m.device_unknown()}
+        </span>
+        <span class="chip">
+          {m.app_battery()}: {batteryLabel()}
+        </span>
+        <span class="chip">
+          {m.app_active_state()}: {activeState ?? "-"}
+        </span>
+        <button class="language" onclick={() => store.toggleLocale()} title={m.app_language()}>
+          <Languages size={15} />
+          {store.locale === "en" ? "RU" : "EN"}
+        </button>
+      </div>
+    </header>
+
+    <div class="body">
+      <nav class="sidebar" aria-label={m.app_title()}>
+        <button class:active={screen === "connect"} onclick={() => (screen = "connect")}>
+          <Cable size={16} />
+          {m.nav_connect()}
+        </button>
+        <button
+          class:active={screen === "device"}
+          disabled={!store.connected}
+          onclick={() => (screen = "device")}
+        >
+          <Gauge size={16} />
+          {m.nav_device()}
+        </button>
+        <button
+          class:active={screen === "mixer"}
+          disabled={!store.connected}
+          onclick={() => (screen = "mixer")}
+        >
+          <SlidersHorizontal size={16} />
+          {m.nav_mixer()}
+        </button>
+        <button
+          class:active={screen === "presets"}
+          disabled={!store.connected}
+          onclick={() => (screen = "presets")}
+        >
+          <Music size={16} />
+          {m.nav_presets()}
+        </button>
+      </nav>
+
+      <main>
+        {#if store.error}
+          <p class="error" role="alert">{store.error}</p>
+        {/if}
+
+        {#if screen === "connect"}
+          <Connect {store} onconnected={() => (screen = "device")} />
+        {:else if screen === "device"}
+          <Device {store} />
+        {:else if screen === "mixer"}
+          <Mixer {store} />
+        {:else}
+          <Presets {store} />
+        {/if}
+      </main>
+    </div>
   </div>
-</div>
+{/key}
 
 <style>
   .app {
@@ -299,64 +203,6 @@
   main {
     padding: 1.25rem;
     overflow: auto;
-  }
-
-  .panel {
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-    max-width: 720px;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 1.2rem;
-    font-weight: 600;
-  }
-
-  .muted {
-    margin: 0;
-    color: var(--text-muted);
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-  }
-
-  .devices {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .devices li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.7rem 0.85rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-  }
-
-  .device-name {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .badge {
-    padding: 0.1rem 0.45rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    color: var(--text-muted);
-    font-size: 0.75rem;
   }
 
   .error {
