@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use enya_client::api::ApiErrorDetails;
 use enya_client::{
-    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, Client, ClientError, ClientMessage,
-    DeviceSummary, RequestId, ServerMessage, connect_or_spawn_with_daemon, read_message,
-    resolve_daemon_path, write_message,
+    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, CapabilityValue, Client,
+    ClientError, ClientMessage, DeviceSummary, RequestId, ServerMessage,
+    connect_or_spawn_with_daemon, read_message, resolve_daemon_path, write_message,
 };
 use enya_core::ToneNameState;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -422,6 +422,32 @@ fn api_error_details_round_trip() {
     let json = serde_json::to_string(&response).unwrap();
     let back: ApiResponse = serde_json::from_str(&json).unwrap();
     assert_eq!(back, response);
+}
+
+#[test]
+fn api_error_details_capability_uses_adjacent_tags() {
+    let details = ApiErrorDetails::Capability {
+        expected: CapabilityValue::Integer(51),
+        actual: CapabilityValue::Text("on".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(&details).unwrap(),
+        serde_json::json!({
+            "type": "capability",
+            "data": {
+                "expected": { "type": "integer", "data": 51 },
+                "actual": { "type": "text", "data": "on" },
+            },
+        })
+    );
+}
+
+#[test]
+fn reset_status_value_uses_adjacent_tags() {
+    assert_eq!(
+        serde_json::to_value(ApiValue::ResetStatus(5)).unwrap(),
+        serde_json::json!({ "type": "reset_status", "data": 5 })
+    );
 }
 
 #[test]
