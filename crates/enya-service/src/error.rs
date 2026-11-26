@@ -17,6 +17,12 @@ pub enum ServiceError {
     DeviceNotFound,
     #[error("unsupported: {0}")]
     Unsupported(String),
+    #[error("confirmation required")]
+    ConfirmationRequired,
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    #[error("effect not applied: {details:?}")]
+    EffectNotApplied { details: ApiErrorDetails },
     #[error("profile error: {0}")]
     Profile(#[from] ProfileError),
     #[error("command map error: {0}")]
@@ -41,6 +47,9 @@ impl ServiceError {
             Self::MissingArgument(_) | Self::InvalidArgument(_) => ApiErrorCode::InvalidArgument,
             Self::DeviceNotFound => ApiErrorCode::DeviceNotFound,
             Self::Unsupported(_) => ApiErrorCode::Unsupported,
+            Self::ConfirmationRequired => ApiErrorCode::ConfirmationRequired,
+            Self::Unavailable(_) => ApiErrorCode::Unavailable,
+            Self::EffectNotApplied { .. } => ApiErrorCode::EffectNotApplied,
             Self::Ble(_) => ApiErrorCode::Transport,
             Self::Link(LinkError::ResponseTimeout) => ApiErrorCode::Timeout,
             Self::Link(
@@ -67,7 +76,10 @@ impl ServiceError {
     }
 
     pub fn details(&self) -> Option<ApiErrorDetails> {
-        None
+        match self {
+            Self::EffectNotApplied { details } => Some(details.clone()),
+            _ => None,
+        }
     }
 }
 

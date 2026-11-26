@@ -1,10 +1,16 @@
 use enya_ble_api::{BleError, DeviceId, ScanEvent};
-use enya_client::{ApiValue, DeviceSelector, DeviceSummary, StateIssueReason};
-use enya_core::{CommandId, SafetyLevel, WirelessPairState};
+use enya_client::{
+    ApiErrorCode, ApiErrorDetails, ApiValue, CapabilityValue, DeviceSelector, DeviceSummary,
+    StateIssueReason,
+};
+use enya_core::{CapabilityId, CommandId, SafetyLevel, WirelessPairState};
 use enya_mock::{
     CannedTransport, NEXG_SE_BLE_NAME, NEXG_SE_DEVICE_ID, NEXG2_BLE_NAME, NEXG2_DEVICE_ID,
 };
+use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
+use enya_protocol::frame::{FrameCodec, RawFrame};
+use enya_protocol::plan::PlanError;
 use enya_service::{Service, ServiceConfig, ServiceError, ServiceStatus};
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,9 +48,9 @@ async fn test_service_with_command_map(
     let transport = Arc::new(CannedTransport::nexg2());
     let config = ServiceConfig {
         command_map_toml,
+        profiles_toml: VERIFIED_PROFILES,
         default_scan_timeout: Duration::from_millis(100),
         executor_timeout,
-        ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
     (service, transport)
@@ -630,4 +636,474 @@ async fn preset_actions_expose_select_and_rename() {
         grid.actions.rename.as_ref().unwrap().safety,
         SafetyLevel::Destructive
     );
+}
+
+fn written_frames(transport: &CannedTransport) -> Vec<RawFrame> {
+    let mut codec = Nexg2Codec::default();
+    let mut frames = Vec::new();
+    for write in transport.writes() {
+        frames.extend(codec.decode(&write.bytes).unwrap());
+    }
+    frames
+}
+
+#[tokio::test]
+async fn set_capability_channel_read_modify_write() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let value = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(51));
+    let frame = written_frames(&transport)
+        .into_iter()
+        .find(|f| f.opcode == 0x0020)
+        .unwrap();
+    assert_eq!(&frame.payload[4..6], &[0, 51]);
+    assert_eq!(&frame.payload[6..8], &[0, 60]);
+}
+
+#[tokio::test]
+async fn set_capability_switch_preserves_channels() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let value = service
+        .set_capability(
+            &CapabilityId("mixer.switch".into()),
+            CapabilityValue::Boolean(false),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Boolean(false));
+    let frame = written_frames(&transport)
+        .into_iter()
+        .find(|f| f.opcode == 0x0020)
+        .unwrap();
+    assert_eq!(frame.payload[0], 0);
+    assert_eq!(
+        &frame.payload[4..],
+        &[0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30]
+    );
+}
+
+#[tokio::test]
+async fn concurrent_mixer_writes_serialize_on_the_session() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let line_out = CapabilityId("mixer.line_out".into());
+    let (a, b) = tokio::join!(
+        service.set_capability(&line_out, CapabilityValue::Integer(51), false),
+        service.set_capability(&line_out, CapabilityValue::Integer(52), false),
+    );
+    assert!(a.is_ok(), "first write: {a:?}");
+    assert!(b.is_ok(), "second write: {b:?}");
+    let ops: Vec<u16> = written_frames(&transport)
+        .iter()
+        .map(|f| f.opcode)
+        .collect();
+    let first_write = ops
+        .iter()
+        .position(|&op| op == 0x0020)
+        .expect("a mixer write");
+    let next_write = ops
+        .iter()
+        .skip(first_write + 1)
+        .position(|&op| op == 0x0020)
+        .map(|i| i + first_write + 1);
+    let first_read = ops
+        .iter()
+        .skip(first_write + 1)
+        .position(|&op| op == 0x1020)
+        .map(|i| i + first_write + 1);
+    assert!(first_read.is_some(), "the first write must be read back");
+    if let Some(next) = next_write {
+        assert!(
+            first_read.unwrap() < next,
+            "a second mixer write must wait for the first read-back"
+        );
+    }
+}
+
+#[tokio::test]
+async fn set_capability_writes_each_channel_and_preserves_kind_and_gt_in() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let cases = [
+        ("mixer.line_out", 4usize, 51u8),
+        ("mixer.line_in", 6, 61),
+        ("mixer.otg", 8, 71),
+        ("mixer.mic", 10, 81),
+        ("mixer.hp", 12, 91),
+        ("mixer.bt", 14, 41),
+        ("mixer.gt", 16, 31),
+    ];
+    for (id, offset, value) in cases {
+        service
+            .set_capability(
+                &CapabilityId(id.into()),
+                CapabilityValue::Integer(value as i64),
+                false,
+            )
+            .await
+            .unwrap();
+        let frames = written_frames(&transport);
+        let frame = frames.iter().rev().find(|f| f.opcode == 0x0020).unwrap();
+        assert_eq!(
+            &frame.payload[1..4],
+            &[2, 0, 3],
+            "kind and gt_in must be preserved for {id}"
+        );
+        assert_eq!(
+            &frame.payload[offset..offset + 2],
+            &[0, value],
+            "{id} must be written at offset {offset}"
+        );
+        assert_eq!(
+            frame.payload[0], 1,
+            "a channel write must preserve the switch"
+        );
+    }
+}
+
+#[tokio::test]
+async fn set_capability_rejects_out_of_range() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    for value in [CapabilityValue::Integer(101), CapabilityValue::Integer(-1)] {
+        assert!(matches!(
+            service
+                .set_capability(&CapabilityId("mixer.line_out".into()), value, false)
+                .await
+                .unwrap_err(),
+            ServiceError::InvalidArgument(_)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn set_capability_rejects_unverified_profile() {
+    let (service, _transport) =
+        test_service(vec![("mock-nexg2n".into(), Some("NEXG2N System".into()))]).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+}
+
+#[tokio::test]
+async fn set_capability_requires_the_full_mixer_state() {
+    let (service, transport) = nexg2_service().await;
+    transport.set_mixer_payload(vec![1, 2, 0, 3]);
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    for (id, value) in [
+        ("mixer.line_out", CapabilityValue::Integer(51)),
+        ("mixer.switch", CapabilityValue::Boolean(false)),
+    ] {
+        let error = service
+            .set_capability(&CapabilityId(id.into()), value, false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ServiceError::Unavailable(_)),
+            "short mixer must refuse {id}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn short_mixer_read_back_invalidates_and_is_unavailable() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.short_mixer_after_write();
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+    let snapshot = service.test_snapshot().await;
+    assert!(
+        snapshot.state.mixer.is_none(),
+        "a short read-back must not be compared against fabricated zeros"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_capability_pre_write_read_failure_is_unavailable() {
+    let (service, transport) = test_service_with_timeout(Duration::from_millis(50)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.drop_response_once(0x1020);
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(_)));
+}
+
+const SILENT_COMMANDS: &str = include_str!("fixtures/stage2-commands-silent-mixer.toml");
+
+#[tokio::test(start_paused = true)]
+async fn write_only_mixer_write_reads_back() {
+    let (service, transport) =
+        test_service_with_command_map(SILENT_COMMANDS, Duration::from_millis(100)).await;
+    transport.silent_mixer_writes();
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let value = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(51));
+    assert!(
+        written_frames(&transport)
+            .iter()
+            .any(|f| f.opcode == 0x0020)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn write_only_mixer_read_back_mismatch_is_effect_not_applied() {
+    let (service, transport) =
+        test_service_with_command_map(SILENT_COMMANDS, Duration::from_millis(100)).await;
+    transport.silent_mixer_writes();
+    transport.ignore_mixer_writes();
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    match error {
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::Capability { expected, actual },
+        } => {
+            assert_eq!(expected, CapabilityValue::Integer(51));
+            assert_eq!(actual, CapabilityValue::Integer(50));
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn write_only_mixer_delayed_echo_is_ignored() {
+    let (service, transport) =
+        test_service_with_command_map(SILENT_COMMANDS, Duration::from_millis(100)).await;
+    transport.silent_mixer_writes();
+    transport.ignore_mixer_writes();
+    transport.set_mixer_payload(vec![
+        1, 2, 0, 3, 0, 52, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30,
+    ]);
+    transport.delay_mixer_echo(Duration::from_millis(500));
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    match error {
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::Capability { expected, actual },
+        } => {
+            assert_eq!(expected, CapabilityValue::Integer(51));
+            assert_eq!(
+                actual,
+                CapabilityValue::Integer(52),
+                "read-back must come from 0x1020, not the delayed 0x2020 echo"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_mixer_echo_during_read_is_not_success() {
+    let (service, transport) =
+        test_service_with_command_map(SILENT_COMMANDS, Duration::from_millis(1000)).await;
+    transport.silent_mixer_writes();
+    transport.ignore_mixer_writes();
+    transport.set_mixer_payload(vec![
+        1, 2, 0, 3, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30,
+    ]);
+    transport.delay_mixer_echo(Duration::from_millis(4100));
+    transport.delay_mixer_read(Duration::from_millis(200));
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(_)),
+        "a late echo must not turn a failed write into success"
+    );
+    let snapshot = service.test_snapshot().await;
+    assert!(
+        snapshot.state.mixer.is_none(),
+        "an ambiguous read-back invalidates the mixer"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn write_only_mixer_read_back_timeout_invalidates_the_mixer() {
+    let (service, transport) =
+        test_service_with_command_map(SILENT_COMMANDS, Duration::from_millis(50)).await;
+    transport.silent_mixer_writes();
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.state().await.unwrap();
+    transport.drop_response_once(0x1020);
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    let snapshot = service.test_snapshot().await;
+    assert!(
+        snapshot.state.mixer.is_none(),
+        "a failed write-only read-back must invalidate the mixer"
+    );
+}
+
+#[tokio::test]
+async fn set_capability_read_back_mismatch_is_effect_not_applied() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.ignore_mixer_writes();
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    match error {
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::Capability { expected, actual },
+        } => {
+            assert_eq!(expected, CapabilityValue::Integer(51));
+            assert_eq!(
+                actual,
+                CapabilityValue::Integer(50),
+                "read-back must come from 0x1020, not the 0x2020 request echo"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn malformed_mixer_ack_invalidates_the_mixer() {
+    let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.state().await.unwrap();
+    transport.malformed_mixer_echo();
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Plan(PlanError::Decode(_))));
+    let snapshot = service.test_snapshot().await;
+    assert!(
+        snapshot.state.mixer.is_none(),
+        "a malformed ack must invalidate the mixer"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_capability_write_timeout_removes_mixer_state() {
+    let (service, transport) = test_service_with_timeout(Duration::from_millis(50)).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.drop_response_once(0x0020);
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    let before = transport.writes().len();
+    tokio::time::advance(Duration::from_secs(3)).await;
+    service
+        .set_capability(
+            &CapabilityId("mixer.line_in".into()),
+            CapabilityValue::Integer(61),
+            false,
+        )
+        .await
+        .unwrap();
+    let frames = {
+        let mut codec = Nexg2Codec::default();
+        let mut frames = Vec::new();
+        for write in &transport.writes()[before..] {
+            frames.extend(codec.decode(&write.bytes).unwrap());
+        }
+        frames
+    };
+    let read = frames
+        .iter()
+        .position(|f| f.opcode == 0x1020)
+        .expect("mixer re-read after timeout");
+    let write = frames
+        .iter()
+        .position(|f| f.opcode == 0x0020)
+        .expect("mixer write after re-read");
+    assert!(read < write);
 }

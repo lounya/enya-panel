@@ -4,15 +4,17 @@ use crate::error::ServiceError;
 use crate::get::command_for;
 use enya_ble_api::{BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter};
 use enya_client::{
-    ApiValue, CapabilitiesInfo, DeviceInfo, DeviceSelector, DeviceSummary, StateIssue,
-    StateIssueReason, StateSnapshot,
+    ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, DeviceInfo, DeviceSelector,
+    DeviceSummary, StateIssue, StateIssueReason, StateSnapshot,
 };
 use enya_core::{
-    Command, CommandId, CommandParams, DeviceProfile, DeviceState, EnyaGuitarDeviceEnum, Event,
-    ProfileStore, StatePath, ToneNameState, state_paths_for,
+    CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams,
+    DeviceProfile, DeviceState, EnyaGuitarDeviceEnum, Event, ProfileStore, SafetyLevel,
+    SoundConsoleState, StatePath, ToneNameState, state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
+use enya_protocol::command_map::{CommandSpec, SwitchPolicy};
 use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
 use enya_protocol::link::{LinkConfig, LinkError, LinkHandle, LinkTask};
 use enya_protocol::plan::{CommandPlan, PlanError, PlanOutcome, PlanStep};
@@ -25,6 +27,7 @@ use tokio::sync::broadcast;
 const MAX_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 const BUSY_RETRIES: u8 = 2;
 const BUSY_RETRY_DELAY: Duration = Duration::from_millis(10);
+const MIXER_WRITE_SETTLE: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceStatus {
@@ -412,6 +415,167 @@ impl Service {
         Ok(slot.preset_cache.to_vec())
     }
 
+    pub async fn set_capability(
+        &self,
+        id: &CapabilityId,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        let mut slot = self.session.lock().await;
+        let SessionSlot {
+            session,
+            state,
+            preset_cache: _,
+        } = &mut *slot;
+        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+        if !session.profile.hardware_verified {
+            return Err(ServiceError::Unavailable("hardware_verified".into()));
+        }
+        let capability = session
+            .profile
+            .capabilities
+            .iter()
+            .find(|capability| &capability.id == id)
+            .ok_or_else(|| ServiceError::UnknownPath(id.0.clone()))?;
+        if capability.read_only {
+            return Err(ServiceError::Unavailable("read_only".into()));
+        }
+        let CapabilityBinding::Scalar { param, set, .. } = &capability.binding else {
+            return Err(ServiceError::Unavailable(
+                "capability is not a scalar".into(),
+            ));
+        };
+        let set = set
+            .as_ref()
+            .ok_or_else(|| ServiceError::Unavailable("set_missing".into()))?;
+        let command = set
+            .command
+            .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
+        let spec = self
+            .command_map
+            .spec(command)
+            .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
+        if !spec.effect_verified {
+            return Err(ServiceError::Unavailable("effect_verified".into()));
+        }
+        if !allow_destructive
+            && (capability.safety == SafetyLevel::Destructive
+                || spec.safety == SafetyLevel::Destructive)
+        {
+            return Err(ServiceError::ConfirmationRequired);
+        }
+        validate_value(&capability.kind, &value)?;
+        match command {
+            CommandId::SetSoundConsole => {
+                Self::set_mixer(
+                    state,
+                    &session.executor,
+                    &param.0,
+                    value,
+                    spec,
+                    allow_destructive,
+                )
+                .await
+            }
+            _ => Err(ServiceError::Unavailable(format!(
+                "unsupported set command: {command:?}"
+            ))),
+        }
+    }
+
+    async fn set_mixer(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        spec: &CommandSpec,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        if state.mixer.is_none_or(|mixer| mixer.channels.is_none()) {
+            state.mixer = None;
+            match Self::read_mixer(executor).await {
+                Ok(mixer) => state.mixer = Some(mixer),
+                Err(_) => {
+                    state.mixer = None;
+                    return Err(ServiceError::Unavailable("state_missing".into()));
+                }
+            }
+        }
+        let current = match state.mixer {
+            Some(mixer) if mixer.channels.is_some() => mixer,
+            _ => {
+                state.mixer = None;
+                return Err(ServiceError::Unavailable("state_missing".into()));
+            }
+        };
+        let params = build_mixer_command(&current, param, &value, spec.switch_policy)?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetSoundConsole,
+                    params,
+                },
+                timeout: None,
+            }],
+            allow_destructive,
+        };
+        if let Err(error) = Self::execute_write(executor, &plan).await {
+            state.mixer = None;
+            return Err(error);
+        }
+        if spec.response_opcode == 0 {
+            tokio::time::sleep(MIXER_WRITE_SETTLE).await;
+        }
+        let first = match Self::read_mixer(executor).await {
+            Ok(mixer) => mixer,
+            Err(error) => {
+                state.mixer = None;
+                return Err(error);
+            }
+        };
+        let second = match Self::read_mixer(executor).await {
+            Ok(mixer) => mixer,
+            Err(error) => {
+                state.mixer = None;
+                return Err(error);
+            }
+        };
+        if first != second {
+            state.mixer = None;
+            return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
+        }
+        let actual = mixer_field(&second, param)?;
+        state.mixer = Some(second);
+        if actual != value {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::Capability {
+                    expected: value,
+                    actual,
+                },
+            });
+        }
+        Ok(actual)
+    }
+
+    async fn read_mixer(executor: &Executor) -> Result<SoundConsoleState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetSoundConsole,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        let mut mixer = None;
+        for event in &events {
+            if let Event::SoundConsole(console) = event {
+                mixer = Some(*console);
+            }
+        }
+        let mixer = mixer.ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        if mixer.channels.is_none() {
+            return Err(ServiceError::Unavailable("state_missing".into()));
+        }
+        Ok(mixer)
+    }
+
     pub async fn shutdown(&self) {
         let mut slot = self.session.lock().await;
         let session = slot.session.take();
@@ -560,6 +724,155 @@ impl Service {
             }
         }
     }
+
+    async fn execute_write(
+        executor: &Executor,
+        plan: &CommandPlan,
+    ) -> Result<PlanOutcome, ServiceError> {
+        let mut retries = 0;
+        loop {
+            match executor.execute(plan).await {
+                // Busy means LinkTask rejected the step before writing; a sent frame is never replayed
+                Err(PlanError::Link(LinkError::Busy)) if retries < BUSY_RETRIES => {
+                    retries += 1;
+                    tokio::time::sleep(BUSY_RETRY_DELAY).await;
+                }
+                result => return result.map_err(Into::into),
+            }
+        }
+    }
+}
+
+fn validate_value(kind: &CapabilityKind, value: &CapabilityValue) -> Result<(), ServiceError> {
+    if let CapabilityValue::Text(text) = value
+        && text.is_empty()
+    {
+        return Err(ServiceError::InvalidArgument("text value is empty".into()));
+    }
+    match kind {
+        CapabilityKind::Slider { min, max, step, .. } => {
+            let CapabilityValue::Integer(integer) = value else {
+                return Err(ServiceError::InvalidArgument(
+                    "slider needs an integer".into(),
+                ));
+            };
+            let integer = i32::try_from(*integer)
+                .map_err(|_| ServiceError::InvalidArgument("slider value out of range".into()))?;
+            if integer < *min || integer > *max {
+                return Err(ServiceError::InvalidArgument(format!(
+                    "slider value {integer} is outside {min}..={max}"
+                )));
+            }
+            let step = i64::from(*step);
+            if step != 0 && (i64::from(integer) - i64::from(*min)) % step != 0 {
+                return Err(ServiceError::InvalidArgument(format!(
+                    "slider value {integer} is not a multiple of {step}"
+                )));
+            }
+            Ok(())
+        }
+        CapabilityKind::Toggle => match value {
+            CapabilityValue::Boolean(_) => Ok(()),
+            _ => Err(ServiceError::InvalidArgument(
+                "toggle needs a boolean".into(),
+            )),
+        },
+        CapabilityKind::Enum { options } => match value {
+            CapabilityValue::Text(text) if options.iter().any(|option| option.value == *text) => {
+                Ok(())
+            }
+            _ => Err(ServiceError::InvalidArgument(
+                "enum value is not an option".into(),
+            )),
+        },
+        CapabilityKind::Readout { .. }
+        | CapabilityKind::Group
+        | CapabilityKind::PresetGrid(_)
+        | CapabilityKind::LevelMeter
+        | CapabilityKind::EqCurve(_)
+        | CapabilityKind::Transport(_)
+        | CapabilityKind::DrumGrid(_)
+        | CapabilityKind::ColorPicker => Err(ServiceError::Unavailable(
+            "capability is not settable".into(),
+        )),
+    }
+}
+
+fn build_mixer_command(
+    state: &SoundConsoleState,
+    param: &str,
+    value: &CapabilityValue,
+    switch_policy: SwitchPolicy,
+) -> Result<CommandParams, ServiceError> {
+    let mut channels = state
+        .channels
+        .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+    let mut switch = state.switch;
+    match param {
+        "switch" => {
+            let CapabilityValue::Boolean(on) = value else {
+                return Err(ServiceError::InvalidArgument(
+                    "switch needs a boolean".into(),
+                ));
+            };
+            switch = u8::from(*on);
+        }
+        "channels.line_out" => channels.line_out = channel_value(param, value)?,
+        "channels.line_in" => channels.line_in = channel_value(param, value)?,
+        "channels.otg" => channels.otg = channel_value(param, value)?,
+        "channels.mic" => channels.mic = channel_value(param, value)?,
+        "channels.hp" => channels.hp = channel_value(param, value)?,
+        "channels.bt" => channels.bt = channel_value(param, value)?,
+        "channels.gt" => channels.gt = channel_value(param, value)?,
+        other => {
+            return Err(ServiceError::Unavailable(format!(
+                "unknown mixer param: {other}"
+            )));
+        }
+    }
+    if param.starts_with("channels.") && switch_policy == SwitchPolicy::ForceOn {
+        switch = 1;
+    }
+    Ok(CommandParams::SoundConsole {
+        switch,
+        kind: state.kind,
+        gt_in: state.gt_in,
+        channels: Some(channels),
+    })
+}
+
+fn channel_value(param: &str, value: &CapabilityValue) -> Result<u16, ServiceError> {
+    let CapabilityValue::Integer(integer) = value else {
+        return Err(ServiceError::InvalidArgument(format!(
+            "{param} needs an integer"
+        )));
+    };
+    u16::try_from(*integer)
+        .map_err(|_| ServiceError::InvalidArgument(format!("{param} is out of range")))
+}
+
+fn mixer_field(state: &SoundConsoleState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    if param == "switch" {
+        return Ok(CapabilityValue::Boolean(state.switch != 0));
+    }
+    let channels = state
+        .channels
+        .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+    let value = match param {
+        "channels.line_out" => channels.line_out,
+        "channels.line_in" => channels.line_in,
+        "channels.otg" => channels.otg,
+        "channels.mic" => channels.mic,
+        "channels.hp" => channels.hp,
+        "channels.bt" => channels.bt,
+        "channels.gt" => channels.gt,
+        other => {
+            return Err(ServiceError::Unavailable(format!(
+                "unknown mixer param: {other}"
+            )));
+        }
+    };
+    Ok(CapabilityValue::Integer(i64::from(value)))
 }
 
 #[cfg(any(test, debug_assertions))]
@@ -604,5 +917,99 @@ fn selector_matches(selector: &DeviceSelector, session: &DeviceSession) -> bool 
         DeviceSelector::Auto => true,
         DeviceSelector::Id { id } => *id == session.summary.id,
         DeviceSelector::BleName { name } => session.summary.name.as_deref() == Some(name.as_str()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use enya_client::ApiErrorCode;
+    use enya_core::{CapabilityKind, MixerChannels, SoundConsoleState};
+    use enya_mock::CannedTransport;
+    use enya_protocol::command_map::SwitchPolicy;
+    use std::sync::Arc;
+
+    #[test]
+    fn slider_step_is_validated() {
+        let kind = CapabilityKind::Slider {
+            min: 0,
+            max: 100,
+            step: 5,
+            unit: None,
+        };
+        assert!(validate_value(&kind, &CapabilityValue::Integer(50)).is_ok());
+        assert!(validate_value(&kind, &CapabilityValue::Integer(51)).is_err());
+    }
+
+    #[test]
+    fn mixer_write_preserves_or_forces_switch() {
+        let state = SoundConsoleState {
+            switch: 0,
+            kind: 2,
+            gt_in: 3,
+            channels: Some(MixerChannels {
+                line_out: 50,
+                line_in: 60,
+                otg: 70,
+                mic: 80,
+                hp: 90,
+                bt: 40,
+                gt: 30,
+            }),
+        };
+        let preserved = build_mixer_command(
+            &state,
+            "channels.line_out",
+            &CapabilityValue::Integer(51),
+            SwitchPolicy::Preserve,
+        )
+        .unwrap();
+        assert!(matches!(
+            preserved,
+            CommandParams::SoundConsole { switch: 0, .. }
+        ));
+        let forced = build_mixer_command(
+            &state,
+            "channels.line_out",
+            &CapabilityValue::Integer(51),
+            SwitchPolicy::ForceOn,
+        )
+        .unwrap();
+        assert!(matches!(
+            forced,
+            CommandParams::SoundConsole { switch: 1, .. }
+        ));
+        let direct_switch = build_mixer_command(
+            &state,
+            "switch",
+            &CapabilityValue::Boolean(false),
+            SwitchPolicy::ForceOn,
+        )
+        .unwrap();
+        assert!(
+            matches!(direct_switch, CommandParams::SoundConsole { switch: 0, .. }),
+            "ForceOn is a channel-write policy, not a switch override"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_transport_failure_invalidates_the_mixer() {
+        let transport = Arc::new(CannedTransport::nexg2());
+        let service = Service::new(transport.clone(), ServiceConfig::mock()).unwrap();
+        service.scan(Duration::from_millis(100)).await.unwrap();
+        service.connect(DeviceSelector::Auto).await.unwrap();
+        service.state().await.unwrap();
+        transport.fail_next_write();
+        let error = service
+            .set_capability(
+                &CapabilityId("mixer.line_out".into()),
+                CapabilityValue::Integer(51),
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), ApiErrorCode::Transport);
+        let snapshot = service.test_snapshot().await;
+        assert!(snapshot.state.mixer.is_none());
     }
 }

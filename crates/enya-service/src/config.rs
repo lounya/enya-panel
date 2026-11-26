@@ -22,6 +22,9 @@ impl ServiceConfig {
     pub fn mock() -> Self {
         Self {
             command_map_toml: include_str!("mock_commands.toml"),
+            // The embedded profiles stay unverified until the hardware prologue,
+            // so the mock uses the test copy with nexg2/0 marked verified.
+            profiles_toml: include_str!("../tests/fixtures/stage2-models-verified.toml"),
             ..Self::embedded()
         }
     }

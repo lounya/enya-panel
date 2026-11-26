@@ -468,7 +468,9 @@ fn mixer_write_response(inner: &mut Inner, payload: &[u8]) -> Option<(Vec<u8>, D
     } else {
         payload.to_vec()
     };
-    if inner.silent_mixer_writes && inner.delay_mixer_echo.is_none() {
+    // A silent write suppresses the immediate ack, but ignore_mixer_writes still
+    // answers with the request echo so the ack and the read-back disagree.
+    if inner.silent_mixer_writes && !inner.ignore_mixer_writes && inner.delay_mixer_echo.is_none() {
         return None;
     }
     let delay = inner.delay_mixer_echo.unwrap_or(inner.response_delay);
