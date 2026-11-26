@@ -1,12 +1,21 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
+use clap::Parser;
+use enya_cli::{Cli, Command as CliCommand};
 use enya_client::wire::{read_message, write_message};
 use enya_client::{
-    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, ClientMessage, DeviceInfo,
-    DeviceSummary, ServerMessage,
+    API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ApiValue,
+    CapabilityActions, CapabilityValue, CapabilityView, ClientMessage, DeviceInfo, DeviceSummary,
+    ServerMessage,
 };
-use enya_core::{DeviceIdentity, GlobalSettings, SoundConsoleState, VersionInfo};
+use enya_core::{
+    Capability, CapabilityBinding, CapabilityId, CapabilityKind, DeviceIdentity, DeviceState,
+    GlobalSettings, MixerChannels, ParamPath, ProfileId, SafetyLevel, SoundConsoleState, StatePath,
+    ToneNameState, ToneSetState, VersionInfo, VisibleWhen, WirelessPairState,
+};
 use tempfile::TempDir;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
@@ -50,26 +59,69 @@ fn device_info() -> DeviceInfo {
     }
 }
 
+fn capability(id: &str, kind: CapabilityKind) -> CapabilityView {
+    CapabilityView {
+        capability: Capability {
+            id: CapabilityId(id.into()),
+            kind,
+            label_key: format!("capability.{id}"),
+            binding: CapabilityBinding::Scalar {
+                state_path: StatePath(format!("{id}.value")),
+                param: ParamPath(id.into()),
+                set: None,
+            },
+            visible_when: VisibleWhen::Always,
+            read_only: false,
+            safety: SafetyLevel::StateChanging,
+        },
+        required_state_paths: Vec::new(),
+        actions: CapabilityActions {
+            set: None,
+            select: None,
+            rename: None,
+        },
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeControl {
+    requests: Arc<Mutex<Vec<ApiRequest>>>,
+    fail_rename: Arc<AtomicBool>,
+}
+
 struct FakeDaemon {
     socket: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
+    control: FakeControl,
     _dir: TempDir,
 }
 
 impl FakeDaemon {
     fn start(dir: TempDir) -> Self {
+        Self::start_with(dir, false)
+    }
+
+    fn start_with_rename_error(dir: TempDir) -> Self {
+        Self::start_with(dir, true)
+    }
+
+    fn start_with(dir: TempDir, fail_rename: bool) -> Self {
         let socket = dir.path().join("enya.sock");
         let listener = UnixListener::bind(&socket).expect("bind fake socket");
         let (stop, mut stop_rx) = oneshot::channel();
         let socket_path = socket.clone();
+        let control = FakeControl::default();
+        control.fail_rename.store(fail_rename, Ordering::SeqCst);
+        let task_control = control.clone();
         let task = tokio::spawn(async move {
             loop {
                 tokio::select! {
                     _ = &mut stop_rx => break,
                     accepted = listener.accept() => {
                         let Ok((stream, _)) = accepted else { break };
-                        tokio::spawn(serve(stream, socket_path.clone()));
+                        let control = task_control.clone();
+                        tokio::spawn(serve(stream, socket_path.clone(), control));
                     }
                 }
             }
@@ -78,8 +130,13 @@ impl FakeDaemon {
             socket,
             stop: Some(stop),
             task,
+            control,
             _dir: dir,
         }
+    }
+
+    fn requests(&self) -> Vec<ApiRequest> {
+        self.control.requests.lock().unwrap().clone()
     }
 }
 
@@ -92,7 +149,7 @@ impl Drop for FakeDaemon {
     }
 }
 
-async fn serve(stream: UnixStream, socket: PathBuf) {
+async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
     let (mut reader, mut writer) = stream.into_split();
     loop {
         let message: ClientMessage = match read_message(&mut reader).await {
@@ -103,6 +160,7 @@ async fn serve(stream: UnixStream, socket: PathBuf) {
             request_id,
             request,
         } = message;
+        control.requests.lock().unwrap().push(request.clone());
         let shutdown = matches!(request, ApiRequest::Shutdown);
         let response = match request {
             ApiRequest::Hello { .. } => ApiResponse::Hello {
@@ -121,26 +179,108 @@ async fn serve(stream: UnixStream, socket: PathBuf) {
             ApiRequest::Info => ApiResponse::Info {
                 info: device_info(),
             },
-            ApiRequest::Get { .. } => ApiResponse::Value {
-                value: ApiValue::SoundConsole(SoundConsoleState {
-                    switch: 1,
-                    kind: 2,
-                    gt_in: 3,
-                    channels: None,
+            ApiRequest::Get { path, .. } => ApiResponse::Value {
+                value: match path.as_str() {
+                    "device.reset_status" => ApiValue::ResetStatus(1),
+                    "device.wireless_pair" => ApiValue::WirelessPair(WirelessPairState {
+                        fs_status: 2,
+                        mic_status: 0,
+                    }),
+                    _ => ApiValue::SoundConsole(SoundConsoleState {
+                        switch: 1,
+                        kind: 2,
+                        gt_in: 3,
+                        channels: None,
+                    }),
+                },
+            },
+            ApiRequest::Capabilities => ApiResponse::Capabilities {
+                profile_id: ProfileId("nexg2/0".into()),
+                hardware_verified: true,
+                capabilities: vec![
+                    capability("mixer.switch", CapabilityKind::Toggle),
+                    capability(
+                        "mixer.line_out",
+                        CapabilityKind::Slider {
+                            min: 0,
+                            max: 100,
+                            step: 1,
+                            unit: None,
+                        },
+                    ),
+                ],
+            },
+            ApiRequest::State => ApiResponse::State {
+                state: DeviceState {
+                    active_state: Some(1),
+                    mixer: Some(SoundConsoleState {
+                        switch: 1,
+                        kind: 2,
+                        gt_in: 3,
+                        channels: Some(MixerChannels {
+                            line_out: 50,
+                            line_in: 60,
+                            otg: 70,
+                            mic: 80,
+                            hp: 90,
+                            bt: 40,
+                            gt: 30,
+                        }),
+                    }),
+                    ..DeviceState::default()
+                },
+                missing: Vec::new(),
+            },
+            ApiRequest::Presets => ApiResponse::Presets {
+                names: vec![ToneNameState {
+                    bank: 0,
+                    preset: 0,
+                    name: "Tone 0-0".into(),
+                }],
+            },
+            ApiRequest::SetCapability { id, value, .. } => {
+                if id.0 == "mixer.line_out" {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::Unavailable,
+                        message: "unavailable: effect_verified".into(),
+                        details: None,
+                    }
+                } else {
+                    ApiResponse::Value {
+                        value: ApiValue::Capability(value),
+                    }
+                }
+            }
+            ApiRequest::PresetSelect { bank, .. } => ApiResponse::Value {
+                value: ApiValue::ToneSet(ToneSetState {
+                    bank,
+                    presets: [1, 3, 3, 4],
                 }),
             },
+            ApiRequest::PresetRename {
+                bank, preset, name, ..
+            } => {
+                if control.fail_rename.load(Ordering::SeqCst) {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::EffectNotApplied,
+                        message: "effect not applied".into(),
+                        details: Some(ApiErrorDetails::ToneName {
+                            expected: ToneNameState { bank, preset, name },
+                            actual: ToneNameState {
+                                bank,
+                                preset,
+                                name: "Tone 0-0".into(),
+                            },
+                        }),
+                    }
+                } else {
+                    ApiResponse::Value {
+                        value: ApiValue::ToneName(ToneNameState { bank, preset, name }),
+                    }
+                }
+            }
             ApiRequest::Shutdown => ApiResponse::Ok,
             ApiRequest::Disconnect => ApiResponse::Ok,
-            ApiRequest::Capabilities
-            | ApiRequest::State
-            | ApiRequest::Presets
-            | ApiRequest::SetCapability { .. }
-            | ApiRequest::PresetSelect { .. }
-            | ApiRequest::PresetRename { .. } => ApiResponse::Error {
-                code: ApiErrorCode::Unsupported,
-                message: "not implemented yet".into(),
-                details: None,
-            },
         };
         let message = ServerMessage::Response {
             request_id,
@@ -154,6 +294,47 @@ async fn serve(stream: UnixStream, socket: PathBuf) {
             return;
         }
     }
+}
+
+#[test]
+fn parses_state_presets_and_capabilities() {
+    assert!(matches!(
+        Cli::try_parse_from(["enya", "state"]).unwrap().command,
+        CliCommand::State
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["enya", "presets"]).unwrap().command,
+        CliCommand::Presets
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["enya", "capabilities"])
+            .unwrap()
+            .command,
+        CliCommand::Capabilities
+    ));
+}
+
+#[test]
+fn parses_set_and_preset_commands() {
+    let set = Cli::try_parse_from(["enya", "set", "mixer.line_out", "51"]).unwrap();
+    assert!(matches!(set.command, CliCommand::Set { .. }));
+    let select =
+        Cli::try_parse_from(["enya", "preset", "select", "--bank", "1", "--preset", "3"]).unwrap();
+    assert!(matches!(select.command, CliCommand::Preset { .. }));
+    let rename = Cli::try_parse_from([
+        "enya",
+        "preset",
+        "rename",
+        "--bank",
+        "0",
+        "--preset",
+        "0",
+        "--name",
+        "Clean",
+        "--allow-destructive",
+    ])
+    .unwrap();
+    assert!(matches!(rename.command, CliCommand::Preset { .. }));
 }
 
 #[test]
@@ -251,6 +432,152 @@ async fn info_and_get_with_fake_daemon() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
     assert_eq!(parsed["data"]["value"]["type"], "sound_console");
+
+    let output = enya(&["--socket-path", socket, "get", "mixer.console"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("channels: short"),
+        "a short mixer read must be shown, not fabricated"
+    );
+
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        socket,
+        "get",
+        "device.reset_status",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["data"]["value"]["type"], "reset_status");
+
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        socket,
+        "get",
+        "device.wireless_pair",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["data"]["value"]["type"], "wireless_pair");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn state_and_capabilities_json() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let socket = daemon.socket.to_str().unwrap();
+
+    let output = enya(&["--json", "--socket-path", socket, "state"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["type"], "state");
+    assert_eq!(parsed["data"]["state"]["active_state"], 1);
+    assert_eq!(parsed["data"]["missing"].as_array().unwrap().len(), 0);
+
+    let output = enya(&["--json", "--socket-path", socket, "capabilities"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["type"], "capabilities");
+    assert_eq!(parsed["data"]["hardware_verified"], true);
+    assert_eq!(
+        parsed["data"]["capabilities"][0]["capability"]["id"],
+        "mixer.switch"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_toggle_sends_a_boolean() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "set",
+        "mixer.switch",
+        "on",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        daemon.requests().iter().any(|request| matches!(
+            request,
+            ApiRequest::SetCapability {
+                id,
+                value: CapabilityValue::Boolean(true),
+                allow_destructive: false,
+            } if id.0 == "mixer.switch"
+        )),
+        "the CLI must send a boolean for a toggle"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disabled_capability_surfaces_the_service_error() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "set",
+        "mixer.line_out",
+        "51",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("effect_verified"), "{stderr}");
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("value:"),
+        "a disabled capability must not print a fake success"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preset_rename_prints_the_value_envelope() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "preset",
+        "rename",
+        "--bank",
+        "0",
+        "--preset",
+        "0",
+        "--name",
+        "Clean Tone",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["type"], "value");
+    assert_eq!(parsed["data"]["value"]["type"], "tone_name");
+    assert_eq!(parsed["data"]["value"]["data"]["name"], "Clean Tone");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preset_rename_error_prints_expected_and_actual() {
+    let daemon = FakeDaemon::start_with_rename_error(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "preset",
+        "rename",
+        "--bank",
+        "0",
+        "--preset",
+        "0",
+        "--name",
+        "Clean Tone",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Clean Tone"), "{stderr}");
+    assert!(stderr.contains("Tone 0-0"), "{stderr}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

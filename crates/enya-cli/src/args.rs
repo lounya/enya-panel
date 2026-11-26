@@ -38,6 +38,19 @@ pub enum Command {
         #[arg(long)]
         name: Option<String>,
     },
+    State,
+    Presets,
+    Capabilities,
+    Set {
+        id: String,
+        value: String,
+        #[arg(long)]
+        allow_destructive: bool,
+    },
+    Preset {
+        #[command(subcommand)]
+        command: PresetCommand,
+    },
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -45,6 +58,26 @@ pub enum DaemonCommand {
     Start,
     Status,
     Stop,
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum PresetCommand {
+    Select {
+        #[arg(long)]
+        bank: u8,
+        #[arg(long)]
+        preset: u8,
+    },
+    Rename {
+        #[arg(long)]
+        bank: u8,
+        #[arg(long)]
+        preset: u8,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        allow_destructive: bool,
+    },
 }
 
 #[cfg(test)]

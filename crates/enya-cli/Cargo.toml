@@ -12,9 +12,9 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 enya-client.workspace = true
+enya-core.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-enya-core.workspace = true
 tempfile.workspace = true

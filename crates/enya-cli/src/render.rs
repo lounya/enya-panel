@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use enya_client::{ApiResponse, ApiValue, DeviceInfo, DeviceSummary};
+use enya_client::{
+    ApiResponse, ApiValue, CapabilityValue, CapabilityView, DeviceInfo, DeviceSummary, StateIssue,
+};
+use enya_core::{CapabilityKind, DeviceState, ProfileId, SoundConsoleState, ToneNameState};
 use serde_json::json;
 
 pub fn render_scan(devices: &[DeviceSummary], json: bool) -> String {
@@ -96,10 +99,7 @@ pub fn render_value(value: &ApiValue, json: bool) -> String {
             "battery: {} master_volume: {}",
             settings.battery, settings.master_volume,
         ),
-        ApiValue::SoundConsole(console) => format!(
-            "switch: {} kind: {} gt_in: {}",
-            console.switch, console.kind, console.gt_in,
-        ),
+        ApiValue::SoundConsole(console) => mixer_line(console),
         ApiValue::ToneSet(set) => format!(
             "bank: {} presets: [{}, {}, {}, {}]",
             set.bank, set.presets[0], set.presets[1], set.presets[2], set.presets[3],
@@ -113,7 +113,190 @@ pub fn render_value(value: &ApiValue, json: bool) -> String {
             "fs_status: {} mic_status: {}",
             pair.fs_status, pair.mic_status,
         ),
-        ApiValue::Capability(value) => format!("{value:?}"),
+        ApiValue::Capability(value) => format!("value: {}", format_capability_value(value)),
+    }
+}
+
+pub fn render_state(state: &DeviceState, missing: &[StateIssue], json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::State {
+            state: state.clone(),
+            missing: missing.to_vec(),
+        })
+        .expect("serialize state");
+    }
+    let mut lines = Vec::new();
+    if let Some(active) = state.active_state {
+        lines.push(format!("active_state: {active}"));
+    }
+    if let Some(version) = &state.version {
+        lines.push(format!(
+            "firmware: {} boot: {} app: {} name: {} run_mode: {}",
+            version.device_version,
+            version.boot_version,
+            version.app_version,
+            version.device_name,
+            version.run_mode,
+        ));
+    }
+    if let Some(identity) = &state.identity {
+        lines.push(format!(
+            "device_id: {} device_level: {}",
+            identity.device_id, identity.device_level,
+        ));
+    }
+    if let Some(global) = &state.global {
+        lines.push(format!(
+            "battery: {} master_volume: {}",
+            global.battery, global.master_volume,
+        ));
+    }
+    if let Some(mixer) = &state.mixer {
+        lines.push(format!("mixer: {}", mixer_line(mixer)));
+    }
+    if let Some(set) = &state.tone_set {
+        lines.push(format!(
+            "tone_set: bank {} presets [{}, {}, {}, {}]",
+            set.bank, set.presets[0], set.presets[1], set.presets[2], set.presets[3],
+        ));
+    }
+    if let Some(status) = state.reset_status {
+        lines.push(format!("reset_status: {status}"));
+    }
+    if let Some(pair) = &state.wireless {
+        lines.push(format!(
+            "wireless: fs_status {} mic_status {}",
+            pair.fs_status, pair.mic_status,
+        ));
+    }
+    if missing.is_empty() {
+        lines.push("missing: none".to_string());
+    } else {
+        for issue in missing {
+            let paths = issue
+                .paths
+                .iter()
+                .map(|path| path.0.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            lines.push(format!("missing: {paths} ({:?})", issue.reason));
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn render_presets(names: &[ToneNameState], json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::Presets {
+            names: names.to_vec(),
+        })
+        .expect("serialize presets");
+    }
+    names
+        .iter()
+        .map(|name| format!("bank {} preset {}: {}", name.bank, name.preset, name.name))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn render_capabilities(
+    profile_id: &ProfileId,
+    hardware_verified: bool,
+    capabilities: &[CapabilityView],
+    json: bool,
+) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::Capabilities {
+            profile_id: profile_id.clone(),
+            hardware_verified,
+            capabilities: capabilities.to_vec(),
+        })
+        .expect("serialize capabilities");
+    }
+    let mut lines = vec![format!(
+        "profile: {} hardware_verified: {hardware_verified}",
+        profile_id.0,
+    )];
+    for view in capabilities {
+        let mut actions = Vec::new();
+        if let Some(set) = &view.actions.set {
+            actions.push(action_label("set", set.effect_verified));
+        }
+        if let Some(select) = &view.actions.select {
+            actions.push(action_label("select", select.effect_verified));
+        }
+        if let Some(rename) = &view.actions.rename {
+            actions.push(action_label("rename", rename.effect_verified));
+        }
+        if view.capability.read_only {
+            actions.push("read_only".to_string());
+        }
+        let actions = if actions.is_empty() {
+            "-".to_string()
+        } else {
+            actions.join(",")
+        };
+        lines.push(format!(
+            "{} {} {actions}",
+            view.capability.id.0,
+            capability_kind_name(&view.capability.kind),
+        ));
+    }
+    lines.join("\n")
+}
+
+fn action_label(name: &str, effect_verified: bool) -> String {
+    if effect_verified {
+        name.to_string()
+    } else {
+        format!("{name}(unverified)")
+    }
+}
+
+fn capability_kind_name(kind: &CapabilityKind) -> &'static str {
+    match kind {
+        CapabilityKind::Slider { .. } => "slider",
+        CapabilityKind::Toggle => "toggle",
+        CapabilityKind::Enum { .. } => "enum",
+        CapabilityKind::Readout { .. } => "readout",
+        CapabilityKind::LevelMeter => "level_meter",
+        CapabilityKind::EqCurve(_) => "eq_curve",
+        CapabilityKind::PresetGrid(_) => "preset_grid",
+        CapabilityKind::Transport(_) => "transport",
+        CapabilityKind::DrumGrid(_) => "drum_grid",
+        CapabilityKind::ColorPicker => "color_picker",
+        CapabilityKind::Group => "group",
+    }
+}
+
+pub fn format_capability_value(value: &CapabilityValue) -> String {
+    match value {
+        CapabilityValue::Integer(integer) => integer.to_string(),
+        CapabilityValue::Boolean(true) => "on".to_string(),
+        CapabilityValue::Boolean(false) => "off".to_string(),
+        CapabilityValue::Text(text) => text.clone(),
+    }
+}
+
+fn mixer_line(console: &SoundConsoleState) -> String {
+    match &console.channels {
+        Some(channels) => format!(
+            "switch: {} type: {} gt_in: {} channels: line_out {} line_in {} otg {} mic {} hp {} bt {} gt {}",
+            console.switch,
+            console.kind,
+            console.gt_in,
+            channels.line_out,
+            channels.line_in,
+            channels.otg,
+            channels.mic,
+            channels.hp,
+            channels.bt,
+            channels.gt,
+        ),
+        None => format!(
+            "switch: {} type: {} gt_in: {} channels: short",
+            console.switch, console.kind, console.gt_in,
+        ),
     }
 }
 

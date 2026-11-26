@@ -8,8 +8,8 @@ use std::time::Duration;
 use enya_ble::BtleplugTransport;
 use enya_ble_api::{BleError, BleTransport};
 use enya_client::{
-    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ClientError, ClientMessage, ServerMessage,
-    read_message, write_message,
+    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, ClientError, ClientMessage,
+    ServerMessage, read_message, write_message,
 };
 #[cfg(debug_assertions)]
 use enya_mock::CannedTransport;
@@ -46,6 +46,9 @@ pub struct Args {
     #[cfg(debug_assertions)]
     #[arg(long)]
     pub mock: bool,
+    #[cfg(debug_assertions)]
+    #[arg(long, conflicts_with = "mock")]
+    pub mock_nexg2: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +80,7 @@ pub async fn run(args: Args) -> Result<RunOutcome, DaemonError> {
             return Err(error);
         }
     };
-    let service = match Service::new(transport, ServiceConfig::embedded()) {
+    let service = match Service::new(transport, service_config(&args)) {
         Ok(service) => Arc::new(service),
         Err(error) => {
             lock.release();
@@ -120,12 +123,29 @@ async fn make_transport(args: &Args) -> Result<Arc<dyn BleTransport>, DaemonErro
     if args.mock {
         return Ok(Arc::new(CannedTransport::nexg_se()));
     }
+    if args.mock_nexg2 {
+        return Ok(Arc::new(CannedTransport::nexg2()));
+    }
     Ok(Arc::new(BtleplugTransport::new().await?))
 }
 
 #[cfg(not(debug_assertions))]
 async fn make_transport(_args: &Args) -> Result<Arc<dyn BleTransport>, DaemonError> {
     Ok(Arc::new(BtleplugTransport::new().await?))
+}
+
+#[cfg(debug_assertions)]
+fn service_config(args: &Args) -> ServiceConfig {
+    if args.mock || args.mock_nexg2 {
+        ServiceConfig::mock()
+    } else {
+        ServiceConfig::embedded()
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn service_config(_args: &Args) -> ServiceConfig {
+    ServiceConfig::embedded()
 }
 
 fn bind_socket(path: &Path) -> Result<UnixListener, DaemonError> {
@@ -384,7 +404,21 @@ async fn serve_client(
 }
 
 async fn dispatch(service: &Service, request: ApiRequest) -> ApiResponse {
-    let result = match request {
+    match dispatch_request(service, request).await {
+        Ok(response) => response,
+        Err(error) => ApiResponse::Error {
+            code: error.code(),
+            message: error.to_string(),
+            details: error.details(),
+        },
+    }
+}
+
+async fn dispatch_request(
+    service: &Service,
+    request: ApiRequest,
+) -> Result<ApiResponse, ServiceError> {
+    match request {
         ApiRequest::Status => {
             let status = service.status();
             Ok(ApiResponse::Status {
@@ -406,24 +440,53 @@ async fn dispatch(service: &Service, request: ApiRequest) -> ApiResponse {
             .get(&path, bank, preset)
             .await
             .map(|value| ApiResponse::Value { value }),
-        ApiRequest::Capabilities => Err(ServiceError::Unsupported(
-            "capabilities are not implemented yet".into(),
-        )),
-        ApiRequest::State => Err(ServiceError::Unsupported(
-            "the state snapshot is not implemented yet".into(),
-        )),
-        ApiRequest::Presets => Err(ServiceError::Unsupported(
-            "the preset cache is not implemented yet".into(),
-        )),
-        ApiRequest::SetCapability { .. } => Err(ServiceError::Unsupported(
-            "set_capability is not implemented yet".into(),
-        )),
-        ApiRequest::PresetSelect { .. } => Err(ServiceError::Unsupported(
-            "preset_select is not implemented yet".into(),
-        )),
-        ApiRequest::PresetRename { .. } => Err(ServiceError::Unsupported(
-            "preset_rename is not implemented yet".into(),
-        )),
+        ApiRequest::Capabilities => {
+            service
+                .capabilities()
+                .await
+                .map(|info| ApiResponse::Capabilities {
+                    profile_id: info.profile_id,
+                    hardware_verified: info.hardware_verified,
+                    capabilities: info.capabilities,
+                })
+        }
+        ApiRequest::State => service.state().await.map(|snapshot| ApiResponse::State {
+            state: snapshot.state,
+            missing: snapshot.missing,
+        }),
+        ApiRequest::Presets => service
+            .presets()
+            .await
+            .map(|names| ApiResponse::Presets { names }),
+        ApiRequest::SetCapability {
+            id,
+            value,
+            allow_destructive,
+        } => service
+            .set_capability(&id, value, allow_destructive)
+            .await
+            .map(|value| ApiResponse::Value {
+                value: ApiValue::Capability(value),
+            }),
+        ApiRequest::PresetSelect { bank, preset } => {
+            service
+                .preset_select(bank, preset)
+                .await
+                .map(|set| ApiResponse::Value {
+                    value: ApiValue::ToneSet(set),
+                })
+        }
+        ApiRequest::PresetRename {
+            bank,
+            preset,
+            name,
+            allow_destructive,
+        } => service
+            .preset_rename(bank, preset, &name, allow_destructive)
+            .await
+            .map(|name| ApiResponse::Value {
+                value: ApiValue::ToneName(name),
+            }),
         ApiRequest::Disconnect => service.disconnect().await.map(|()| ApiResponse::Ok),
         ApiRequest::Hello { .. } => Err(ServiceError::InvalidArgument(
             "unexpected hello after the handshake".into(),
@@ -431,13 +494,5 @@ async fn dispatch(service: &Service, request: ApiRequest) -> ApiResponse {
         ApiRequest::Shutdown => Err(ServiceError::InvalidArgument(
             "unexpected shutdown request".into(),
         )),
-    };
-    match result {
-        Ok(response) => response,
-        Err(error) => ApiResponse::Error {
-            code: error.code(),
-            message: error.to_string(),
-            details: error.details(),
-        },
     }
 }

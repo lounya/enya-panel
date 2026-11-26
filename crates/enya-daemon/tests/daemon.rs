@@ -30,7 +30,18 @@ impl Daemon {
 
     fn spawn_in(dir: TempDir) -> Self {
         let socket = dir.path().join("enya.sock");
-        let child = Self::child(&socket);
+        let child = Self::child(&socket, "--mock");
+        Self {
+            child: Some(child),
+            _dir: dir,
+            socket,
+        }
+    }
+
+    fn spawn_nexg2() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("enya.sock");
+        let child = Self::child(&socket, "--mock-nexg2");
         Self {
             child: Some(child),
             _dir: dir,
@@ -40,7 +51,7 @@ impl Daemon {
 
     fn spawn_at(socket: PathBuf) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let child = Self::child(&socket);
+        let child = Self::child(&socket, "--mock");
         Self {
             child: Some(child),
             _dir: dir,
@@ -48,9 +59,9 @@ impl Daemon {
         }
     }
 
-    fn child(socket: &Path) -> Child {
+    fn child(socket: &Path, transport_flag: &str) -> Child {
         Command::new(env!("CARGO_BIN_EXE_enya-daemon"))
-            .arg("--mock")
+            .arg(transport_flag)
             .arg("--socket-path")
             .arg(socket)
             .stdin(Stdio::null())
@@ -608,35 +619,85 @@ async fn shutdown_removes_socket_and_keeps_lock() {
 }
 
 #[tokio::test]
-async fn stage_two_requests_are_unsupported_until_the_service_lands() {
-    let daemon = Daemon::spawn();
+async fn capabilities_state_presets_round_trip() {
+    let daemon = Daemon::spawn_nexg2();
     wait_for_socket(&daemon.socket).await;
     let client = connect_client(&daemon.socket).await;
-    let requests = [
-        ApiRequest::Capabilities,
-        ApiRequest::State,
-        ApiRequest::Presets,
-        ApiRequest::SetCapability {
-            id: CapabilityId("mixer.switch".into()),
-            value: CapabilityValue::Boolean(true),
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+    let (capabilities, hardware_verified) =
+        match client.call(ApiRequest::Capabilities).await.unwrap() {
+            ApiResponse::Capabilities {
+                capabilities,
+                hardware_verified,
+                ..
+            } => (capabilities, hardware_verified),
+            other => panic!("unexpected capabilities response: {other:?}"),
+        };
+    assert!(hardware_verified);
+    assert!(
+        capabilities
+            .iter()
+            .any(|view| view.capability.id.0 == "preset.grid")
+    );
+    let (state, missing) = match client.call(ApiRequest::State).await.unwrap() {
+        ApiResponse::State { state, missing } => (state, missing),
+        other => panic!("unexpected state response: {other:?}"),
+    };
+    assert!(missing.is_empty());
+    assert_eq!(state.active_state, Some(1));
+    let names = match client.call(ApiRequest::Presets).await.unwrap() {
+        ApiResponse::Presets { names } => names,
+        other => panic!("unexpected presets response: {other:?}"),
+    };
+    assert_eq!(names.len(), 20);
+}
+
+#[tokio::test]
+async fn set_capability_and_preset_actions_round_trip() {
+    let daemon = Daemon::spawn_nexg2();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+    match client
+        .call(ApiRequest::SetCapability {
+            id: CapabilityId("mixer.line_out".into()),
+            value: CapabilityValue::Integer(51),
             allow_destructive: false,
-        },
-        ApiRequest::PresetSelect { bank: 0, preset: 0 },
-        ApiRequest::PresetRename {
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::Value {
+            value: ApiValue::Capability(CapabilityValue::Integer(51)),
+        } => {}
+        other => panic!("unexpected set response: {other:?}"),
+    }
+    match client
+        .call(ApiRequest::PresetSelect { bank: 1, preset: 3 })
+        .await
+        .unwrap()
+    {
+        ApiResponse::Value {
+            value: ApiValue::ToneSet(set),
+        } => assert_eq!(set.presets, [1, 3, 3, 4]),
+        other => panic!("unexpected select response: {other:?}"),
+    }
+    match client
+        .call(ApiRequest::PresetRename {
             bank: 0,
             preset: 0,
             name: "Clean Tone".into(),
             allow_destructive: true,
-        },
-    ];
-    for request in requests {
-        match client.call(request.clone()).await {
-            Err(ClientError::Api(error)) => {
-                assert_eq!(error.code, ApiErrorCode::Unsupported, "{request:?}");
-                assert!(error.details.is_none(), "{request:?}");
-            }
-            other => panic!("unexpected result for {request:?}: {other:?}"),
-        }
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::Value {
+            value: ApiValue::ToneName(name),
+        } => assert_eq!(name.name, "Clean Tone"),
+        other => panic!("unexpected rename response: {other:?}"),
     }
 }
 

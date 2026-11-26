@@ -2,16 +2,17 @@ use std::path::Path;
 use std::time::Duration;
 
 use enya_client::{
-    ApiRequest, ApiResponse, Client, ClientError, DeviceSelector, connect_or_spawn,
-    resolve_socket_path,
+    ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, CapabilityValue, Client, ClientError,
+    DeviceSelector, connect_or_spawn, resolve_socket_path,
 };
+use enya_core::CapabilityKind;
 use tokio::time::Instant;
 
 use crate::Exit;
-use crate::args::{Cli, Command, DaemonCommand};
+use crate::args::{Cli, Command, DaemonCommand, PresetCommand};
 use crate::render::{
-    render_info, render_not_running, render_scan, render_started, render_status, render_stopped,
-    render_value,
+    format_capability_value, render_capabilities, render_info, render_not_running, render_presets,
+    render_scan, render_started, render_state, render_status, render_stopped, render_value,
 };
 
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -77,6 +78,153 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
                 _ => Err(Exit::new(1, "unexpected response")),
             }
         }
+        Command::State => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            ensure_session(&client, DeviceSelector::Auto).await?;
+            let response = client.call(ApiRequest::State).await.map_err(client_exit)?;
+            match response {
+                ApiResponse::State { state, missing } => {
+                    println!("{}", render_state(&state, &missing, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        Command::Presets => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            ensure_session(&client, DeviceSelector::Auto).await?;
+            let response = client
+                .call(ApiRequest::Presets)
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::Presets { names } => {
+                    println!("{}", render_presets(&names, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        Command::Capabilities => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            ensure_session(&client, DeviceSelector::Auto).await?;
+            let response = client
+                .call(ApiRequest::Capabilities)
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::Capabilities {
+                    profile_id,
+                    hardware_verified,
+                    capabilities,
+                } => {
+                    println!(
+                        "{}",
+                        render_capabilities(&profile_id, hardware_verified, &capabilities, json)
+                    );
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        Command::Set {
+            id,
+            value,
+            allow_destructive,
+        } => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            ensure_session(&client, DeviceSelector::Auto).await?;
+            let response = client
+                .call(ApiRequest::Capabilities)
+                .await
+                .map_err(client_exit)?;
+            let capabilities = match response {
+                ApiResponse::Capabilities { capabilities, .. } => capabilities,
+                _ => return Err(Exit::new(1, "unexpected response")),
+            };
+            let view = capabilities
+                .iter()
+                .find(|view| view.capability.id.0 == id)
+                .ok_or_else(|| Exit::new(1, format!("unknown capability: {id}")))?;
+            let parsed = parse_capability_value(&view.capability.kind, &value)?;
+            let response = client
+                .call(ApiRequest::SetCapability {
+                    id: view.capability.id.clone(),
+                    value: parsed,
+                    allow_destructive,
+                })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::Value { value } => {
+                    println!("{}", render_value(&value, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        Command::Preset { command } => match command {
+            PresetCommand::Select { bank, preset } => {
+                let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+                ensure_session(&client, DeviceSelector::Auto).await?;
+                let response = client
+                    .call(ApiRequest::PresetSelect { bank, preset })
+                    .await
+                    .map_err(client_exit)?;
+                match response {
+                    ApiResponse::Value { value } => {
+                        println!("{}", render_value(&value, json));
+                        Ok(())
+                    }
+                    _ => Err(Exit::new(1, "unexpected response")),
+                }
+            }
+            PresetCommand::Rename {
+                bank,
+                preset,
+                name,
+                allow_destructive,
+            } => {
+                let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+                ensure_session(&client, DeviceSelector::Auto).await?;
+                let response = client
+                    .call(ApiRequest::PresetRename {
+                        bank,
+                        preset,
+                        name,
+                        allow_destructive,
+                    })
+                    .await
+                    .map_err(client_exit)?;
+                match response {
+                    ApiResponse::Value { value } => {
+                        println!("{}", render_value(&value, json));
+                        Ok(())
+                    }
+                    _ => Err(Exit::new(1, "unexpected response")),
+                }
+            }
+        },
+    }
+}
+
+fn parse_capability_value(kind: &CapabilityKind, raw: &str) -> Result<CapabilityValue, Exit> {
+    match kind {
+        CapabilityKind::Slider { .. } => raw
+            .parse::<i64>()
+            .map(CapabilityValue::Integer)
+            .map_err(|_| Exit::new(2, format!("expected an integer for a slider, got {raw}"))),
+        CapabilityKind::Toggle => match raw {
+            "on" | "true" | "1" => Ok(CapabilityValue::Boolean(true)),
+            "off" | "false" | "0" => Ok(CapabilityValue::Boolean(false)),
+            _ => Err(Exit::new(
+                2,
+                format!("expected on/off/true/false/1/0 for a toggle, got {raw}"),
+            )),
+        },
+        CapabilityKind::Enum { .. } => Ok(CapabilityValue::Text(raw.to_string())),
+        CapabilityKind::Readout { .. } => Err(Exit::new(1, "capability is read-only")),
+        _ => Err(Exit::new(1, "capability is not settable")),
     }
 }
 
@@ -185,5 +333,41 @@ fn client_exit(error: ClientError) -> Exit {
         ClientError::Unavailable(_) | ClientError::Timeout | ClientError::Spawn(_) => 3,
         _ => 1,
     };
-    Exit::new(code, error.to_string())
+    Exit::new(code, error_message(&error))
+}
+
+fn error_message(error: &ClientError) -> String {
+    let ClientError::Api(api) = error else {
+        return error.to_string();
+    };
+    if api.code != ApiErrorCode::EffectNotApplied {
+        return error.to_string();
+    }
+    match &api.details {
+        Some(ApiErrorDetails::Capability { expected, actual }) => format!(
+            "{}: expected {}, actual {}",
+            api.message,
+            format_capability_value(expected),
+            format_capability_value(actual),
+        ),
+        Some(ApiErrorDetails::ToneSet { expected, actual }) => format!(
+            "{}: expected bank {} presets [{}, {}, {}, {}], actual bank {} presets [{}, {}, {}, {}]",
+            api.message,
+            expected.bank,
+            expected.presets[0],
+            expected.presets[1],
+            expected.presets[2],
+            expected.presets[3],
+            actual.bank,
+            actual.presets[0],
+            actual.presets[1],
+            actual.presets[2],
+            actual.presets[3],
+        ),
+        Some(ApiErrorDetails::ToneName { expected, actual }) => format!(
+            "{}: expected name {}, actual name {}",
+            api.message, expected.name, actual.name,
+        ),
+        None => error.to_string(),
+    }
 }
