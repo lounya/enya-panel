@@ -28,6 +28,7 @@ enum NotificationFault {
 struct Inner {
     writes: Vec<WriteRecord>,
     write_outcome: WriteOutcome,
+    write_timeout: bool,
     scripted_response: Option<Vec<u8>>,
     faults: VecDeque<NotificationFault>,
     reorder_pending: Option<Vec<u8>>,
@@ -52,6 +53,7 @@ impl MockTransport {
             inner: Arc::new(Mutex::new(Inner {
                 writes: Vec::new(),
                 write_outcome: WriteOutcome::Complete,
+                write_timeout: false,
                 scripted_response: None,
                 faults: VecDeque::new(),
                 reorder_pending: None,
@@ -69,6 +71,10 @@ impl MockTransport {
 
     pub fn set_write_outcome(&self, outcome: WriteOutcome) {
         self.inner.lock().unwrap().write_outcome = outcome;
+    }
+
+    pub fn set_write_timeout(&self, enabled: bool) {
+        self.inner.lock().unwrap().write_timeout = enabled;
     }
 
     pub fn respond_to_next_write(&self, bytes: Vec<u8>) {
@@ -182,7 +188,7 @@ impl BleTransport for MockTransport {
         bytes: &[u8],
         mode: WriteMode,
     ) -> Result<WriteOutcome, BleError> {
-        let (outcome, response) = {
+        let (outcome, timed_out, response) = {
             let mut inner = self.inner.lock().unwrap();
             inner.writes.push(WriteRecord {
                 device: id.clone(),
@@ -190,8 +196,15 @@ impl BleTransport for MockTransport {
                 bytes: bytes.to_vec(),
                 mode,
             });
-            (inner.write_outcome, inner.scripted_response.take())
+            if inner.write_timeout {
+                (inner.write_outcome, true, None)
+            } else {
+                (inner.write_outcome, false, inner.scripted_response.take())
+            }
         };
+        if timed_out {
+            return Err(BleError::WriteTimeout);
+        }
         if let Some(response) = response {
             self.emit(response);
         }

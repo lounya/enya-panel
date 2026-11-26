@@ -1,4 +1,4 @@
-use enya_ble_api::{CharacteristicId, DeviceId, WriteMode, WriteOutcome};
+use enya_ble_api::{BleError, CharacteristicId, DeviceId, WriteMode, WriteOutcome};
 use enya_core::{Command, CommandId, CommandParams, Event, MixerChannels, SoundConsoleState};
 use enya_mock::MockTransport;
 use enya_protocol::codec::nexg2::Nexg2Codec;
@@ -606,6 +606,31 @@ async fn write_only_step_completes_without_a_response() {
         executor.execute(&plan).await.unwrap(),
         PlanOutcome::Completed { events: vec![] }
     );
+    assert_eq!(transport.writes().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn write_only_step_surfaces_the_worker_write_timeout() {
+    let transport = Arc::new(MockTransport::new());
+    transport.set_write_timeout(true);
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let executor = Executor::new(link, map, ExecutorConfig::default());
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: Command {
+                id: CommandId::SetToneMode,
+                params: CommandParams::ToneMode { mode: 5 },
+            },
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    let error = executor.execute(&plan).await.unwrap_err();
+    assert!(matches!(
+        error,
+        PlanError::Link(LinkError::Transport(BleError::WriteTimeout))
+    ));
     assert_eq!(transport.writes().len(), 1);
 }
 
