@@ -1378,6 +1378,8 @@ impl ToneSetExperiment {
             1000,
         )
         .await?;
+        // The 0x0031 ack and the 0x1031 read response are both 0x2031, so a late ack must be discarded before the read-back.
+        drain_pending(&self.connection, &mut self.reader, &mut self.events, 50).await?;
         Ok(self.read_tone_set().await? == Some(presets))
     }
 
