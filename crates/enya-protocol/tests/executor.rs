@@ -1,5 +1,5 @@
 use enya_ble_api::{CharacteristicId, DeviceId, WriteMode, WriteOutcome};
-use enya_core::{Command, CommandId, CommandParams, Event, SoundConsoleState};
+use enya_core::{Command, CommandId, CommandParams, Event, MixerChannels, SoundConsoleState};
 use enya_mock::MockTransport;
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -40,7 +40,7 @@ response = "01"
 id = "set_sound_console"
 request_opcode = 0x0019
 response_opcode = 0x2020
-request = [0, 0, 0, 0]
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 verified = true
 safety = "state_changing"
 idempotent = true
@@ -51,6 +51,13 @@ params = [
   { name = "switch", offset = 0, len = 1 },
   { name = "kind", offset = 1, len = 1 },
   { name = "gt_in", offset = 2, len = 2 },
+  { name = "line_out", offset = 4, len = 2 },
+  { name = "line_in", offset = 6, len = 2 },
+  { name = "otg", offset = 8, len = 2 },
+  { name = "mic", offset = 10, len = 2 },
+  { name = "hp", offset = 12, len = 2 },
+  { name = "bt", offset = 14, len = 2 },
+  { name = "gt", offset = 16, len = 2 },
 ]
 
 [commands.response]
@@ -62,7 +69,7 @@ fields = [
 ]
 
 [commands.fixture]
-request = "010201F4"
+request = "010200000032003C00460050005A0028001E"
 response = "010201F4"
 
 [[commands]]
@@ -136,7 +143,15 @@ fn sound_console_command() -> Command {
             switch: 1,
             kind: 2,
             gt_in: 500,
-            channels: None,
+            channels: Some(MixerChannels {
+                line_out: 50,
+                line_in: 60,
+                otg: 70,
+                mic: 80,
+                hp: 90,
+                bt: 40,
+                gt: 30,
+            }),
         },
     }
 }
@@ -455,7 +470,11 @@ async fn destructive_step_requires_permission() {
 async fn retry_waits_out_quarantine_and_sends_two_writes() {
     let transport = Arc::new(MockTransport::new());
     let map = test_map();
-    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let mut link_config = config();
+    // The 18-byte mixer frame exceeds the default 20-byte chunk; keep this
+    // retry test on one chunk so the scripted response lands on the retry.
+    link_config.chunk_size = 32;
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), link_config);
     let executor = Executor::new(
         link,
         map,

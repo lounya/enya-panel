@@ -4,7 +4,7 @@ use enya_core::{
 };
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::command_map::{CommandMap, CommandMapError, Correlation};
-use enya_protocol::frame::RawFrame;
+use enya_protocol::frame::{EncodeError, RawFrame};
 use enya_protocol::plan::ResponseMatcher;
 
 const COMMANDS: &str = include_str!("../../../docs/protocols/nexg2/commands.toml");
@@ -266,6 +266,20 @@ fn encodes_full_sound_console() {
         frames[0].payload,
         vec![1, 0, 0, 0, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30]
     );
+}
+
+#[test]
+fn rejects_missing_channels_for_sound_console() {
+    let result = map().encode(&Command {
+        id: CommandId::SetSoundConsole,
+        params: CommandParams::SoundConsole {
+            switch: 1,
+            kind: 0,
+            gt_in: 0,
+            channels: None,
+        },
+    });
+    assert!(matches!(result, Err(EncodeError::ParamsMismatch)));
 }
 
 #[test]

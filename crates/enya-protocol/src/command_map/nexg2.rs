@@ -131,14 +131,8 @@ impl Nexg2CommandMap {
                 write_param(&mut payload, spec, "switch", &[*switch])?;
                 write_param(&mut payload, spec, "kind", &[*kind])?;
                 write_param(&mut payload, spec, "gt_in", &gt_in.to_be_bytes())?;
-                match channels {
-                    Some(channels) => {
-                        write_channels(&mut payload, spec, channels)?;
-                    }
-                    // The short 4-byte write table carries no channel slots.
-                    None if has_channel_slots(spec) => return Err(EncodeError::ParamsMismatch),
-                    None => {}
-                }
+                let channels = channels.ok_or(EncodeError::ParamsMismatch)?;
+                write_channels(&mut payload, spec, &channels)?;
             }
             CommandParams::ToneSet { bank, presets } => {
                 write_param(&mut payload, spec, "bank", &[*bank])?;
@@ -302,13 +296,6 @@ fn write_param(
     }
     payload[slot.offset..slot.offset + slot.len].copy_from_slice(value);
     Ok(())
-}
-
-fn has_channel_slots(spec: &CommandSpec) -> bool {
-    spec.request_layout
-        .params
-        .iter()
-        .any(|slot| slot.name == "line_out")
 }
 
 fn write_channels(
