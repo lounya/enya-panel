@@ -1,10 +1,11 @@
+use crate::capability::build_capability_views;
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
 use crate::get::command_for;
 use enya_ble_api::{BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter};
 use enya_client::{
-    ApiValue, DeviceInfo, DeviceSelector, DeviceSummary, StateIssue, StateIssueReason,
-    StateSnapshot,
+    ApiValue, CapabilitiesInfo, DeviceInfo, DeviceSelector, DeviceSummary, StateIssue,
+    StateIssueReason, StateSnapshot,
 };
 use enya_core::{
     Command, CommandId, CommandParams, DeviceProfile, DeviceState, EnyaGuitarDeviceEnum, Event,
@@ -84,6 +85,7 @@ struct DeviceSession {
     device_id: DeviceId,
     link: LinkHandle,
     executor: Executor,
+    profile: DeviceProfile,
 }
 
 impl Service {
@@ -251,6 +253,7 @@ impl Service {
             device_id,
             link,
             executor,
+            profile,
         });
         *self.status.lock().unwrap() = ServiceStatus {
             connected: true,
@@ -300,6 +303,16 @@ impl Service {
                 .global
                 .clone()
                 .ok_or_else(|| missing("global settings"))?,
+        })
+    }
+
+    pub async fn capabilities(&self) -> Result<CapabilitiesInfo, ServiceError> {
+        let slot = self.session.lock().await;
+        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+        Ok(CapabilitiesInfo {
+            profile_id: session.profile.profile_id.clone(),
+            hardware_verified: session.profile.hardware_verified,
+            capabilities: build_capability_views(&session.profile, &self.command_map),
         })
     }
 

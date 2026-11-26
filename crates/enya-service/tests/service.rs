@@ -1,6 +1,6 @@
 use enya_ble_api::{BleError, DeviceId, ScanEvent};
 use enya_client::{ApiValue, DeviceSelector, DeviceSummary, StateIssueReason};
-use enya_core::WirelessPairState;
+use enya_core::{CommandId, SafetyLevel, WirelessPairState};
 use enya_mock::{
     CannedTransport, NEXG_SE_BLE_NAME, NEXG_SE_DEVICE_ID, NEXG2_BLE_NAME, NEXG2_DEVICE_ID,
 };
@@ -12,13 +12,22 @@ use tokio::time::{sleep, timeout};
 
 const TEST_COMMANDS: &str = include_str!("../src/mock_commands.toml");
 const PARTIAL_COMMANDS: &str = include_str!("fixtures/stage2-commands-partial.toml");
+const VERIFIED_PROFILES: &str = include_str!("fixtures/stage2-models-verified.toml");
 
 async fn test_service(
     devices: Vec<(String, Option<String>)>,
 ) -> (Arc<Service>, Arc<CannedTransport>) {
+    test_service_with_profiles(devices, ServiceConfig::embedded().profiles_toml).await
+}
+
+async fn test_service_with_profiles(
+    devices: Vec<(String, Option<String>)>,
+    profiles_toml: &'static str,
+) -> (Arc<Service>, Arc<CannedTransport>) {
     let transport = Arc::new(CannedTransport::with_devices(devices));
     let config = ServiceConfig {
         command_map_toml: TEST_COMMANDS,
+        profiles_toml,
         default_scan_timeout: Duration::from_millis(100),
         ..ServiceConfig::embedded()
     };
@@ -42,10 +51,13 @@ async fn test_service_with_command_map(
 }
 
 async fn nexg2_service() -> (Arc<Service>, Arc<CannedTransport>) {
-    test_service(vec![(
-        NEXG2_DEVICE_ID.to_string(),
-        Some(NEXG2_BLE_NAME.to_string()),
-    )])
+    test_service_with_profiles(
+        vec![(
+            NEXG2_DEVICE_ID.to_string(),
+            Some(NEXG2_BLE_NAME.to_string()),
+        )],
+        VERIFIED_PROFILES,
+    )
     .await
 }
 
@@ -536,4 +548,86 @@ async fn scan_marks_supported_devices() {
             .supported
     );
     assert!(!devices.iter().find(|d| d.id == "x3").unwrap().supported);
+}
+
+#[tokio::test]
+async fn capabilities_expose_the_stage2_manifest() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let info = service.capabilities().await.unwrap();
+    assert!(info.hardware_verified);
+    let line_out = info
+        .capabilities
+        .iter()
+        .find(|v| v.capability.id.0 == "mixer.line_out")
+        .unwrap();
+    let set = line_out.actions.set.as_ref().unwrap();
+    assert_eq!(set.command, Some(CommandId::SetSoundConsole));
+    for path in [
+        "mixer.switch",
+        "mixer.type",
+        "mixer.gt_in",
+        "mixer.channels.line_out",
+        "mixer.channels.line_in",
+        "mixer.channels.otg",
+        "mixer.channels.mic",
+        "mixer.channels.hp",
+        "mixer.channels.bt",
+        "mixer.channels.gt",
+    ] {
+        assert!(
+            set.required_state_paths.iter().any(|p| p.0 == path),
+            "missing {path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unverified_profile_keeps_read_metadata() {
+    let (service, _transport) =
+        test_service(vec![("mock-nexg2n".into(), Some("NEXG2N System".into()))]).await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let info = service.capabilities().await.unwrap();
+    assert!(!info.hardware_verified);
+    let battery = info
+        .capabilities
+        .iter()
+        .find(|v| v.capability.id.0 == "device.battery")
+        .unwrap();
+    assert!(battery.actions.set.is_none());
+    assert!(
+        battery
+            .required_state_paths
+            .iter()
+            .any(|p| p.0 == "global.battery")
+    );
+    let line_out = info
+        .capabilities
+        .iter()
+        .find(|v| v.capability.id.0 == "mixer.line_out")
+        .unwrap();
+    assert!(line_out.actions.set.as_ref().unwrap().effect_verified);
+}
+
+#[tokio::test]
+async fn preset_actions_expose_select_and_rename() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let info = service.capabilities().await.unwrap();
+    let grid = info
+        .capabilities
+        .iter()
+        .find(|v| v.capability.id.0 == "preset.grid")
+        .unwrap();
+    assert_eq!(
+        grid.actions.select.as_ref().unwrap().command,
+        Some(CommandId::SetToneSet)
+    );
+    assert_eq!(
+        grid.actions.rename.as_ref().unwrap().safety,
+        SafetyLevel::Destructive
+    );
 }
