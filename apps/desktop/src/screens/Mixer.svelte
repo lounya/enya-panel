@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { CapabilityView } from "../lib/api/CapabilityView";
   import { capabilityAvailability, groupChildren } from "../lib/availability";
+  import { formatControlValue } from "../lib/control_value";
   import { labelFor } from "../lib/i18n";
   import { m } from "../lib/paraglide/messages.js";
   import { getPath } from "../lib/state_paths";
@@ -95,7 +96,7 @@
           <div class="control-head">
             <label for={`control-${view.capability.id}`}>{label}</label>
             <span class="value">
-              {draft(view)}{view.capability.kind.unit ?? ""}
+              {formatControlValue(current(view), view.capability.kind.unit ?? undefined)}
             </span>
           </div>
           <input

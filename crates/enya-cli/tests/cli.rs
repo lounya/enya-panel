@@ -258,9 +258,18 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                 }),
             },
             ApiRequest::PresetRename {
-                bank, preset, name, ..
+                bank,
+                preset,
+                name,
+                allow_destructive,
             } => {
-                if control.fail_rename.load(Ordering::SeqCst) {
+                if !allow_destructive {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::ConfirmationRequired,
+                        message: "confirmation required".into(),
+                        details: None,
+                    }
+                } else if control.fail_rename.load(Ordering::SeqCst) {
                     ApiResponse::Error {
                         code: ApiErrorCode::EffectNotApplied,
                         message: "effect not applied".into(),
@@ -578,6 +587,36 @@ async fn preset_rename_error_prints_expected_and_actual() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Clean Tone"), "{stderr}");
     assert!(stderr.contains("Tone 0-0"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preset_rename_without_confirmation_exits_1() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "preset",
+        "rename",
+        "--bank",
+        "0",
+        "--preset",
+        "0",
+        "--name",
+        "Clean Tone",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("confirmation required"), "{stderr}");
+    assert!(
+        daemon.requests().iter().any(|request| matches!(
+            request,
+            ApiRequest::PresetRename {
+                allow_destructive: false,
+                ..
+            }
+        )),
+        "the CLI must forward allow_destructive: false when the flag is absent"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
