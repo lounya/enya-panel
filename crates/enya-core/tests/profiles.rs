@@ -1,5 +1,6 @@
 use enya_core::{
-    CommandId, EnyaGuitarDeviceEnum, Family, ProfileError, ProfileId, ProfileOrigin, ProfileStore,
+    CapabilityBinding, CommandId, EnyaGuitarDeviceEnum, Family, ProfileError, ProfileId,
+    ProfileOrigin, ProfileStore,
 };
 
 const MODELS: &str = include_str!("../../../docs/protocols/models.toml");
@@ -161,4 +162,76 @@ fn c3981g_origin_requires_variant_index() {
     let input = profile("bad/0", "NEXG_SE", None, "c3981g");
     let err = ProfileStore::from_toml(&input).unwrap_err();
     assert!(matches!(err, ProfileError::MissingVariantIndex(id) if id == "bad/0"));
+}
+
+fn group_capability() -> &'static str {
+    r#"
+[[profiles.capabilities]]
+id = "mixer"
+label_key = "capability.mixer"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[profiles.capabilities.kind]
+kind = "group"
+
+[profiles.capabilities.binding]
+kind = "group"
+children = []
+"#
+}
+
+#[test]
+fn profile_resolves_shared_capability_set() {
+    let store = ProfileStore::from_toml(MODELS).unwrap();
+    let profile = store.get(&ProfileId("nexg2/0".into())).unwrap();
+    assert!(
+        !profile.hardware_verified,
+        "flipped by the prologue in Task 6"
+    );
+    assert!(
+        profile
+            .capabilities
+            .iter()
+            .any(|c| c.id.0 == "mixer.line_out")
+    );
+    assert!(profile.capabilities.iter().any(|c| c.id.0 == "preset.grid"));
+}
+
+#[test]
+fn profile_has_the_three_groups() {
+    let store = ProfileStore::from_toml(MODELS).unwrap();
+    let profile = store.get(&ProfileId("nexg2/0".into())).unwrap();
+    for (id, count) in [("device", 12), ("settings", 5), ("mixer", 8)] {
+        let group = profile.capabilities.iter().find(|c| c.id.0 == id).unwrap();
+        match &group.binding {
+            CapabilityBinding::Group { children } => assert_eq!(children.len(), count),
+            other => panic!("expected group, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn hardware_verified_defaults_false() {
+    let input = profile("new/0", "NEXG2", Some(0), "c3981g");
+    let store = ProfileStore::from_toml(&input).unwrap();
+    assert!(
+        !store
+            .get(&ProfileId("new/0".into()))
+            .unwrap()
+            .hardware_verified
+    );
+}
+
+#[test]
+fn rejects_duplicate_capability() {
+    let input = format!(
+        "{}{}{}",
+        profile("dup_cap/0", "NEXG2", Some(0), "c3981g"),
+        group_capability(),
+        group_capability()
+    );
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::DuplicateCapability(_, id) if id == "mixer"));
 }

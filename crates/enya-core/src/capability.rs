@@ -2,15 +2,20 @@ use crate::model::{CommandId, SafetyLevel};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CapabilityId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ParamPath(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StatePath(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SampleKey(pub String);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Capability {
     pub id: CapabilityId,
     pub kind: CapabilityKind,
@@ -23,11 +28,21 @@ pub struct Capability {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum CapabilityKind {
-    Slider,
+    Slider {
+        min: i32,
+        max: i32,
+        step: u32,
+        unit: Option<String>,
+    },
     Toggle,
-    Enum,
-    Readout,
+    Enum {
+        options: Vec<EnumOption>,
+    },
+    Readout {
+        format: ReadoutFormat,
+    },
     LevelMeter,
     EqCurve(EqCurveSpec),
     PresetGrid(PresetGridSpec),
@@ -37,19 +52,40 @@ pub enum CapabilityKind {
     Group,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum ReadoutFormat {
+    Text,
+    Integer,
+    Percent,
+    Enum,
+    Version,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EnumOption {
+    pub value: String,
+    pub label_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EqCurveSpec {
     pub channels: Vec<EqChannelSpec>,
     pub bands: Vec<EqBandSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EqChannelSpec {
     pub id: String,
     pub label_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EqBandSpec {
     pub index: u8,
     pub freq_hz: u16,
@@ -57,18 +93,21 @@ pub struct EqBandSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PresetGridSpec {
     pub banks: u8,
-    pub slots_per_bank: u8,
+    pub presets_per_bank: u8,
     pub name_max_len: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TransportSpec {
     pub actions: Vec<CapabilityId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DrumGridSpec {
     pub styles: Vec<String>,
     pub patterns_per_style: u8,
@@ -76,10 +115,13 @@ pub struct DrumGridSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum CapabilityBinding {
     Scalar {
-        command: CommandId,
+        state_path: StatePath,
         param: ParamPath,
+        #[serde(default)]
+        set: Option<ActionBinding>,
     },
     Readout {
         state_path: StatePath,
@@ -96,11 +138,16 @@ pub enum CapabilityBinding {
         bands: Vec<EqBandBinding>,
     },
     PresetGrid {
-        load: ActionBinding,
-        save: ActionBinding,
-        rename: ActionBinding,
-        copy: ActionBinding,
-        delete: ActionBinding,
+        #[serde(default)]
+        select: Option<ActionBinding>,
+        #[serde(default)]
+        save: Option<ActionBinding>,
+        #[serde(default)]
+        rename: Option<ActionBinding>,
+        #[serde(default)]
+        copy: Option<ActionBinding>,
+        #[serde(default)]
+        delete: Option<ActionBinding>,
     },
     Transport {
         rec: ActionBinding,
@@ -121,18 +168,21 @@ pub enum CapabilityBinding {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EqChannelBinding {
     pub channel: String,
     pub state_path: StatePath,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EqBandBinding {
     pub index: u8,
     pub gain_param: ParamPath,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ActionBinding {
     pub command: Option<CommandId>,
     pub source: ActionSource,
@@ -140,20 +190,28 @@ pub struct ActionBinding {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ActionSource {
     Ble,
     Local,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum VisibleWhen {
     Always,
     Capability(CapabilityId),
-    ParamEquals {
-        path: ParamPath,
-        value: serde_json::Value,
-    },
+    ParamEquals { path: ParamPath, value: ParamValue },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum ParamValue {
+    Integer(i64),
+    Boolean(bool),
+    Text(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -199,4 +257,39 @@ fn ble_action_with_command_is_valid() {
         source: ActionSource::Ble,
     };
     assert_eq!(action.validate(), Ok(()));
+}
+
+#[test]
+fn slider_capability_serde_round_trip() {
+    let kind = CapabilityKind::Slider {
+        min: 0,
+        max: 100,
+        step: 1,
+        unit: Some("%".into()),
+    };
+    let json = serde_json::to_string(&kind).unwrap();
+    let back: CapabilityKind = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, kind);
+}
+
+#[test]
+fn preset_grid_uses_presets_per_bank() {
+    let spec = PresetGridSpec {
+        banks: 4,
+        presets_per_bank: 5,
+        name_max_len: 16,
+    };
+    let json = serde_json::to_value(&spec).unwrap();
+    assert_eq!(json["presets_per_bank"], 5);
+    assert!(json.get("slots_per_bank").is_none());
+}
+
+#[test]
+fn param_equals_uses_typed_value() {
+    let when = VisibleWhen::ParamEquals {
+        path: ParamPath("mode".into()),
+        value: ParamValue::Integer(2),
+    };
+    let json = serde_json::to_string(&when).unwrap();
+    assert!(json.contains("\"integer\":2"));
 }

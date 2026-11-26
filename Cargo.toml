@@ -35,6 +35,7 @@ futures = "0.3"
 proptest = "1"
 tempfile = "3"
 libc = "0.2"
+ts-rs = "12"
 
 enya-core = { path = "crates/enya-core" }
 enya-protocol = { path = "crates/enya-protocol" }

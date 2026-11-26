@@ -8,6 +8,8 @@ write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
 notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
 chunk_size = 20
 origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = false
 
 [profiles.firmware]
 min = "0.0.0"
@@ -30,6 +32,8 @@ write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
 notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
 chunk_size = 20
 origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = false
 
 [profiles.firmware]
 min = "0.0.0"
@@ -51,6 +55,8 @@ write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
 notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
 chunk_size = 20
 origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = false
 
 [profiles.firmware]
 min = "0.0.0"
@@ -72,6 +78,8 @@ write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
 notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
 chunk_size = 20
 origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = false
 
 [profiles.firmware]
 min = "0.0.0"
@@ -100,3 +108,502 @@ max = "999.999.999"
 names = ["SP1S-G_BLE"]
 service_uuids = []
 expected_fields = []
+
+# Stage 2 capability manifest. `hardware_verified` stays false until Task 6
+# records the prologue evidence.
+[capability_sets.nexg2_stage2]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device"
+label_key = "capability.device"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["device.battery", "device.firmware", "device.boot_version", "device.app_version", "device.name", "device.run_mode", "device.id", "device.level", "device.active_state", "device.reset_status", "device.wireless_fs", "device.wireless_mic"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.battery"
+label_key = "capability.device.battery"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.battery"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.firmware"
+label_key = "capability.device.firmware"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "version"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.device_version"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.boot_version"
+label_key = "capability.device.boot_version"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "version"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.boot_version"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.app_version"
+label_key = "capability.device.app_version"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "version"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.app_version"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.name"
+label_key = "capability.device.name"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "text"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.device_name"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.run_mode"
+label_key = "capability.device.run_mode"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "text"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.run_mode"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.id"
+label_key = "capability.device.id"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "text"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "identity.device_id"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.level"
+label_key = "capability.device.level"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "identity.device_level"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.active_state"
+label_key = "capability.device.active_state"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "active_state"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.reset_status"
+label_key = "capability.device.reset_status"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "reset_status"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.wireless_fs"
+label_key = "capability.device.wireless_fs"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "wireless.fs_status"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.wireless_mic"
+label_key = "capability.device.wireless_mic"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "wireless.mic_status"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings"
+label_key = "capability.settings"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["settings.master_volume", "settings.screen_light", "settings.auto_close_time", "settings.language", "settings.tuner_sound"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.master_volume"
+label_key = "capability.settings.master_volume"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "percent"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.master_volume"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.screen_light"
+label_key = "capability.settings.screen_light"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "percent"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.screen_light"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.auto_close_time"
+label_key = "capability.settings.auto_close_time"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.auto_close_time"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.language"
+label_key = "capability.settings.language"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.language"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.tuner_sound"
+label_key = "capability.settings.tuner_sound"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.tuner_sound"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer"
+label_key = "capability.mixer"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["mixer.switch", "mixer.line_out", "mixer.line_in", "mixer.otg", "mixer.mic", "mixer.hp", "mixer.bt", "mixer.gt"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.switch"
+label_key = "capability.mixer.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.line_out"
+label_key = "capability.mixer.line_out"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.line_out"
+param = "channels.line_out"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.line_in"
+label_key = "capability.mixer.line_in"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.line_in"
+param = "channels.line_in"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.otg"
+label_key = "capability.mixer.otg"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.otg"
+param = "channels.otg"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.mic"
+label_key = "capability.mixer.mic"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.mic"
+param = "channels.mic"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.hp"
+label_key = "capability.mixer.hp"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.hp"
+param = "channels.hp"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.bt"
+label_key = "capability.mixer.bt"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.bt"
+param = "channels.bt"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.gt"
+label_key = "capability.mixer.gt"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.gt"
+param = "channels.gt"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "preset.grid"
+label_key = "capability.preset.grid"
+read_only = false
+safety = "destructive"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "preset_grid"
+banks = 4
+presets_per_bank = 5
+name_max_len = 16
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "preset_grid"
+select = { command = "set_tone_set", source = "ble" }
+rename = { command = "save_tone_name", source = "ble" }

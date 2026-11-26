@@ -23,6 +23,10 @@ pub struct DeviceProfile {
     pub chunk_size: usize,
     pub detection: DetectionRules,
     #[serde(default)]
+    pub hardware_verified: bool,
+    #[serde(default)]
+    pub capability_set: Option<String>,
+    #[serde(default)]
     pub capabilities: Vec<Capability>,
     pub firmware: FirmwareRange,
     pub origin: ProfileOrigin,
@@ -47,8 +51,16 @@ pub struct DetectionResult {
 }
 
 #[derive(Debug, Deserialize)]
+struct CapabilitySetToml {
+    #[serde(default)]
+    capabilities: Vec<Capability>,
+}
+
+#[derive(Debug, Deserialize)]
 struct ProfileFile {
     profiles: Vec<DeviceProfile>,
+    #[serde(default)]
+    capability_sets: HashMap<String, CapabilitySetToml>,
 }
 
 #[derive(Debug, Default)]
@@ -70,6 +82,10 @@ pub enum ProfileError {
     MissingVariantIndex(String),
     #[error("profile {0} has invalid action binding: {1}")]
     Binding(String, BindingError),
+    #[error("missing capability set: {0}")]
+    MissingCapabilitySet(String),
+    #[error("profile {0} has duplicate capability {1}")]
+    DuplicateCapability(String, String),
 }
 
 impl ProfileStore {
@@ -77,7 +93,7 @@ impl ProfileStore {
         let file: ProfileFile = toml::from_str(input)?;
         let mut profiles = HashMap::new();
         let mut seen_variants = std::collections::HashSet::new();
-        for profile in file.profiles {
+        for mut profile in file.profiles {
             let id = profile.profile_id.0.clone();
             if profile.ble_names.is_empty() {
                 return Err(ProfileError::EmptyBleNames(id));
@@ -89,6 +105,24 @@ impl ProfileStore {
                 && !seen_variants.insert((profile.enum_id, variant))
             {
                 return Err(ProfileError::DuplicateEnumVariant(profile.enum_id, variant));
+            }
+            if let Some(set_name) = &profile.capability_set {
+                let set = file
+                    .capability_sets
+                    .get(set_name)
+                    .ok_or_else(|| ProfileError::MissingCapabilitySet(set_name.clone()))?;
+                let mut merged = set.capabilities.clone();
+                merged.append(&mut profile.capabilities);
+                profile.capabilities = merged;
+            }
+            let mut seen_capabilities = std::collections::HashSet::new();
+            for capability in &profile.capabilities {
+                if !seen_capabilities.insert(capability.id.0.as_str()) {
+                    return Err(ProfileError::DuplicateCapability(
+                        id,
+                        capability.id.0.clone(),
+                    ));
+                }
             }
             for capability in &profile.capabilities {
                 validate_binding(&id, &capability.binding)?;
@@ -126,15 +160,17 @@ impl ProfileStore {
 
 fn validate_binding(profile_id: &str, binding: &CapabilityBinding) -> Result<(), ProfileError> {
     let actions: Vec<&ActionBinding> = match binding {
+        CapabilityBinding::Scalar { set, .. } => set.iter().collect(),
         CapabilityBinding::PresetGrid {
-            load,
+            select,
             save,
             rename,
             copy,
             delete,
-        } => {
-            vec![load, save, rename, copy, delete]
-        }
+        } => [select, save, rename, copy, delete]
+            .into_iter()
+            .filter_map(|action| action.as_ref())
+            .collect(),
         CapabilityBinding::Transport {
             rec,
             play,
