@@ -150,6 +150,7 @@ impl Client {
             Ok(Ok(ApiResponse::Error {
                 code: ApiErrorCode::VersionMismatch,
                 message,
+                ..
             })) => Err(ClientError::Protocol(message)),
             Ok(Ok(other)) => Err(ClientError::Protocol(format!(
                 "unexpected handshake response: {other:?}"
@@ -168,13 +169,20 @@ impl Client {
                 return Err(ClientError::Api(ApiError {
                     code: ApiErrorCode::Timeout,
                     message: "request timed out".into(),
+                    details: None,
                 }));
             }
         };
         match response {
-            ApiResponse::Error { code, message } => {
-                Err(ClientError::Api(ApiError { code, message }))
-            }
+            ApiResponse::Error {
+                code,
+                message,
+                details,
+            } => Err(ClientError::Api(ApiError {
+                code,
+                message,
+                details,
+            })),
             response => Ok(response),
         }
     }

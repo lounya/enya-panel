@@ -474,6 +474,12 @@ pub async fn run_get(
                 "bank: {} preset: {} name: {}",
                 name.bank, name.preset, name.name,
             ),
+            ApiValue::ResetStatus(status) => println!("reset_status: {status}"),
+            ApiValue::WirelessPair(pair) => println!(
+                "fs_status: {} mic_status: {}",
+                pair.fs_status, pair.mic_status,
+            ),
+            ApiValue::Capability(value) => println!("{value:?}"),
         }
     }
     service.shutdown().await;

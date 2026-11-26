@@ -108,6 +108,12 @@ pub fn render_value(value: &ApiValue, json: bool) -> String {
             "bank: {} preset: {} name: {}",
             name.bank, name.preset, name.name,
         ),
+        ApiValue::ResetStatus(status) => format!("reset_status: {status}"),
+        ApiValue::WirelessPair(pair) => format!(
+            "fs_status: {} mic_status: {}",
+            pair.fs_status, pair.mic_status,
+        ),
+        ApiValue::Capability(value) => format!("{value:?}"),
     }
 }
 
@@ -165,6 +171,7 @@ mod tests {
             id: "mock-nexg-se".into(),
             name: Some("NEXG SE System".into()),
             rssi: Some(-50),
+            supported: true,
         }
     }
 
@@ -228,6 +235,7 @@ mod tests {
             id: "abc".into(),
             name: None,
             rssi: None,
+            supported: false,
         };
         assert_eq!(render_scan(&[device], false), "abc - rssi -");
     }

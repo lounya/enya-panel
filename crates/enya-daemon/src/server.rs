@@ -262,6 +262,7 @@ async fn serve_client(
                 let response = ApiResponse::Error {
                     code: ApiErrorCode::VersionMismatch,
                     message: format!("daemon API version {API_VERSION}, client sent {version}"),
+                    details: None,
                 };
                 let _ = messages
                     .send(ServerMessage::Response {
@@ -293,6 +294,7 @@ async fn serve_client(
             let response = ApiResponse::Error {
                 code: ApiErrorCode::VersionMismatch,
                 message: "the first message must be hello with request id 0".into(),
+                details: None,
             };
             let _ = messages
                 .send(ServerMessage::Response {
@@ -324,6 +326,7 @@ async fn serve_client(
             let response = ApiResponse::Error {
                 code: ApiErrorCode::VersionMismatch,
                 message: "request id 0 is reserved for the handshake".into(),
+                details: None,
             };
             let _ = messages
                 .send(ServerMessage::Response {
@@ -403,6 +406,24 @@ async fn dispatch(service: &Service, request: ApiRequest) -> ApiResponse {
             .get(&path, bank, preset)
             .await
             .map(|value| ApiResponse::Value { value }),
+        ApiRequest::Capabilities => Err(ServiceError::Unsupported(
+            "capabilities are not implemented yet".into(),
+        )),
+        ApiRequest::State => Err(ServiceError::Unsupported(
+            "the state snapshot is not implemented yet".into(),
+        )),
+        ApiRequest::Presets => Err(ServiceError::Unsupported(
+            "the preset cache is not implemented yet".into(),
+        )),
+        ApiRequest::SetCapability { .. } => Err(ServiceError::Unsupported(
+            "set_capability is not implemented yet".into(),
+        )),
+        ApiRequest::PresetSelect { .. } => Err(ServiceError::Unsupported(
+            "preset_select is not implemented yet".into(),
+        )),
+        ApiRequest::PresetRename { .. } => Err(ServiceError::Unsupported(
+            "preset_rename is not implemented yet".into(),
+        )),
         ApiRequest::Disconnect => service.disconnect().await.map(|()| ApiResponse::Ok),
         ApiRequest::Hello { .. } => Err(ServiceError::InvalidArgument(
             "unexpected hello after the handshake".into(),
@@ -416,6 +437,7 @@ async fn dispatch(service: &Service, request: ApiRequest) -> ApiResponse {
         Err(error) => ApiResponse::Error {
             code: error.code(),
             message: error.to_string(),
+            details: error.details(),
         },
     }
 }

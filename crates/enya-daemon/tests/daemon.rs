@@ -6,10 +6,11 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use enya_client::{
-    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, Client, ClientError,
-    ClientMessage, DeviceInfo, DeviceSelector, DeviceSummary, ServerMessage,
+    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, CapabilityValue, Client,
+    ClientError, ClientMessage, DeviceInfo, DeviceSelector, DeviceSummary, ServerMessage,
     connect_or_spawn_with_daemon, lock_path_for, read_message, write_message,
 };
+use enya_core::CapabilityId;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
@@ -596,6 +597,39 @@ async fn shutdown_removes_socket_and_keeps_lock() {
         .await
         .unwrap();
     assert!(status.success(), "the daemon must exit successfully");
+}
+
+#[tokio::test]
+async fn stage_two_requests_are_unsupported_until_the_service_lands() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    let requests = [
+        ApiRequest::Capabilities,
+        ApiRequest::State,
+        ApiRequest::Presets,
+        ApiRequest::SetCapability {
+            id: CapabilityId("mixer.switch".into()),
+            value: CapabilityValue::Boolean(true),
+            allow_destructive: false,
+        },
+        ApiRequest::PresetSelect { bank: 0, preset: 0 },
+        ApiRequest::PresetRename {
+            bank: 0,
+            preset: 0,
+            name: "Clean Tone".into(),
+            allow_destructive: true,
+        },
+    ];
+    for request in requests {
+        match client.call(request.clone()).await {
+            Err(ClientError::Api(error)) => {
+                assert_eq!(error.code, ApiErrorCode::Unsupported, "{request:?}");
+                assert!(error.details.is_none(), "{request:?}");
+            }
+            other => panic!("unexpected result for {request:?}: {other:?}"),
+        }
+    }
 }
 
 #[tokio::test]

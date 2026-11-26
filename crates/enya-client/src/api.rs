@@ -1,13 +1,15 @@
 use enya_core::{
-    DeviceIdentity, Event, GlobalSettings, SoundConsoleState, ToneNameState, ToneSetState,
-    VersionInfo,
+    Capability, CapabilityId, CommandId, DeviceIdentity, DeviceState, Event, GlobalSettings,
+    ProfileId, SafetyLevel, SoundConsoleState, StatePath, ToneNameState, ToneSetState, VersionInfo,
+    WirelessPairState,
 };
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 pub type RequestId = u64;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ApiRequest {
     Hello {
@@ -27,10 +29,28 @@ pub enum ApiRequest {
         bank: Option<u8>,
         preset: Option<u8>,
     },
+    Capabilities,
+    State,
+    Presets,
+    SetCapability {
+        id: CapabilityId,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    },
+    PresetSelect {
+        bank: u8,
+        preset: u8,
+    },
+    PresetRename {
+        bank: u8,
+        preset: u8,
+        name: String,
+        allow_destructive: bool,
+    },
     Shutdown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ApiResponse {
     Hello {
@@ -51,6 +71,18 @@ pub enum ApiResponse {
     Info {
         info: DeviceInfo,
     },
+    Capabilities {
+        profile_id: ProfileId,
+        hardware_verified: bool,
+        capabilities: Vec<CapabilityView>,
+    },
+    State {
+        state: DeviceState,
+        missing: Vec<StateIssue>,
+    },
+    Presets {
+        names: Vec<ToneNameState>,
+    },
     Value {
         value: ApiValue,
     },
@@ -58,10 +90,11 @@ pub enum ApiResponse {
     Error {
         code: ApiErrorCode,
         message: String,
+        details: Option<ApiErrorDetails>,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ApiValue {
     VersionInfo(VersionInfo),
@@ -71,9 +104,69 @@ pub enum ApiValue {
     SoundConsole(SoundConsoleState),
     ToneSet(ToneSetState),
     ToneName(ToneNameState),
+    ResetStatus(u8),
+    WirelessPair(WirelessPairState),
+    Capability(CapabilityValue),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum CapabilityValue {
+    Integer(i64),
+    Boolean(bool),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CapabilityView {
+    pub capability: Capability,
+    pub required_state_paths: Vec<StatePath>,
+    pub actions: CapabilityActions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CapabilityActions {
+    pub set: Option<ActionView>,
+    pub select: Option<ActionView>,
+    pub rename: Option<ActionView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ActionView {
+    pub command: Option<CommandId>,
+    pub effect_verified: bool,
+    pub safety: SafetyLevel,
+    pub required_state_paths: Vec<StatePath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StateIssue {
+    pub paths: Vec<StatePath>,
+    pub reason: StateIssueReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StateIssueReason {
+    Timeout,
+    Decode,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StateSnapshot {
+    pub state: DeviceState,
+    pub missing: Vec<StateIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CapabilitiesInfo {
+    pub profile_id: ProfileId,
+    pub hardware_verified: bool,
+    pub capabilities: Vec<CapabilityView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ApiErrorCode {
     VersionMismatch,
@@ -84,17 +177,38 @@ pub enum ApiErrorCode {
     Transport,
     Timeout,
     Unsupported,
+    ConfirmationRequired,
+    EffectNotApplied,
+    Unavailable,
     Internal,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum ApiErrorDetails {
+    Capability {
+        expected: CapabilityValue,
+        actual: CapabilityValue,
+    },
+    ToneSet {
+        expected: ToneSetState,
+        actual: ToneSetState,
+    },
+    ToneName {
+        expected: ToneNameState,
+        actual: ToneNameState,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error, TS)]
 #[error("{code:?}: {message}")]
 pub struct ApiError {
     pub code: ApiErrorCode,
     pub message: String,
+    pub details: Option<ApiErrorDetails>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum DeviceSelector {
     Auto,
@@ -102,14 +216,16 @@ pub enum DeviceSelector {
     BleName { name: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct DeviceSummary {
     pub id: String,
     pub name: Option<String>,
     pub rssi: Option<i16>,
+    #[serde(default)]
+    pub supported: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct DeviceInfo {
     pub version: VersionInfo,
     pub active_state: Option<u8>,
@@ -117,7 +233,7 @@ pub struct DeviceInfo {
     pub global: GlobalSettings,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ClientMessage {
     Request {
@@ -126,7 +242,7 @@ pub enum ClientMessage {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ServerMessage {
     Response {
@@ -145,8 +261,22 @@ impl ApiValue {
             Event::SoundConsole(value) => Some(Self::SoundConsole(*value)),
             Event::ToneSet(value) => Some(Self::ToneSet(value.clone())),
             Event::ToneName(value) => Some(Self::ToneName(value.clone())),
-            Event::ResetStatus(_) | Event::WirelessPair(_) => None,
+            Event::ResetStatus(value) => Some(Self::ResetStatus(*value)),
+            Event::WirelessPair(value) => Some(Self::WirelessPair(*value)),
             Event::Raw { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_issue_reason_serializes_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&StateIssueReason::Timeout).unwrap(),
+            "\"timeout\""
+        );
     }
 }

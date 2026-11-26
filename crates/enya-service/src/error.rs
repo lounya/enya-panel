@@ -1,5 +1,5 @@
 use enya_ble_api::BleError;
-use enya_client::ApiErrorCode;
+use enya_client::{ApiErrorCode, ApiErrorDetails};
 use enya_core::ProfileError;
 use enya_protocol::{CommandMapError, LinkError, PlanError};
 
@@ -15,6 +15,8 @@ pub enum ServiceError {
     InvalidArgument(String),
     #[error("device not found")]
     DeviceNotFound,
+    #[error("unsupported: {0}")]
+    Unsupported(String),
     #[error("profile error: {0}")]
     Profile(#[from] ProfileError),
     #[error("command map error: {0}")]
@@ -38,15 +40,22 @@ impl ServiceError {
             Self::UnknownPath(_) => ApiErrorCode::UnknownPath,
             Self::MissingArgument(_) | Self::InvalidArgument(_) => ApiErrorCode::InvalidArgument,
             Self::DeviceNotFound => ApiErrorCode::DeviceNotFound,
+            Self::Unsupported(_) => ApiErrorCode::Unsupported,
             Self::Ble(_) => ApiErrorCode::Transport,
             Self::Link(LinkError::ResponseTimeout) => ApiErrorCode::Timeout,
             Self::Link(
-                LinkError::Transport(_) | LinkError::Disconnected | LinkError::NeedsReconnect,
+                LinkError::Transport(_)
+                | LinkError::Disconnected
+                | LinkError::NeedsReconnect
+                | LinkError::Quarantined { .. },
             ) => ApiErrorCode::Transport,
             Self::Link(_) => ApiErrorCode::Internal,
             Self::Plan(PlanError::Link(LinkError::ResponseTimeout)) => ApiErrorCode::Timeout,
             Self::Plan(PlanError::Link(
-                LinkError::Transport(_) | LinkError::Disconnected | LinkError::NeedsReconnect,
+                LinkError::Transport(_)
+                | LinkError::Disconnected
+                | LinkError::NeedsReconnect
+                | LinkError::Quarantined { .. },
             )) => ApiErrorCode::Transport,
             Self::Plan(PlanError::UnsupportedCommand(_)) => ApiErrorCode::Unsupported,
             Self::Plan(_)
@@ -55,5 +64,35 @@ impl ServiceError {
             | Self::Io(_)
             | Self::Internal(_) => ApiErrorCode::Internal,
         }
+    }
+
+    pub fn details(&self) -> Option<ApiErrorDetails> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_maps_to_unsupported() {
+        assert_eq!(
+            ServiceError::Unsupported("no binding".into()).code(),
+            ApiErrorCode::Unsupported
+        );
+    }
+
+    #[test]
+    fn quarantined_maps_to_transport() {
+        let until = tokio::time::Instant::now();
+        assert_eq!(
+            ServiceError::Link(LinkError::Quarantined { until }).code(),
+            ApiErrorCode::Transport
+        );
+        assert_eq!(
+            ServiceError::Plan(PlanError::Link(LinkError::Quarantined { until })).code(),
+            ApiErrorCode::Transport
+        );
     }
 }

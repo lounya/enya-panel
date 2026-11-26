@@ -95,7 +95,7 @@ impl Service {
                     Ok(BleEvent::Scan(ScanEvent::Discovered { id, name, rssi })) => {
                         seen.insert(
                             id.0.clone(),
-                            DeviceSummary { id: id.0, name, rssi },
+                            DeviceSummary { id: id.0, name, rssi, supported: false },
                         );
                     }
                     Ok(BleEvent::Scan(ScanEvent::Updated { id, name, rssi })) => {
@@ -111,7 +111,7 @@ impl Service {
                             None => {
                                 seen.insert(
                                     id.0.clone(),
-                                    DeviceSummary { id: id.0, name, rssi },
+                                    DeviceSummary { id: id.0, name, rssi, supported: false },
                                 );
                             }
                         }

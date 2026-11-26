@@ -140,6 +140,7 @@ mod tests {
             response: ApiResponse::Error {
                 code: ApiErrorCode::Internal,
                 message: "x".repeat(MAX_RECORD_LEN + 1),
+                details: None,
             },
         };
         let error = write_message(&mut a, &message).await.unwrap_err();

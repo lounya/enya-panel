@@ -3,11 +3,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use enya_client::api::ApiErrorDetails;
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, Client, ClientError, ClientMessage,
-    RequestId, ServerMessage, connect_or_spawn_with_daemon, read_message, resolve_daemon_path,
-    write_message,
+    DeviceSummary, RequestId, ServerMessage, connect_or_spawn_with_daemon, read_message,
+    resolve_daemon_path, write_message,
 };
+use enya_core::ToneNameState;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
@@ -252,6 +254,7 @@ async fn api_error_is_client_error() {
             ApiResponse::Error {
                 code: ApiErrorCode::InvalidArgument,
                 message: "bad request".into(),
+                details: None,
             },
         )
         .await;
@@ -391,4 +394,44 @@ fn explicit_daemon_path_wins() {
 #[test]
 fn call_timeout_is_ninety_seconds() {
     assert_eq!(enya_client::CALL_TIMEOUT, Duration::from_secs(90));
+}
+
+#[test]
+fn api_version_is_two() {
+    assert_eq!(API_VERSION, 2);
+}
+
+#[test]
+fn api_error_details_round_trip() {
+    let response = ApiResponse::Error {
+        code: ApiErrorCode::EffectNotApplied,
+        message: "mismatch".into(),
+        details: Some(ApiErrorDetails::ToneName {
+            expected: ToneNameState {
+                bank: 0,
+                preset: 0,
+                name: "A".into(),
+            },
+            actual: ToneNameState {
+                bank: 0,
+                preset: 0,
+                name: "B".into(),
+            },
+        }),
+    };
+    let json = serde_json::to_string(&response).unwrap();
+    let back: ApiResponse = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, response);
+}
+
+#[test]
+fn device_summary_carries_supported() {
+    let summary = DeviceSummary {
+        id: "x".into(),
+        name: Some("NEXG2 System".into()),
+        rssi: Some(-40),
+        supported: true,
+    };
+    let json = serde_json::to_string(&summary).unwrap();
+    assert!(json.contains("\"supported\":true"));
 }

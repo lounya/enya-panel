@@ -3,8 +3,8 @@ use std::process::{Command, Output};
 
 use enya_client::wire::{read_message, write_message};
 use enya_client::{
-    API_VERSION, ApiRequest, ApiResponse, ApiValue, ClientMessage, DeviceInfo, DeviceSummary,
-    ServerMessage,
+    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, ClientMessage, DeviceInfo,
+    DeviceSummary, ServerMessage,
 };
 use enya_core::{DeviceIdentity, GlobalSettings, SoundConsoleState, VersionInfo};
 use tempfile::TempDir;
@@ -24,6 +24,7 @@ fn summary() -> DeviceSummary {
         id: "mock-nexg-se".into(),
         name: Some("NEXG SE System".into()),
         rssi: Some(-50),
+        supported: true,
     }
 }
 
@@ -130,6 +131,16 @@ async fn serve(stream: UnixStream, socket: PathBuf) {
             },
             ApiRequest::Shutdown => ApiResponse::Ok,
             ApiRequest::Disconnect => ApiResponse::Ok,
+            ApiRequest::Capabilities
+            | ApiRequest::State
+            | ApiRequest::Presets
+            | ApiRequest::SetCapability { .. }
+            | ApiRequest::PresetSelect { .. }
+            | ApiRequest::PresetRename { .. } => ApiResponse::Error {
+                code: ApiErrorCode::Unsupported,
+                message: "not implemented yet".into(),
+                details: None,
+            },
         };
         let message = ServerMessage::Response {
             request_id,
