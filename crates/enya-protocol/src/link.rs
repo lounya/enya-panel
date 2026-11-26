@@ -84,6 +84,23 @@ impl LinkHandle {
         response.await.map_err(|_| LinkError::Shutdown)?
     }
 
+    pub async fn write_only(
+        &self,
+        frame: Frame,
+        timeout: Duration,
+    ) -> Result<WriteOutcome, LinkError> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(LinkCommand::WriteOnly {
+                frame,
+                timeout,
+                reply,
+            })
+            .await
+            .map_err(|_| LinkError::Shutdown)?;
+        response.await.map_err(|_| LinkError::Shutdown)?
+    }
+
     pub async fn reconnect(&self) -> Result<(), LinkError> {
         let (reply, response) = oneshot::channel();
         self.tx
@@ -110,6 +127,11 @@ enum LinkCommand {
         timeout: Duration,
         reply: oneshot::Sender<Result<RawFrame, LinkError>>,
     },
+    WriteOnly {
+        frame: Frame,
+        timeout: Duration,
+        reply: oneshot::Sender<Result<WriteOutcome, LinkError>>,
+    },
     Reconnect {
         reply: oneshot::Sender<Result<(), LinkError>>,
     },
@@ -133,11 +155,41 @@ enum WorkerEvent {
     },
 }
 
+enum PendingReply {
+    Response(oneshot::Sender<Result<RawFrame, LinkError>>),
+    WriteOnly(oneshot::Sender<Result<WriteOutcome, LinkError>>),
+}
+
+impl PendingReply {
+    fn fail(self, error: LinkError) {
+        match self {
+            Self::Response(reply) => {
+                let _ = reply.send(Err(error));
+            }
+            Self::WriteOnly(reply) => {
+                let _ = reply.send(Err(error));
+            }
+        }
+    }
+
+    fn respond(self, frame: RawFrame) {
+        if let Self::Response(reply) = self {
+            let _ = reply.send(Ok(frame));
+        }
+    }
+
+    fn complete_write_only(self) {
+        if let Self::WriteOnly(reply) = self {
+            let _ = reply.send(Ok(WriteOutcome::Complete));
+        }
+    }
+}
+
 struct Pending {
     generation: u64,
-    matcher: ResponseMatcher,
-    reply: oneshot::Sender<Result<RawFrame, LinkError>>,
-    deadline: Instant,
+    matcher: Option<ResponseMatcher>,
+    reply: PendingReply,
+    deadline: Option<Instant>,
     chunks: VecDeque<Vec<u8>>,
 }
 
@@ -207,7 +259,7 @@ impl LinkTask {
 
     async fn run(mut self, mut rx: mpsc::Receiver<LinkCommand>) {
         loop {
-            let deadline = self.pending.as_ref().map(|pending| pending.deadline);
+            let deadline = self.pending.as_ref().and_then(|pending| pending.deadline);
             let timeout = async {
                 match deadline {
                     Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -251,43 +303,22 @@ impl LinkTask {
                 timeout,
                 reply,
             } => {
-                if self.dirty {
-                    let _ = reply.send(Err(LinkError::NeedsReconnect));
-                    return false;
-                }
-                if self.pending.is_some() || self.worker_busy || self.worker_gone {
-                    let _ = reply.send(Err(LinkError::Busy));
-                    return false;
-                }
-                if let Some(until) = self.quarantine_until
-                    && Instant::now() < until
-                {
-                    let _ = reply.send(Err(LinkError::Quarantined { until }));
-                    return false;
-                }
-                let bytes = match self.codec.encode(&frame) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        let _ = reply.send(Err(LinkError::Encode(error)));
-                        return false;
-                    }
-                };
-                let chunks = match chunk_frame(&bytes, self.config.chunk_size) {
-                    Ok(chunks) => chunks.into_iter().map(Vec::from).collect(),
-                    Err(error) => {
-                        let _ = reply.send(Err(LinkError::Chunk(error)));
-                        return false;
-                    }
-                };
-                self.generation += 1;
-                self.pending = Some(Pending {
-                    generation: self.generation,
-                    matcher,
-                    reply,
-                    deadline: Instant::now() + timeout,
-                    chunks,
-                });
-                self.send_next_chunk();
+                self.begin_write(
+                    frame,
+                    Some(matcher),
+                    Some(Instant::now() + timeout),
+                    PendingReply::Response(reply),
+                );
+                false
+            }
+            LinkCommand::WriteOnly {
+                frame,
+                timeout: _timeout,
+                reply,
+            } => {
+                // No response deadline: the worker's write timeout is the only
+                // bound, and the caller-supplied timeout is not used.
+                self.begin_write(frame, None, None, PendingReply::WriteOnly(reply));
                 false
             }
             LinkCommand::Reconnect { reply } => {
@@ -320,6 +351,52 @@ impl LinkTask {
                 true
             }
         }
+    }
+
+    fn begin_write(
+        &mut self,
+        frame: Frame,
+        matcher: Option<ResponseMatcher>,
+        deadline: Option<Instant>,
+        reply: PendingReply,
+    ) {
+        if self.dirty {
+            reply.fail(LinkError::NeedsReconnect);
+            return;
+        }
+        if self.pending.is_some() || self.worker_busy || self.worker_gone {
+            reply.fail(LinkError::Busy);
+            return;
+        }
+        if let Some(until) = self.quarantine_until
+            && Instant::now() < until
+        {
+            reply.fail(LinkError::Quarantined { until });
+            return;
+        }
+        let bytes = match self.codec.encode(&frame) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                reply.fail(LinkError::Encode(error));
+                return;
+            }
+        };
+        let chunks = match chunk_frame(&bytes, self.config.chunk_size) {
+            Ok(chunks) => chunks.into_iter().map(Vec::from).collect(),
+            Err(error) => {
+                reply.fail(LinkError::Chunk(error));
+                return;
+            }
+        };
+        self.generation += 1;
+        self.pending = Some(Pending {
+            generation: self.generation,
+            matcher,
+            reply,
+            deadline,
+            chunks,
+        });
+        self.send_next_chunk();
     }
 
     fn send_next_chunk(&mut self) {
@@ -362,8 +439,12 @@ impl LinkTask {
         match result {
             Ok(WriteOutcome::Complete) => {
                 let has_more = !pending.chunks.is_empty();
+                let write_only = pending.matcher.is_none();
                 if has_more {
                     self.send_next_chunk();
+                } else if write_only {
+                    let pending = self.pending.take().expect("checked above");
+                    pending.reply.complete_write_only();
                 }
             }
             Ok(WriteOutcome::Partial { .. }) => {
@@ -389,12 +470,14 @@ impl LinkTask {
                     Ok(frames) => {
                         for frame in frames {
                             let matched = self.pending.as_ref().is_some_and(|pending| {
-                                self.map.correlate(&pending.matcher, &frame)
-                                    == crate::command_map::Correlation::Match
+                                pending.matcher.as_ref().is_some_and(|matcher| {
+                                    self.map.correlate(matcher, &frame)
+                                        == crate::command_map::Correlation::Match
+                                })
                             });
                             if matched {
                                 let pending = self.pending.take().expect("checked above");
-                                let _ = pending.reply.send(Ok(frame));
+                                pending.reply.respond(frame);
                             } else {
                                 let _ = self.events_tx.send(LinkEvent::Frame(frame));
                             }
@@ -415,17 +498,21 @@ impl LinkTask {
     }
 
     fn on_timeout(&mut self) {
-        let Some(pending) = self.pending.take() else {
+        let Some(pending) = self.pending.as_ref() else {
             return;
         };
+        if pending.deadline.is_none() {
+            return;
+        }
+        let pending = self.pending.take().expect("checked above");
         self.codec.reset();
         self.quarantine_until = Some(Instant::now() + self.config.stale_window);
-        let _ = pending.reply.send(Err(LinkError::ResponseTimeout));
+        pending.reply.fail(LinkError::ResponseTimeout);
     }
 
     fn fail_pending(&mut self, error: LinkError) {
         if let Some(pending) = self.pending.take() {
-            let _ = pending.reply.send(Err(error));
+            pending.reply.fail(error);
         }
     }
 
@@ -433,7 +520,7 @@ impl LinkTask {
         if let Some(pending) = self.pending.take() {
             self.codec.reset();
             self.dirty = true;
-            let _ = pending.reply.send(Err(error));
+            pending.reply.fail(error);
         }
     }
 

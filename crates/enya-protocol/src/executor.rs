@@ -10,6 +10,7 @@ use std::time::Duration;
 pub struct ExecutorConfig {
     pub default_timeout: Duration,
     pub retry: RetryPolicy,
+    pub quarantine_limit: u32,
 }
 
 impl Default for ExecutorConfig {
@@ -17,6 +18,7 @@ impl Default for ExecutorConfig {
         Self {
             default_timeout: Duration::from_secs(15),
             retry: RetryPolicy::None,
+            quarantine_limit: 3,
         }
     }
 }
@@ -75,29 +77,38 @@ impl Executor {
             .into_iter()
             .next()
             .ok_or(PlanError::Encode(EncodeError::UnsupportedCommand))?;
-        let matcher = self
-            .map
-            .matcher_for(step.command.id)
-            .ok_or(PlanError::UnsupportedCommand(step.command.id))?;
+        let matcher = self.map.matcher_for(step.command.id);
         let timeout = step.timeout.unwrap_or(self.config.default_timeout);
         let mut retries = 0;
+        let mut quarantined = 0;
         loop {
-            match self
-                .link
-                .write(frame.clone(), matcher.clone(), timeout)
-                .await
-            {
-                Ok(raw) => {
+            let result = match &matcher {
+                Some(matcher) => self
+                    .link
+                    .write(frame.clone(), matcher.clone(), timeout)
+                    .await
+                    .map(Some),
+                None => self
+                    .link
+                    .write_only(frame.clone(), timeout)
+                    .await
+                    .map(|_| None),
+            };
+            match result {
+                Ok(Some(raw)) => {
                     events.extend(self.map.decode(step.command.id, &raw)?);
                     return Ok(());
                 }
+                Ok(None) => return Ok(()),
                 Err(LinkError::Quarantined { until }) => {
+                    if quarantined >= self.config.quarantine_limit {
+                        return Err(PlanError::Link(LinkError::Quarantined { until }));
+                    }
+                    quarantined += 1;
                     tokio::time::sleep_until(until).await;
-                    continue;
                 }
                 Err(LinkError::ResponseTimeout) if retries < self.config.retry.retries() => {
                     retries += 1;
-                    continue;
                 }
                 Err(error) => return Err(PlanError::Link(error)),
             }

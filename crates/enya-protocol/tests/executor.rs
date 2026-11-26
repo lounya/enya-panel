@@ -92,6 +92,21 @@ fields = [{ name = "active_state", offset = 0, len = 1, encoding = "u8" }]
 [commands.fixture]
 request = "01"
 response = "01"
+
+[[commands]]
+id = "set_tone_mode"
+request_opcode = 0x0023
+response_opcode = 0
+request = [0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+
+[commands.request_layout]
+params = [{ name = "mode", offset = 0, len = 1 }]
+
+[commands.response]
+kind = "none"
 "#;
 
 fn test_map() -> Arc<Nexg2CommandMap> {
@@ -169,6 +184,7 @@ async fn plan_succeeds_on_matching_response() {
         ExecutorConfig {
             default_timeout: Duration::from_millis(50),
             retry: RetryPolicy::None,
+            quarantine_limit: 3,
         },
     );
     let plan = CommandPlan {
@@ -446,6 +462,7 @@ async fn destructive_step_requires_permission() {
         ExecutorConfig {
             default_timeout: Duration::from_millis(50),
             retry: RetryPolicy::None,
+            quarantine_limit: 3,
         },
     );
     let plan = CommandPlan {
@@ -481,6 +498,7 @@ async fn retry_waits_out_quarantine_and_sends_two_writes() {
         ExecutorConfig {
             default_timeout: Duration::from_millis(50),
             retry: RetryPolicy::Retries(1),
+            quarantine_limit: 3,
         },
     );
     let plan = CommandPlan {
@@ -497,7 +515,12 @@ async fn retry_waits_out_quarantine_and_sends_two_writes() {
         }
         tokio::task::yield_now().await;
     }
-    transport.respond_to_next_write(response_frame(0x2020, vec![1, 2, 1, 244]));
+    transport.respond_to_next_write(response_frame(
+        0x2020,
+        vec![
+            1, 2, 1, 244, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30,
+        ],
+    ));
     let outcome = execute.await.unwrap().unwrap();
     assert_eq!(transport.writes().len(), 2);
     assert_eq!(
@@ -507,7 +530,15 @@ async fn retry_waits_out_quarantine_and_sends_two_writes() {
                 switch: 1,
                 kind: 2,
                 gt_in: 500,
-                channels: None,
+                channels: Some(MixerChannels {
+                    line_out: 50,
+                    line_in: 60,
+                    otg: 70,
+                    mic: 80,
+                    hp: 90,
+                    bt: 40,
+                    gt: 30,
+                }),
             })]
         }
     );
@@ -524,6 +555,7 @@ async fn non_idempotent_command_rejects_retry() {
         ExecutorConfig {
             default_timeout: Duration::from_millis(50),
             retry: RetryPolicy::Retries(1),
+            quarantine_limit: 3,
         },
     );
     let plan = CommandPlan {
@@ -552,6 +584,71 @@ async fn empty_plan_is_rejected() {
     let executor = Executor::new(link, map, ExecutorConfig::default());
     let error = executor.execute(&CommandPlan::default()).await.unwrap_err();
     assert!(matches!(error, PlanError::EmptyPlan));
+}
+
+#[tokio::test(start_paused = true)]
+async fn write_only_step_completes_without_a_response() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let executor = Executor::new(link, map, ExecutorConfig::default());
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: Command {
+                id: CommandId::SetToneMode,
+                params: CommandParams::ToneMode { mode: 5 },
+            },
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    assert_eq!(
+        executor.execute(&plan).await.unwrap(),
+        PlanOutcome::Completed { events: vec![] }
+    );
+    assert_eq!(transport.writes().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quarantine_limit_returns_a_link_error() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    // force the first write to time out so the link quarantines the next one
+    transport.push_notification(vec![0xAA, 0x55, 0x00]);
+    let frame = Frame {
+        opcode: 0x1004,
+        payload: vec![],
+    };
+    let matcher = ResponseMatcher::Opcode(0x2004);
+    assert!(matches!(
+        link.write(frame.clone(), matcher.clone(), Duration::from_millis(50))
+            .await,
+        Err(LinkError::ResponseTimeout)
+    ));
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+            quarantine_limit: 0,
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: Command {
+                id: CommandId::GetActiveState,
+                params: CommandParams::None,
+            },
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    assert!(matches!(
+        executor.execute(&plan).await,
+        Err(PlanError::Link(LinkError::Quarantined { .. }))
+    ));
 }
 
 #[tokio::test(start_paused = true)]
