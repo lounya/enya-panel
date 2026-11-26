@@ -5,8 +5,8 @@ use crate::command_map::{
 use crate::frame::{DecodeError, EncodeError, Frame, RawFrame};
 use crate::plan::ResponseMatcher;
 use enya_core::{
-    Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, SoundConsoleState,
-    ToneNameState, ToneSetState, VersionInfo,
+    Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, MixerChannels,
+    SoundConsoleState, ToneNameState, ToneSetState, VersionInfo, WirelessPairState,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -30,7 +30,12 @@ impl Nexg2CommandMap {
         for spec in file.commands {
             // get_version is the only command with request opcode 0x0000 (T4/Q.java:88)
             let zero_request = spec.request_opcode == 0 && spec.id != CommandId::GetVersion;
-            if zero_request || spec.response_opcode == 0 {
+            // A zero response opcode means the firmware stays silent: allowed only
+            // for the write-only tone mode and a mixer write that the prologue
+            // records as silent.
+            let zero_response = spec.response_opcode == 0
+                && !matches!(spec.id, CommandId::SetToneMode | CommandId::SetSoundConsole);
+            if zero_request || zero_response {
                 return Err(CommandMapError::ZeroOpcode(spec.id));
             }
             let fixture = match (&spec.fixture, spec.verified) {
@@ -87,6 +92,8 @@ impl Nexg2CommandMap {
                 | CommandId::GetSoundConsole
                 | CommandId::GetToneSet
                 | CommandId::GetToneName
+                | CommandId::GetResetStatus
+                | CommandId::GetWirelessPair
         )
     }
 
@@ -119,11 +126,19 @@ impl Nexg2CommandMap {
                 switch,
                 kind,
                 gt_in,
-                ..
+                channels,
             } => {
                 write_param(&mut payload, spec, "switch", &[*switch])?;
                 write_param(&mut payload, spec, "kind", &[*kind])?;
                 write_param(&mut payload, spec, "gt_in", &gt_in.to_be_bytes())?;
+                match channels {
+                    Some(channels) => {
+                        write_channels(&mut payload, spec, channels)?;
+                    }
+                    // The short 4-byte write table carries no channel slots.
+                    None if has_channel_slots(spec) => return Err(EncodeError::ParamsMismatch),
+                    None => {}
+                }
             }
             CommandParams::ToneSet { bank, presets } => {
                 write_param(&mut payload, spec, "bank", &[*bank])?;
@@ -158,7 +173,13 @@ impl Nexg2CommandMap {
         if frame.opcode != spec.response_opcode {
             return Err(DecodeError::Malformed);
         }
-        let fields = decode_fields(&spec.response, &frame.payload)?;
+        let fields = if spec.event == EventMapping::SoundConsole {
+            // The mixer has a custom length-driven decoder; a 4-byte response
+            // must not be parsed through an 18-byte field list.
+            Vec::new()
+        } else {
+            decode_fields(&spec.response, &frame.payload)?
+        };
         match spec.event {
             EventMapping::VersionInfo => Ok(vec![Event::VersionInfo(VersionInfo {
                 device_name: text_field(&fields, "device_name")?,
@@ -182,12 +203,7 @@ impl Nexg2CommandMap {
                 tuner_sound: u8_field(&fields, "tuner_sound")?,
                 battery: u8_field(&fields, "battery")?,
             })]),
-            EventMapping::SoundConsole => Ok(vec![Event::SoundConsole(SoundConsoleState {
-                switch: u8_field(&fields, "switch")?,
-                kind: u8_field(&fields, "kind")?,
-                gt_in: u16_field(&fields, "gt_in")?,
-                channels: None,
-            })]),
+            EventMapping::SoundConsole => decode_sound_console(&frame.payload),
             EventMapping::ToneSet => Ok(vec![Event::ToneSet(ToneSetState {
                 bank: u8_field(&fields, "bank")?,
                 presets: [
@@ -202,9 +218,41 @@ impl Nexg2CommandMap {
                 preset: u8_field(&fields, "preset")?,
                 name: text_field(&fields, "name")?,
             })]),
+            EventMapping::ResetStatus => Ok(vec![Event::ResetStatus(u8_field(&fields, "status")?)]),
+            EventMapping::WirelessPair => Ok(vec![Event::WirelessPair(WirelessPairState {
+                fs_status: u8_field(&fields, "fs_status")?,
+                mic_status: u8_field(&fields, "mic_status")?,
+            })]),
             EventMapping::None => Ok(Vec::new()),
         }
     }
+}
+
+fn decode_sound_console(payload: &[u8]) -> Result<Vec<Event>, DecodeError> {
+    let head = payload.get(..4).ok_or(DecodeError::Malformed)?;
+    let channels = match payload.len() {
+        4 => None,
+        18 => {
+            let channel =
+                |offset: usize| u16::from_be_bytes([payload[offset], payload[offset + 1]]);
+            Some(MixerChannels {
+                line_out: channel(4),
+                line_in: channel(6),
+                otg: channel(8),
+                mic: channel(10),
+                hp: channel(12),
+                bt: channel(14),
+                gt: channel(16),
+            })
+        }
+        _ => return Err(DecodeError::Malformed),
+    };
+    Ok(vec![Event::SoundConsole(SoundConsoleState {
+        switch: head[0],
+        kind: head[1],
+        gt_in: u16::from_be_bytes([head[2], head[3]]),
+        channels,
+    })])
 }
 
 impl CommandMap for Nexg2CommandMap {
@@ -231,9 +279,9 @@ impl CommandMap for Nexg2CommandMap {
     }
 
     fn matcher_for(&self, id: CommandId) -> Option<ResponseMatcher> {
-        self.specs
-            .get(&id)
-            .map(|spec| ResponseMatcher::Opcode(spec.response_opcode))
+        self.specs.get(&id).and_then(|spec| {
+            (spec.response_opcode != 0).then_some(ResponseMatcher::Opcode(spec.response_opcode))
+        })
     }
 }
 
@@ -253,6 +301,32 @@ fn write_param(
         return Err(EncodeError::ParamsMismatch);
     }
     payload[slot.offset..slot.offset + slot.len].copy_from_slice(value);
+    Ok(())
+}
+
+fn has_channel_slots(spec: &CommandSpec) -> bool {
+    spec.request_layout
+        .params
+        .iter()
+        .any(|slot| slot.name == "line_out")
+}
+
+fn write_channels(
+    payload: &mut [u8],
+    spec: &CommandSpec,
+    channels: &MixerChannels,
+) -> Result<(), EncodeError> {
+    for (name, value) in [
+        ("line_out", channels.line_out),
+        ("line_in", channels.line_in),
+        ("otg", channels.otg),
+        ("mic", channels.mic),
+        ("hp", channels.hp),
+        ("bt", channels.bt),
+        ("gt", channels.gt),
+    ] {
+        write_param(payload, spec, name, &value.to_be_bytes())?;
+    }
     Ok(())
 }
 
@@ -310,13 +384,6 @@ fn field<'a>(
 fn u8_field(fields: &[(String, FieldValue)], name: &str) -> Result<u8, DecodeError> {
     match field(fields, name)? {
         FieldValue::U8(value) => Ok(*value),
-        _ => Err(DecodeError::Malformed),
-    }
-}
-
-fn u16_field(fields: &[(String, FieldValue)], name: &str) -> Result<u16, DecodeError> {
-    match field(fields, name)? {
-        FieldValue::U16(value) => Ok(*value),
         _ => Err(DecodeError::Malformed),
     }
 }

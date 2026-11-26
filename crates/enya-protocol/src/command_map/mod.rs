@@ -1,7 +1,7 @@
 use crate::frame::{DecodeError, EncodeError, Frame, RawFrame};
 use crate::plan::ResponseMatcher;
 use enya_core::{Command, CommandId, Event, SafetyLevel};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub mod nexg2;
 
@@ -24,7 +24,34 @@ pub enum EventMapping {
     SoundConsole,
     ToneSet,
     ToneName,
+    ResetStatus,
+    WirelessPair,
     None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchPolicy {
+    #[default]
+    Preserve,
+    ForceOn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ToneMode {
+    None,
+    Single {
+        mode: u8,
+    },
+    PerBank {
+        modes: [u8; 4],
+    },
+    Partial {
+        modes: [i16; 4],
+    },
+    #[default]
+    Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -61,6 +88,7 @@ pub struct RequestLayout {
 pub enum ResponseSpec {
     Ack,
     Fields { fields: Vec<FieldSpec> },
+    None,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -89,6 +117,14 @@ pub struct CommandSpec {
     pub idempotent: bool,
     #[serde(default)]
     pub verified: bool,
+    #[serde(default)]
+    pub effect_verified: bool,
+    #[serde(default)]
+    pub switch_policy: SwitchPolicy,
+    #[serde(default)]
+    pub tone_mode: ToneMode,
+    #[serde(default)]
+    pub mode_settle_ms: u64,
     #[serde(default)]
     pub fixture: Option<FixtureToml>,
 }

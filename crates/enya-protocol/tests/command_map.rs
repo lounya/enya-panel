@@ -1,6 +1,6 @@
 use enya_core::{
-    Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, SoundConsoleState,
-    ToneNameState, ToneSetState, VersionInfo,
+    Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, MixerChannels,
+    SoundConsoleState, ToneNameState, ToneSetState, VersionInfo, WirelessPairState,
 };
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::command_map::{CommandMap, CommandMapError, Correlation};
@@ -38,6 +38,8 @@ fn loads_all_read_specs_with_exact_opcodes() {
         (CommandId::GetSoundConsole, 0x1020, 0x2020),
         (CommandId::GetToneSet, 0x1031, 0x2031),
         (CommandId::GetToneName, 0x1032, 0x2032),
+        (CommandId::GetResetStatus, 0x1029, 0x2029),
+        (CommandId::GetWirelessPair, 0x1024, 0x2024),
     ];
     for (id, request_opcode, response_opcode) in expected {
         let spec = map
@@ -51,6 +53,30 @@ fn loads_all_read_specs_with_exact_opcodes() {
             spec.response_opcode, response_opcode,
             "response opcode for {id:?}"
         );
+    }
+
+    for id in [
+        CommandId::GetVersion,
+        CommandId::GetToneSet,
+        CommandId::GetToneName,
+    ] {
+        let spec = map.spec(id).unwrap();
+        assert!(spec.verified, "read spec for {id:?} has evidence");
+        assert!(
+            map.fixture(id).is_some(),
+            "verified spec for {id:?} has a fixture"
+        );
+    }
+
+    for id in [
+        CommandId::GetActiveState,
+        CommandId::GetDeviceId,
+        CommandId::GetGlobalSettings,
+        CommandId::GetSoundConsole,
+        CommandId::GetResetStatus,
+        CommandId::GetWirelessPair,
+    ] {
+        let spec = map.spec(id).unwrap();
         assert!(
             !spec.verified,
             "read spec for {id:?} is not capture-verified yet"
@@ -163,6 +189,105 @@ fn decodes_sound_console() {
 }
 
 #[test]
+fn decodes_short_sound_console() {
+    let events = map()
+        .decode(CommandId::GetSoundConsole, &raw(0x2020, vec![1, 2, 0, 3]))
+        .unwrap();
+    assert_eq!(
+        events,
+        vec![Event::SoundConsole(SoundConsoleState {
+            switch: 1,
+            kind: 2,
+            gt_in: 3,
+            channels: None,
+        })]
+    );
+}
+
+#[test]
+fn decodes_full_sound_console() {
+    let payload = vec![1, 2, 0, 3, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30];
+    let events = map()
+        .decode(CommandId::GetSoundConsole, &raw(0x2020, payload))
+        .unwrap();
+    assert_eq!(
+        events,
+        vec![Event::SoundConsole(SoundConsoleState {
+            switch: 1,
+            kind: 2,
+            gt_in: 3,
+            channels: Some(MixerChannels {
+                line_out: 50,
+                line_in: 60,
+                otg: 70,
+                mic: 80,
+                hp: 90,
+                bt: 40,
+                gt: 30,
+            }),
+        })]
+    );
+}
+
+#[test]
+fn rejects_malformed_sound_console_lengths() {
+    for payload in [vec![1, 2, 0], vec![1, 2, 0, 3, 0], vec![0; 19]] {
+        assert!(
+            map()
+                .decode(CommandId::GetSoundConsole, &raw(0x2020, payload))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn encodes_full_sound_console() {
+    let frames = map()
+        .encode(&Command {
+            id: CommandId::SetSoundConsole,
+            params: CommandParams::SoundConsole {
+                switch: 1,
+                kind: 0,
+                gt_in: 0,
+                channels: Some(MixerChannels {
+                    line_out: 50,
+                    line_in: 60,
+                    otg: 70,
+                    mic: 80,
+                    hp: 90,
+                    bt: 40,
+                    gt: 30,
+                }),
+            },
+        })
+        .unwrap();
+    assert_eq!(frames[0].opcode, 0x0020);
+    assert_eq!(
+        frames[0].payload,
+        vec![1, 0, 0, 0, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30]
+    );
+}
+
+#[test]
+fn decodes_reset_status_and_wireless_pair() {
+    assert_eq!(
+        map()
+            .decode(CommandId::GetResetStatus, &raw(0x2029, vec![1]))
+            .unwrap(),
+        vec![Event::ResetStatus(1)]
+    );
+    assert_eq!(
+        map()
+            .decode(CommandId::GetWirelessPair, &raw(0x2024, vec![2, 0]))
+            .unwrap(),
+        vec![Event::WirelessPair(WirelessPairState {
+            fs_status: 2,
+            mic_status: 0,
+        })]
+    );
+}
+
+#[test]
 fn decodes_tone_set() {
     let map = map();
     let events = map
@@ -249,13 +374,106 @@ fn encodes_tone_name_write() {
 }
 
 #[test]
+fn encodes_tone_mode_from_a_synthetic_write_table() {
+    let table = r#"
+[[commands]]
+id = "set_tone_mode"
+request_opcode = 0x0023
+response_opcode = 0
+request = [0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+
+[commands.request_layout]
+params = [{ name = "mode", offset = 0, len = 1 }]
+
+[commands.response]
+kind = "none"
+"#;
+    let map = Nexg2CommandMap::from_toml(table).unwrap();
+    let frames = map
+        .encode(&Command {
+            id: CommandId::SetToneMode,
+            params: CommandParams::ToneMode { mode: 5 },
+        })
+        .unwrap();
+    assert_eq!(frames[0].opcode, 0x0023);
+    assert_eq!(frames[0].payload, vec![5, 0]);
+    assert_eq!(map.matcher_for(CommandId::SetToneMode), None);
+}
+
+#[test]
+fn rejects_zero_response_opcode_for_read_commands() {
+    let table = r#"
+[[commands]]
+id = "set_tone_mode"
+request_opcode = 0x0023
+response_opcode = 0
+request = [0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+
+[commands.request_layout]
+params = [{ name = "mode", offset = 0, len = 1 }]
+
+[commands.response]
+kind = "none"
+"#;
+    assert!(Nexg2CommandMap::from_toml(table).is_ok());
+    assert!(matches!(
+        Nexg2CommandMap::from_toml(&table.replace("set_tone_mode", "get_active_state")),
+        Err(CommandMapError::ZeroOpcode(CommandId::GetActiveState))
+    ));
+
+    let silent_mixer = r#"
+[[commands]]
+id = "set_sound_console"
+request_opcode = 0x0020
+response_opcode = 0
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "gt_in", offset = 2, len = 2 },
+  { name = "line_out", offset = 4, len = 2 },
+  { name = "line_in", offset = 6, len = 2 },
+  { name = "otg", offset = 8, len = 2 },
+  { name = "mic", offset = 10, len = 2 },
+  { name = "hp", offset = 12, len = 2 },
+  { name = "bt", offset = 14, len = 2 },
+  { name = "gt", offset = 16, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+"#;
+    let silent_map = Nexg2CommandMap::from_toml(silent_mixer).unwrap();
+    assert_eq!(silent_map.matcher_for(CommandId::SetSoundConsole), None);
+}
+
+#[test]
+fn set_active_state_effect_verified_but_frame_unverified() {
+    let map = map();
+    let spec = map.spec(CommandId::SetActiveState).unwrap();
+    assert!(spec.effect_verified);
+    assert!(!spec.verified);
+}
+
+#[test]
 fn synthetic_write_table_encodes_and_matches_fixture() {
     let table = r#"
 [[commands]]
 id = "set_sound_console"
 request_opcode = 0x0019
 response_opcode = 0x2020
-request = [0, 0, 0, 0]
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 verified = true
 safety = "state_changing"
 idempotent = true
@@ -266,6 +484,13 @@ params = [
   { name = "switch", offset = 0, len = 1 },
   { name = "kind", offset = 1, len = 1 },
   { name = "gt_in", offset = 2, len = 2 },
+  { name = "line_out", offset = 4, len = 2 },
+  { name = "line_in", offset = 6, len = 2 },
+  { name = "otg", offset = 8, len = 2 },
+  { name = "mic", offset = 10, len = 2 },
+  { name = "hp", offset = 12, len = 2 },
+  { name = "bt", offset = 14, len = 2 },
+  { name = "gt", offset = 16, len = 2 },
 ]
 
 [commands.response]
@@ -277,7 +502,7 @@ fields = [
 ]
 
 [commands.fixture]
-request = "010201F4"
+request = "010200000032003C00460050005A0028001E"
 response = "010201F4"
 "#;
     let map = Nexg2CommandMap::from_toml(table).unwrap();
@@ -286,12 +511,23 @@ response = "010201F4"
         params: CommandParams::SoundConsole {
             switch: 1,
             kind: 2,
-            gt_in: 500,
-            channels: None,
+            gt_in: 0,
+            channels: Some(MixerChannels {
+                line_out: 50,
+                line_in: 60,
+                otg: 70,
+                mic: 80,
+                hp: 90,
+                bt: 40,
+                gt: 30,
+            }),
         },
     };
     let frames = map.encode(&command).unwrap();
-    assert_eq!(frames[0].payload, vec![1, 2, 0x01, 0xF4]);
+    assert_eq!(
+        frames[0].payload,
+        vec![1, 2, 0, 0, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30]
+    );
     assert_eq!(
         frames[0].payload,
         map.fixture(CommandId::SetSoundConsole).unwrap().request
