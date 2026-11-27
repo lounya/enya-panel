@@ -82,20 +82,20 @@
           {m.nav_device()}
         </button>
         <button
+          class:active={screen === "presets"}
+          disabled={!store.connected}
+          onclick={() => (screen = "presets")}
+        >
+          <Music size={16} />
+          {m.nav_presets()}
+        </button>
+        <button
           class:active={screen === "tone"}
           disabled={!store.connected}
           onclick={() => (screen = "tone")}
         >
           <Waves size={16} />
           {m.nav_tone()}
-        </button>
-        <button
-          class:active={screen === "tools"}
-          disabled={!store.connected}
-          onclick={() => (screen = "tools")}
-        >
-          <Wrench size={16} />
-          {m.nav_tools()}
         </button>
         <button
           class:active={screen === "mixer"}
@@ -106,12 +106,12 @@
           {m.nav_mixer()}
         </button>
         <button
-          class:active={screen === "presets"}
+          class:active={screen === "tools"}
           disabled={!store.connected}
-          onclick={() => (screen = "presets")}
+          onclick={() => (screen = "tools")}
         >
-          <Music size={16} />
-          {m.nav_presets()}
+          <Wrench size={16} />
+          {m.nav_tools()}
         </button>
         <button
           class:active={screen === "settings"}
