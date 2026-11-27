@@ -1314,6 +1314,55 @@ fn encodes_reverb_in_wire_order() {
 }
 
 #[test]
+fn global_write_keeps_battery_byte_zero() {
+    let frame = encode(
+        CommandId::SetGlobalSettings,
+        CommandParams::GlobalSettings {
+            master_volume: 8,
+            screen_light: 60,
+            auto_close_time: 30,
+            language: 0,
+            tuner_sound: 1,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0021);
+    assert_eq!(frame.payload, vec![8, 60, 30, 0, 1, 0]);
+}
+
+#[test]
+fn tools_write_uses_wire_bpm_and_zero_board_key() {
+    let frame = encode(
+        CommandId::SetTools,
+        CommandParams::Tools {
+            drum_follow: 1,
+            drum_switch: 1,
+            drum_style: 0,
+            bpm: 80,
+            loop_volume: 12,
+            drum_volume: 14,
+            board_key: 0,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0028);
+    assert_eq!(frame.payload, vec![1, 1, 0, 80, 12, 14, 0]);
+}
+
+#[test]
+fn lamp_write_is_four_bytes() {
+    let frame = encode(
+        CommandId::SetLamp,
+        CommandParams::Lamp {
+            mode: 1,
+            red: 2,
+            green: 3,
+            blue: 4,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0022);
+    assert_eq!(frame.payload, vec![1, 2, 3, 4]);
+}
+
+#[test]
 fn set_dist_matches_its_proof_fixture() {
     let map = map();
     let spec = map.spec(CommandId::SetDist).unwrap();
@@ -1350,6 +1399,9 @@ fn other_stage3_writes_wait_for_their_proofs() {
         CommandId::SetDelay,
         CommandId::SetReverb,
         CommandId::SetCloneEq,
+        CommandId::SetGlobalSettings,
+        CommandId::SetLamp,
+        CommandId::SetTools,
     ] {
         let spec = map
             .spec(id)

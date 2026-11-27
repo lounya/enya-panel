@@ -11,8 +11,9 @@ use enya_client::{
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams, CompState,
     DelayState, DeviceProfile, DeviceState, DistState, DryState, EnyaGuitarDeviceEnum, EqState,
-    Event, FxState, OctaveState, ProfileStore, ReverbState, SafetyLevel, SoundConsoleModeState,
-    SoundConsoleState, StatePath, ToneNameState, ToneSetState, ToneState, state_paths_for,
+    Event, FxState, GlobalSettings, LampState, OctaveState, ProfileStore, ReverbState, SafetyLevel,
+    SoundConsoleModeState, SoundConsoleState, StatePath, ToneNameState, ToneSetState, ToneState,
+    ToolsState, state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -902,6 +903,22 @@ impl Service {
             CommandId::SetReverb => {
                 Self::set_reverb(state, &session.executor, &param.0, value, allow_destructive).await
             }
+            CommandId::SetGlobalSettings => {
+                Self::set_global_settings(
+                    state,
+                    &session.executor,
+                    &param.0,
+                    value,
+                    allow_destructive,
+                )
+                .await
+            }
+            CommandId::SetLamp => {
+                Self::set_lamp(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetTools => {
+                Self::set_tools(state, &session.executor, &param.0, value, allow_destructive).await
+            }
             _ => Err(ServiceError::Unavailable(format!(
                 "unsupported set command: {command:?}"
             ))),
@@ -1067,6 +1084,51 @@ impl Service {
                 _ => None,
             })
             .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))
+    }
+
+    async fn read_global_settings(executor: &Executor) -> Result<GlobalSettings, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetGlobalSettings,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::GlobalSettings(settings) => Some(settings.clone()),
+                _ => None,
+            })
+            .ok_or_else(state_missing)
+    }
+
+    async fn read_lamp(executor: &Executor) -> Result<LampState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetLamp,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::Lamp(lamp) => Some(*lamp),
+                _ => None,
+            })
+            .ok_or_else(state_missing)
+    }
+
+    async fn read_tools(executor: &Executor) -> Result<ToolsState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetTools,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::Tools(tools) => Some(*tools),
+                _ => None,
+            })
+            .ok_or_else(state_missing)
     }
 
     async fn read_tone_block(
@@ -1426,6 +1488,203 @@ impl Service {
             allow_destructive,
         )
         .await
+    }
+
+    async fn set_global_settings(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        if state.global.is_none() {
+            match Self::read_global_settings(executor).await {
+                Ok(global) => state.global = Some(global),
+                Err(_) => {
+                    state.global = None;
+                    return Err(state_missing());
+                }
+            }
+        }
+        let current = state.global.clone().ok_or_else(state_missing)?;
+        let params = global_params(current, param, &value)?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetGlobalSettings,
+                    params,
+                },
+                timeout: None,
+            }],
+            allow_destructive,
+        };
+        if let Err(error) = Self::execute_write(executor, &plan).await {
+            state.global = None;
+            return Err(error);
+        }
+        let first = match Self::read_global_settings(executor).await {
+            Ok(global) => global,
+            Err(error) => {
+                state.global = None;
+                return Err(read_back_error(error));
+            }
+        };
+        let second = match Self::read_global_settings(executor).await {
+            Ok(global) => global,
+            Err(error) => {
+                state.global = None;
+                return Err(read_back_error(error));
+            }
+        };
+        if first != second {
+            state.global = None;
+            return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
+        }
+        let actual = global_field(&first, param);
+        // The read-back carries the real battery byte, the write leaves it zero.
+        state.global = Some(first);
+        let actual = actual?;
+        if actual != value {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::Capability {
+                    expected: value,
+                    actual,
+                },
+            });
+        }
+        Ok(actual)
+    }
+
+    async fn set_lamp(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        if state.lamp.is_none() {
+            match Self::read_lamp(executor).await {
+                Ok(lamp) => state.lamp = Some(lamp),
+                Err(_) => {
+                    state.lamp = None;
+                    return Err(state_missing());
+                }
+            }
+        }
+        let current = state.lamp.ok_or_else(state_missing)?;
+        let params = lamp_params(current, param, &value)?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetLamp,
+                    params,
+                },
+                timeout: None,
+            }],
+            allow_destructive,
+        };
+        if let Err(error) = Self::execute_write(executor, &plan).await {
+            state.lamp = None;
+            return Err(error);
+        }
+        let first = match Self::read_lamp(executor).await {
+            Ok(lamp) => lamp,
+            Err(error) => {
+                state.lamp = None;
+                return Err(read_back_error(error));
+            }
+        };
+        let second = match Self::read_lamp(executor).await {
+            Ok(lamp) => lamp,
+            Err(error) => {
+                state.lamp = None;
+                return Err(read_back_error(error));
+            }
+        };
+        if first != second {
+            state.lamp = None;
+            return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
+        }
+        let actual = lamp_field(&first, param);
+        state.lamp = Some(first);
+        let actual = actual?;
+        if actual != value {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::Capability {
+                    expected: value,
+                    actual,
+                },
+            });
+        }
+        Ok(actual)
+    }
+
+    async fn set_tools(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        if state.tools.is_none() {
+            match Self::read_tools(executor).await {
+                Ok(tools) => state.tools = Some(tools),
+                Err(_) => {
+                    state.tools = None;
+                    return Err(state_missing());
+                }
+            }
+        }
+        let current = state.tools.ok_or_else(state_missing)?;
+        let params = tools_params(current, param, &value)?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetTools,
+                    params,
+                },
+                timeout: None,
+            }],
+            allow_destructive,
+        };
+        if let Err(error) = Self::execute_write(executor, &plan).await {
+            state.tools = None;
+            return Err(error);
+        }
+        let first = match Self::read_tools(executor).await {
+            Ok(tools) => tools,
+            Err(error) => {
+                state.tools = None;
+                return Err(read_back_error(error));
+            }
+        };
+        let second = match Self::read_tools(executor).await {
+            Ok(tools) => tools,
+            Err(error) => {
+                state.tools = None;
+                return Err(read_back_error(error));
+            }
+        };
+        if first != second {
+            state.tools = None;
+            return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
+        }
+        let actual = tools_field(&first, param);
+        // bpm stays the wire value, the UI adds the 40 offset.
+        state.tools = Some(first);
+        let actual = actual?;
+        if actual != value {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::Capability {
+                    expected: value,
+                    actual,
+                },
+            });
+        }
+        Ok(actual)
     }
 
     pub async fn shutdown(&self) {
@@ -1795,6 +2054,46 @@ fn reverb_field(reverb: &ReverbState, param: &str) -> Result<CapabilityValue, Se
     Ok(value)
 }
 
+fn global_field(global: &GlobalSettings, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "master_volume" => CapabilityValue::Integer(i64::from(global.master_volume)),
+        "screen_light" => CapabilityValue::Integer(i64::from(global.screen_light)),
+        "auto_close_time" => CapabilityValue::Integer(i64::from(global.auto_close_time)),
+        "language" => CapabilityValue::Text(global.language.to_string()),
+        "tuner_sound" => CapabilityValue::Text(global.tuner_sound.to_string()),
+        other => return Err(unknown_setting_field(other)),
+    };
+    Ok(value)
+}
+
+fn lamp_field(lamp: &LampState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "mode" => CapabilityValue::Text(lamp.mode.to_string()),
+        "red" => CapabilityValue::Integer(i64::from(lamp.red)),
+        "green" => CapabilityValue::Integer(i64::from(lamp.green)),
+        "blue" => CapabilityValue::Integer(i64::from(lamp.blue)),
+        other => return Err(unknown_setting_field(other)),
+    };
+    Ok(value)
+}
+
+fn tools_field(tools: &ToolsState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "drum_follow" => CapabilityValue::Boolean(tools.drum_follow != 0),
+        "drum_switch" => CapabilityValue::Boolean(tools.drum_switch != 0),
+        "drum_style" => CapabilityValue::Text(tools.drum_style.to_string()),
+        "bpm" => CapabilityValue::Integer(i64::from(tools.bpm)),
+        "loop_volume" => CapabilityValue::Integer(i64::from(tools.loop_volume)),
+        "drum_volume" => CapabilityValue::Integer(i64::from(tools.drum_volume)),
+        other => return Err(unknown_setting_field(other)),
+    };
+    Ok(value)
+}
+
+fn unknown_setting_field(param: &str) -> ServiceError {
+    ServiceError::Unavailable(format!("unknown setting field: {param}"))
+}
+
 fn switch_value(param: &str, value: &CapabilityValue) -> Result<u8, ServiceError> {
     match value {
         CapabilityValue::Boolean(on) => Ok(u8::from(*on)),
@@ -2061,6 +2360,77 @@ fn reverb_params(
         lp: reverb.lp,
         hp: reverb.hp,
         level: reverb.level,
+    })
+}
+
+fn global_params(
+    current: GlobalSettings,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut global = current;
+    match param {
+        "master_volume" => global.master_volume = u8_value(param, value)?,
+        "screen_light" => global.screen_light = u8_value(param, value)?,
+        "auto_close_time" => global.auto_close_time = u8_value(param, value)?,
+        "language" => global.language = u8_value(param, value)?,
+        "tuner_sound" => global.tuner_sound = u8_value(param, value)?,
+        other => return Err(unknown_setting_field(other)),
+    }
+    Ok(CommandParams::GlobalSettings {
+        master_volume: global.master_volume,
+        screen_light: global.screen_light,
+        auto_close_time: global.auto_close_time,
+        language: global.language,
+        tuner_sound: global.tuner_sound,
+    })
+}
+
+fn lamp_params(
+    current: LampState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut lamp = current;
+    match param {
+        "mode" => lamp.mode = u8_value(param, value)?,
+        "red" => lamp.red = u8_value(param, value)?,
+        "green" => lamp.green = u8_value(param, value)?,
+        "blue" => lamp.blue = u8_value(param, value)?,
+        other => return Err(unknown_setting_field(other)),
+    }
+    Ok(CommandParams::Lamp {
+        mode: lamp.mode,
+        red: lamp.red,
+        green: lamp.green,
+        blue: lamp.blue,
+    })
+}
+
+fn tools_params(
+    current: ToolsState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut tools = current;
+    match param {
+        "drum_follow" => tools.drum_follow = switch_value(param, value)?,
+        "drum_switch" => tools.drum_switch = switch_value(param, value)?,
+        "drum_style" => tools.drum_style = u8_value(param, value)?,
+        "bpm" => tools.bpm = u8_value(param, value)?,
+        "loop_volume" => tools.loop_volume = u8_value(param, value)?,
+        "drum_volume" => tools.drum_volume = u8_value(param, value)?,
+        other => return Err(unknown_setting_field(other)),
+    }
+    Ok(CommandParams::Tools {
+        drum_follow: tools.drum_follow,
+        drum_switch: tools.drum_switch,
+        drum_style: tools.drum_style,
+        bpm: tools.bpm,
+        loop_volume: tools.loop_volume,
+        drum_volume: tools.drum_volume,
+        // Setting changes stop the pads; pad presses are a separate action.
+        board_key: 0,
     })
 }
 

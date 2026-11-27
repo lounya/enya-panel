@@ -398,6 +398,133 @@ kind = "readout"
 state_path = "global.tuner_sound"
 
 [[capability_sets.nexg2_stage2.capabilities]]
+id = "global"
+label_key = "capability.global"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["global.master_volume", "global.screen_light", "global.auto_close_time", "global.language", "global.tuner_sound"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.master_volume"
+label_key = "capability.global.master_volume"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.master_volume"
+param = "master_volume"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.screen_light"
+label_key = "capability.global.screen_light"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.screen_light"
+param = "screen_light"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.auto_close_time"
+label_key = "capability.global.auto_close_time"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 60
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.auto_close_time"
+param = "auto_close_time"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.language"
+label_key = "capability.global.language"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.global.language.0" },
+  { value = "1", label_key = "capability.global.language.1" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.language"
+param = "language"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.tuner_sound"
+label_key = "capability.global.tuner_sound"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.global.tuner_sound.0" },
+  { value = "1", label_key = "capability.global.tuner_sound.1" },
+  { value = "2", label_key = "capability.global.tuner_sound.2" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.tuner_sound"
+param = "tuner_sound"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
 id = "mixer"
 label_key = "capability.mixer"
 read_only = true
@@ -2354,149 +2481,260 @@ source = "ble"
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tools.drum_follow"
 label_key = "capability.tools.drum_follow"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tools.drum_follow"
+param = "drum_follow"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tools.drum_switch"
 label_key = "capability.tools.drum_switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tools.drum_switch"
+param = "drum_switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tools.drum_style"
 label_key = "capability.tools.drum_style"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tools.drum_style.0" },
+  { value = "1", label_key = "capability.tools.drum_style.1" },
+  { value = "2", label_key = "capability.tools.drum_style.2" },
+  { value = "3", label_key = "capability.tools.drum_style.3" },
+  { value = "4", label_key = "capability.tools.drum_style.4" },
+  { value = "5", label_key = "capability.tools.drum_style.5" },
+  { value = "6", label_key = "capability.tools.drum_style.6" },
+  { value = "7", label_key = "capability.tools.drum_style.7" },
+  { value = "8", label_key = "capability.tools.drum_style.8" },
+  { value = "9", label_key = "capability.tools.drum_style.9" },
+  { value = "10", label_key = "capability.tools.drum_style.10" },
+  { value = "11", label_key = "capability.tools.drum_style.11" },
+  { value = "12", label_key = "capability.tools.drum_style.12" },
+  { value = "13", label_key = "capability.tools.drum_style.13" },
+  { value = "14", label_key = "capability.tools.drum_style.14" },
+  { value = "15", label_key = "capability.tools.drum_style.15" },
+  { value = "16", label_key = "capability.tools.drum_style.16" },
+  { value = "17", label_key = "capability.tools.drum_style.17" },
+  { value = "18", label_key = "capability.tools.drum_style.18" },
+  { value = "19", label_key = "capability.tools.drum_style.19" },
+  { value = "20", label_key = "capability.tools.drum_style.20" },
+  { value = "21", label_key = "capability.tools.drum_style.21" },
+  { value = "22", label_key = "capability.tools.drum_style.22" },
+  { value = "23", label_key = "capability.tools.drum_style.23" },
+  { value = "24", label_key = "capability.tools.drum_style.24" },
+  { value = "25", label_key = "capability.tools.drum_style.25" },
+  { value = "26", label_key = "capability.tools.drum_style.26" },
+  { value = "27", label_key = "capability.tools.drum_style.27" },
+  { value = "28", label_key = "capability.tools.drum_style.28" },
+  { value = "29", label_key = "capability.tools.drum_style.29" },
+  { value = "30", label_key = "capability.tools.drum_style.30" },
+  { value = "31", label_key = "capability.tools.drum_style.31" },
+  { value = "32", label_key = "capability.tools.drum_style.32" },
+  { value = "33", label_key = "capability.tools.drum_style.33" },
+  { value = "34", label_key = "capability.tools.drum_style.34" },
+  { value = "35", label_key = "capability.tools.drum_style.35" },
+  { value = "36", label_key = "capability.tools.drum_style.36" },
+  { value = "37", label_key = "capability.tools.drum_style.37" },
+  { value = "38", label_key = "capability.tools.drum_style.38" },
+  { value = "39", label_key = "capability.tools.drum_style.39" },
+  { value = "40", label_key = "capability.tools.drum_style.40" },
+  { value = "41", label_key = "capability.tools.drum_style.41" },
+  { value = "42", label_key = "capability.tools.drum_style.42" },
+  { value = "43", label_key = "capability.tools.drum_style.43" },
+]
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tools.drum_style"
+param = "drum_style"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tools.drum_volume"
 label_key = "capability.tools.drum_volume"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tools.drum_volume"
+param = "drum_volume"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tools.bpm"
 label_key = "capability.tools.bpm"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 220
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tools.bpm"
+param = "bpm"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tools.loop_volume"
 label_key = "capability.tools.loop_volume"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tools.loop_volume"
+param = "loop_volume"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "lamp.mode"
 label_key = "capability.lamp.mode"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.lamp.mode.0" },
+  { value = "1", label_key = "capability.lamp.mode.1" },
+  { value = "2", label_key = "capability.lamp.mode.2" },
+  { value = "3", label_key = "capability.lamp.mode.3" },
+  { value = "4", label_key = "capability.lamp.mode.4" },
+]
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "lamp.mode"
+param = "mode"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "lamp.red"
 label_key = "capability.lamp.red"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 255
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "lamp.red"
+param = "red"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "lamp.green"
 label_key = "capability.lamp.green"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 255
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "lamp.green"
+param = "green"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "lamp.blue"
 label_key = "capability.lamp.blue"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 255
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "lamp.blue"
+param = "blue"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"

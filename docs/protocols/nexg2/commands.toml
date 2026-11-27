@@ -1134,3 +1134,77 @@ params = [
 
 [commands.response]
 kind = "none"
+
+# Stage 3 global, lamp and tools writes. The global write is five bytes plus a
+# zero battery byte; the read-back keeps the real battery. The tools write is
+# seven bytes and always sends board_key 0 for setting changes. No proof yet,
+# so all three stay verified = false and effect_verified = false.
+[[commands]]
+id = "set_global_settings"
+request_opcode = 0x0021
+response_opcode = 0x2021
+request = [0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "master_volume", offset = 0, len = 1 },
+  { name = "screen_light", offset = 1, len = 1 },
+  { name = "auto_close_time", offset = 2, len = 1 },
+  { name = "language", offset = 3, len = 1 },
+  { name = "tuner_sound", offset = 4, len = 1 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_lamp"
+request_opcode = 0x0022
+response_opcode = 0x2022
+request = [0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "mode", offset = 0, len = 1 },
+  { name = "red", offset = 1, len = 1 },
+  { name = "green", offset = 2, len = 1 },
+  { name = "blue", offset = 3, len = 1 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_tools"
+request_opcode = 0x0028
+response_opcode = 0x2028
+request = [0, 0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "drum_follow", offset = 0, len = 1 },
+  { name = "drum_switch", offset = 1, len = 1 },
+  { name = "drum_style", offset = 2, len = 1 },
+  { name = "bpm", offset = 3, len = 1 },
+  { name = "loop_volume", offset = 4, len = 1 },
+  { name = "drum_volume", offset = 5, len = 1 },
+  { name = "board_key", offset = 6, len = 1 },
+]
+
+[commands.response]
+kind = "none"

@@ -335,10 +335,36 @@ impl Nexg2CommandMap {
                     )?;
                 }
             }
-            CommandParams::Lamp { .. }
-            | CommandParams::Tools { .. }
-            | CommandParams::WirelessPair { .. } => {
-                // stage 3 arms land in Tasks 17 and 21
+            CommandParams::Lamp {
+                mode,
+                red,
+                green,
+                blue,
+            } => {
+                write_param(&mut payload, spec, "mode", &[*mode])?;
+                write_param(&mut payload, spec, "red", &[*red])?;
+                write_param(&mut payload, spec, "green", &[*green])?;
+                write_param(&mut payload, spec, "blue", &[*blue])?;
+            }
+            CommandParams::Tools {
+                drum_follow,
+                drum_switch,
+                drum_style,
+                bpm,
+                loop_volume,
+                drum_volume,
+                board_key,
+            } => {
+                write_param(&mut payload, spec, "drum_follow", &[*drum_follow])?;
+                write_param(&mut payload, spec, "drum_switch", &[*drum_switch])?;
+                write_param(&mut payload, spec, "drum_style", &[*drum_style])?;
+                write_param(&mut payload, spec, "bpm", &[*bpm])?;
+                write_param(&mut payload, spec, "loop_volume", &[*loop_volume])?;
+                write_param(&mut payload, spec, "drum_volume", &[*drum_volume])?;
+                write_param(&mut payload, spec, "board_key", &[*board_key])?;
+            }
+            CommandParams::WirelessPair { .. } => {
+                // the wireless pairing write lands in Task 21
                 return Err(EncodeError::UnsupportedCommand);
             }
         }

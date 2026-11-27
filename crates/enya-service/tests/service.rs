@@ -2029,3 +2029,162 @@ async fn write_timeout_invalidates_the_block() {
     let snapshot = service.test_snapshot().await;
     assert!(snapshot.state.tone.and_then(|tone| tone.dist).is_none());
 }
+
+#[tokio::test]
+async fn global_write_compares_changed_field_and_keeps_battery() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(
+            &cap("global.master_volume"),
+            CapabilityValue::Integer(9),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(9));
+    let state = service.state().await.unwrap().state;
+    let global = state.global.unwrap();
+    assert_eq!(global.master_volume, 9);
+    assert_eq!(global.screen_light, 60);
+    assert_eq!(global.battery, 2);
+}
+
+#[tokio::test]
+async fn global_enum_is_written_as_a_number() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(
+            &cap("global.language"),
+            CapabilityValue::Text("1".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Text("1".into()));
+    let global = service.test_snapshot().await.state.global.unwrap();
+    assert_eq!(global.language, 1);
+    assert_eq!(global.master_volume, 8);
+}
+
+#[tokio::test]
+async fn global_write_read_back_mismatch_reports_effect_not_applied() {
+    let (service, transport) = connected_service_with_dist().await;
+    transport.ignore_write_once(0x0021);
+    let error = service
+        .set_capability(
+            &cap("global.master_volume"),
+            CapabilityValue::Integer(9),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::EffectNotApplied { .. }));
+}
+
+#[tokio::test]
+async fn lamp_write_preserves_mode_and_other_channels() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap();
+    let state = service.state().await.unwrap().state;
+    let lamp = state.lamp.unwrap();
+    assert_eq!(lamp.red, 254);
+    assert_eq!(lamp.mode, 0);
+    assert_eq!(lamp.green, 76);
+    assert_eq!(lamp.blue, 108);
+}
+
+#[tokio::test]
+async fn lamp_mode_enum_is_written_as_a_number() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(&cap("lamp.mode"), CapabilityValue::Text("1".into()), false)
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Text("1".into()));
+    let lamp = service.state().await.unwrap().state.lamp.unwrap();
+    assert_eq!(lamp.mode, 1);
+    assert_eq!(lamp.red, 255);
+    assert_eq!(lamp.green, 76);
+    assert_eq!(lamp.blue, 108);
+}
+
+#[tokio::test]
+async fn lamp_write_ambiguous_read_back_is_rejected() {
+    let (service, transport) = connected_service_with_dist().await;
+    service.state().await.unwrap();
+    transport.queue_tone_payload(0x1022, vec![0, 255, 76, 108]);
+    let error = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "ambiguous_read_back"));
+}
+
+#[tokio::test]
+async fn tools_write_preserves_bpm_wire_value() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tools.loop_volume"),
+            CapabilityValue::Integer(13),
+            false,
+        )
+        .await
+        .unwrap();
+    let tools = service.tools().await.unwrap().tools;
+    assert_eq!(tools.loop_volume, 13);
+    assert_eq!(tools.bpm, 80);
+    assert_eq!(tools.drum_volume, 14);
+}
+
+#[tokio::test]
+async fn tools_toggle_is_written_as_a_number() {
+    let (service, transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(
+            &cap("tools.drum_follow"),
+            CapabilityValue::Boolean(false),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Boolean(false));
+    let tools = service.test_snapshot().await.state.tools.unwrap();
+    assert_eq!(tools.drum_follow, 0);
+    let write = written_frames(&transport)
+        .into_iter()
+        .rev()
+        .find(|frame| frame.opcode == 0x0028)
+        .unwrap();
+    assert_eq!(write.payload[0], 0);
+    assert_eq!(write.payload[6], 0);
+}
+
+#[tokio::test]
+async fn tools_write_timeout_invalidates_the_block() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    transport.drop_response_once(0x1028);
+    let error = service
+        .set_capability(
+            &cap("tools.loop_volume"),
+            CapabilityValue::Integer(13),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "state_missing"));
+    assert!(service.test_snapshot().await.state.tools.is_none());
+}
+
+#[tokio::test]
+async fn setting_writes_reject_non_se() {
+    let (service, _transport) = stage3_service_with_name("NEXG2").await;
+    let error = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "device_identity"));
+}
