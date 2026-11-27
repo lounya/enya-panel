@@ -1,11 +1,12 @@
-use crate::capability::build_capability_views;
+use crate::capability::{build_capability_views, is_stage3_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
 use crate::get::command_for;
 use enya_ble_api::{BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter};
 use enya_client::{
-    ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, DeviceInfo, DeviceSelector,
-    DeviceSummary, StateIssue, StateIssueReason, StateSnapshot,
+    ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CloneEqSnapshot, DeviceInfo,
+    DeviceSelector, DeviceSummary, StateIssue, StateIssueReason, StateSnapshot, ToneSnapshot,
+    ToolsSnapshot,
 };
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams,
@@ -29,6 +30,7 @@ const MAX_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 const BUSY_RETRIES: u8 = 2;
 const BUSY_RETRY_DELAY: Duration = Duration::from_millis(10);
 const MIXER_WRITE_SETTLE: Duration = Duration::from_secs(4);
+const STAGE3_DEVICE_NAME: &str = "ENYA_NEXG_SE";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceStatus {
@@ -315,12 +317,37 @@ impl Service {
     }
 
     pub async fn capabilities(&self) -> Result<CapabilitiesInfo, ServiceError> {
-        let slot = self.session.lock().await;
+        let mut slot = self.session.lock().await;
+        if slot.state.version.is_none() {
+            let outcome = {
+                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                let plan = Self::read_plan(Command {
+                    id: CommandId::GetVersion,
+                    params: CommandParams::None,
+                });
+                Self::execute_read(&session.executor, &plan).await
+            };
+            // A failed version read keeps the stage 2 views; only stage 3 needs the name.
+            if let Ok(PlanOutcome::Completed { events }) = outcome {
+                for event in &events {
+                    slot.state.apply(event);
+                }
+            }
+        }
         let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+        let mut capabilities = build_capability_views(&session.profile, &self.command_map);
+        let stage3_device = slot
+            .state
+            .version
+            .as_ref()
+            .is_some_and(|version| version.device_name == STAGE3_DEVICE_NAME);
+        if !stage3_device {
+            capabilities.retain(|view| !is_stage3_id(&view.capability.id.0));
+        }
         Ok(CapabilitiesInfo {
             profile_id: session.profile.profile_id.clone(),
             hardware_verified: session.profile.hardware_verified,
-            capabilities: build_capability_views(&session.profile, &self.command_map),
+            capabilities,
         })
     }
 
@@ -359,7 +386,13 @@ impl Service {
     pub async fn state(&self) -> Result<StateSnapshot, ServiceError> {
         let mut slot = self.session.lock().await;
         let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-        let mut state = DeviceState::default();
+        // The stage 3 blocks have their own reads; a stage 2 refresh keeps them.
+        let mut state = DeviceState {
+            tone: slot.state.tone,
+            tools: slot.state.tools,
+            clone_eq: slot.state.clone_eq,
+            ..DeviceState::default()
+        };
         let mut missing = Vec::new();
         for id in [
             CommandId::GetVersion,
@@ -371,6 +404,7 @@ impl Service {
             CommandId::GetToneSet,
             CommandId::GetResetStatus,
             CommandId::GetWirelessPair,
+            CommandId::GetLamp,
         ] {
             let plan = Self::read_plan(Command {
                 id,
@@ -382,20 +416,131 @@ impl Service {
                         state.apply(event);
                     }
                 }
-                Err(ServiceError::Plan(PlanError::Link(LinkError::ResponseTimeout))) => {
-                    missing.push(state_issue(id, StateIssueReason::Timeout));
-                }
-                Err(ServiceError::Plan(PlanError::Decode(_))) => {
-                    missing.push(state_issue(id, StateIssueReason::Decode));
-                }
-                Err(ServiceError::Plan(PlanError::UnsupportedCommand(_))) => {
-                    missing.push(state_issue(id, StateIssueReason::Unsupported));
-                }
-                Err(error) => return Err(error),
+                Err(error) => match issue_reason(&error) {
+                    Some(reason) => missing.push(state_issue(id, reason)),
+                    None => return Err(error),
+                },
             }
         }
         slot.state = state.clone();
         Ok(StateSnapshot { state, missing })
+    }
+
+    pub async fn tone(&self) -> Result<ToneSnapshot, ServiceError> {
+        let mut slot = self.session.lock().await;
+        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+        // Start from the previous block so a failed read keeps its last value.
+        let mut state = DeviceState {
+            tone: slot.state.tone,
+            ..DeviceState::default()
+        };
+        let mut missing = Vec::new();
+        for id in [
+            CommandId::GetGuitarEq,
+            CommandId::GetVoiceEq,
+            CommandId::GetBtEq,
+            CommandId::GetVoiceReverb,
+            CommandId::GetComp,
+            CommandId::GetDist,
+            CommandId::GetOctave,
+            CommandId::GetFx,
+            CommandId::GetDry,
+            CommandId::GetDelay,
+            CommandId::GetReverb,
+        ] {
+            let plan = Self::read_plan(Command {
+                id,
+                params: CommandParams::None,
+            });
+            match Self::execute_read(&session.executor, &plan).await {
+                Ok(PlanOutcome::Completed { events }) => {
+                    for event in &events {
+                        state.apply(event);
+                    }
+                }
+                Err(error) => match issue_reason(&error) {
+                    Some(reason) => missing.push(state_issue(id, reason)),
+                    None => return Err(error),
+                },
+            }
+        }
+        let tone = state.tone.unwrap_or_default();
+        slot.state.tone = Some(tone);
+        Ok(ToneSnapshot { tone, missing })
+    }
+
+    pub async fn tools(&self) -> Result<ToolsSnapshot, ServiceError> {
+        let mut slot = self.session.lock().await;
+        let previous = slot.state.tools;
+        let outcome = {
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+            let plan = Self::read_plan(Command {
+                id: CommandId::GetTools,
+                params: CommandParams::None,
+            });
+            Self::execute_read(&session.executor, &plan).await
+        };
+        match outcome {
+            Ok(PlanOutcome::Completed { events }) => {
+                let mut state = DeviceState {
+                    tools: previous,
+                    ..DeviceState::default()
+                };
+                for event in &events {
+                    state.apply(event);
+                }
+                let tools = state.tools.unwrap_or_default();
+                slot.state.tools = Some(tools);
+                Ok(ToolsSnapshot {
+                    tools,
+                    missing: Vec::new(),
+                })
+            }
+            Err(error) => match issue_reason(&error) {
+                Some(reason) => Ok(ToolsSnapshot {
+                    tools: previous.unwrap_or_default(),
+                    missing: vec![state_issue(CommandId::GetTools, reason)],
+                }),
+                None => Err(error),
+            },
+        }
+    }
+
+    pub async fn clone_eq(&self) -> Result<CloneEqSnapshot, ServiceError> {
+        let mut slot = self.session.lock().await;
+        let previous = slot.state.clone_eq;
+        let outcome = {
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+            let plan = Self::read_plan(Command {
+                id: CommandId::GetCloneEq,
+                params: CommandParams::None,
+            });
+            Self::execute_read(&session.executor, &plan).await
+        };
+        match outcome {
+            Ok(PlanOutcome::Completed { events }) => {
+                let mut state = DeviceState {
+                    clone_eq: previous,
+                    ..DeviceState::default()
+                };
+                for event in &events {
+                    state.apply(event);
+                }
+                let clone_eq = state.clone_eq.unwrap_or_default();
+                slot.state.clone_eq = Some(clone_eq);
+                Ok(CloneEqSnapshot {
+                    clone_eq,
+                    missing: Vec::new(),
+                })
+            }
+            Err(error) => match issue_reason(&error) {
+                Some(reason) => Ok(CloneEqSnapshot {
+                    clone_eq: previous.unwrap_or_default(),
+                    missing: vec![state_issue(CommandId::GetCloneEq, reason)],
+                }),
+                None => Err(error),
+            },
+        }
     }
 
     pub async fn presets(&self) -> Result<Vec<ToneNameState>, ServiceError> {
@@ -507,6 +652,9 @@ impl Service {
                 details: ApiErrorDetails::ToneSet { expected, actual },
             });
         }
+        // The tone chain follows the selected preset; tools and lamp are global.
+        state.tone = None;
+        state.clone_eq = None;
         Ok(actual)
     }
 
@@ -1220,6 +1368,10 @@ impl Service {
             connected: slot.session.is_some(),
         }
     }
+
+    pub async fn clear_version_for_test(&self) {
+        self.session.lock().await.state.version = None;
+    }
 }
 
 fn state_issue(id: CommandId, reason: StateIssueReason) -> StateIssue {
@@ -1229,6 +1381,17 @@ fn state_issue(id: CommandId, reason: StateIssueReason) -> StateIssue {
             .map(|path| StatePath((*path).to_string()))
             .collect(),
         reason,
+    }
+}
+
+fn issue_reason(error: &ServiceError) -> Option<StateIssueReason> {
+    match error {
+        ServiceError::Plan(PlanError::Link(LinkError::ResponseTimeout)) => {
+            Some(StateIssueReason::Timeout)
+        }
+        ServiceError::Plan(PlanError::Decode(_)) => Some(StateIssueReason::Decode),
+        ServiceError::Plan(PlanError::UnsupportedCommand(_)) => Some(StateIssueReason::Unsupported),
+        _ => None,
     }
 }
 

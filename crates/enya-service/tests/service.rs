@@ -105,9 +105,14 @@ async fn stage3_service_with_name(device_name: &str) -> (Arc<Service>, Arc<Canne
     (service, transport)
 }
 
-#[allow(dead_code)]
 async fn stage3_service_without_dist() -> (Arc<Service>, Arc<CannedTransport>) {
     stage3_service_with_map(STAGE3_COMMANDS_WITHOUT_DIST).await
+}
+
+async fn connected_service_with_dist() -> (Arc<Service>, Arc<CannedTransport>) {
+    let (service, transport) = stage3_service().await;
+    service.tone().await.unwrap();
+    (service, transport)
 }
 
 async fn stage3_service_with_map(
@@ -578,13 +583,13 @@ async fn state_returns_partial_data_on_a_command_timeout() {
 }
 
 #[tokio::test]
-async fn state_reads_nine_commands_and_no_names() {
+async fn state_reads_ten_commands_and_no_names() {
     let (service, transport) = nexg2_service().await;
     service.scan(Duration::from_millis(100)).await.unwrap();
     service.connect(DeviceSelector::Auto).await.unwrap();
     let before = transport.writes().len();
     service.state().await.unwrap();
-    assert_eq!(transport.writes().len() - before, 9);
+    assert_eq!(transport.writes().len() - before, 10);
     assert!(
         !written_frames(&transport)
             .iter()
@@ -1589,4 +1594,47 @@ async fn canned_transport_identity_is_nexg_se() {
     let (service, _transport) = stage3_service().await;
     let info = service.info().await.unwrap();
     assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+}
+
+#[tokio::test]
+async fn stage3_service_reads_dist_from_canned_transport() {
+    let (service, _transport) = stage3_service().await;
+    let tone = service.tone().await.unwrap().tone;
+    assert_eq!(tone.dist.unwrap().gain, 30);
+}
+
+#[tokio::test]
+async fn state_refresh_preserves_tone_snapshots() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service.tools().await.unwrap();
+    service.clone_eq().await.unwrap();
+    service.state().await.unwrap();
+    let snapshot = service.state().await.unwrap();
+    assert_eq!(snapshot.state.tone.unwrap().dist.unwrap().gain, 30);
+    assert!(snapshot.state.tools.is_some());
+    assert!(snapshot.state.clone_eq.is_some());
+    assert!(snapshot.state.lamp.is_some());
+}
+
+#[tokio::test]
+async fn tone_reports_unsupported_block_without_failing() {
+    let (service, _transport) = stage3_service_without_dist().await;
+    let snapshot = service.tone().await.unwrap();
+    assert!(
+        snapshot
+            .missing
+            .iter()
+            .any(|issue| issue.reason == StateIssueReason::Unsupported)
+    );
+    assert!(snapshot.tone.guitar_eq.is_some());
+}
+
+#[tokio::test]
+async fn preset_select_clears_tone_and_clone_cache() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service.clone_eq().await.unwrap();
+    service.preset_select(1, 0).await.unwrap();
+    let snapshot = service.state().await.unwrap();
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
 }

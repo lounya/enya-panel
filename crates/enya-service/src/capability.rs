@@ -23,6 +23,19 @@ const SOUND_CONSOLE_PATHS: [&str; 10] = [
 // active_state lets the frontend disable selection while the guitar is deactivated.
 const TONE_SET_PATHS: [&str; 3] = ["active_state", "tone_set.bank", "tone_set.presets"];
 
+pub fn stage3_groups() -> &'static [&'static str] {
+    &["tone", "tools", "lamp", "global", "wireless", "reset"]
+}
+
+pub fn is_stage3_id(id: &str) -> bool {
+    stage3_groups().iter().any(|root| {
+        id == *root
+            || id
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
+
 pub fn build_capability_views(
     profile: &DeviceProfile,
     command_map: &Nexg2CommandMap,
