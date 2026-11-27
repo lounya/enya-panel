@@ -31,6 +31,7 @@ struct Inner {
     fail_disconnect: bool,
     device_name: String,
     mixer_payload: Vec<u8>,
+    console_mode_payload: Vec<u8>,
     tone_set_payload: Vec<u8>,
     tone_names: BTreeMap<(u8, u8), String>,
     active_state_payload: Vec<u8>,
@@ -41,6 +42,7 @@ struct Inner {
     ignore_tone_set_writes: bool,
     ignore_tone_name_writes: bool,
     ignore_mixer_writes: bool,
+    ignore_console_mode_writes: bool,
     short_mixer_after_write: bool,
     short_mixer_read_pending: bool,
     malformed_mixer_echo: bool,
@@ -62,6 +64,7 @@ impl Inner {
             fail_disconnect: false,
             device_name: device_name.to_string(),
             mixer_payload: DEFAULT_MIXER.to_vec(),
+            console_mode_payload: vec![0, 0, 0, 90],
             tone_set_payload: DEFAULT_TONE_SET.to_vec(),
             tone_names: default_tone_names(),
             active_state_payload: vec![0x01],
@@ -72,6 +75,7 @@ impl Inner {
             ignore_tone_set_writes: false,
             ignore_tone_name_writes: false,
             ignore_mixer_writes: false,
+            ignore_console_mode_writes: false,
             short_mixer_after_write: false,
             short_mixer_read_pending: false,
             malformed_mixer_echo: false,
@@ -181,6 +185,10 @@ impl CannedTransport {
 
     pub fn ignore_mixer_writes(&self) {
         self.inner.lock().unwrap().ignore_mixer_writes = true;
+    }
+
+    pub fn ignore_console_mode_writes(&self) {
+        self.inner.lock().unwrap().ignore_console_mode_writes = true;
     }
 
     pub fn ignore_tone_set_writes(&self) {
@@ -447,6 +455,19 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
             let delay = inner.delay_mixer_read.unwrap_or(delay);
             Some((build_frame(0x2020, &payload), delay))
         }
+        0x1019 => Some((
+            build_frame(0x2019, &inner.console_mode_payload.clone()),
+            delay,
+        )),
+        0x0019 => {
+            if !inner.ignore_console_mode_writes && payload.len() >= 4 {
+                inner.console_mode_payload = payload[..4].to_vec();
+            }
+            Some((
+                build_frame(0x2019, &inner.console_mode_payload.clone()),
+                delay,
+            ))
+        }
         0x1021 => Some((
             build_frame(0x2021, &[0x50, 0x03, 0x1E, 0x01, 0x00, 0x4B]),
             delay,
@@ -481,7 +502,15 @@ fn mixer_write_response(inner: &mut Inner, payload: &[u8]) -> Option<(Vec<u8>, D
         inner.short_mixer_after_write = false;
         inner.short_mixer_read_pending = true;
     } else if !inner.ignore_mixer_writes {
-        inner.mixer_payload = payload.to_vec();
+        let mut next = payload.to_vec();
+        if next.len() == 18
+            && let Some(header) = inner.mixer_payload.first()
+        {
+            // The 18-byte header is not the sound console switch; the device
+            // keeps its current value (verified on a NEXG SE V0.0.5).
+            next[0] = *header;
+        }
+        inner.mixer_payload = next;
     }
     let malformed = inner.malformed_mixer_echo;
     if malformed {

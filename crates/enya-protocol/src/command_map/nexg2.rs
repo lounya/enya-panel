@@ -6,7 +6,8 @@ use crate::frame::{DecodeError, EncodeError, Frame, RawFrame};
 use crate::plan::ResponseMatcher;
 use enya_core::{
     Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, MixerChannels,
-    SoundConsoleState, ToneNameState, ToneSetState, VersionInfo, WirelessPairState,
+    SoundConsoleModeState, SoundConsoleState, ToneNameState, ToneSetState, VersionInfo,
+    WirelessPairState,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -134,6 +135,15 @@ impl Nexg2CommandMap {
                 let channels = channels.ok_or(EncodeError::ParamsMismatch)?;
                 write_channels(&mut payload, spec, &channels)?;
             }
+            CommandParams::SoundConsoleMode {
+                switch,
+                kind,
+                volume,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "kind", &[*kind])?;
+                write_param(&mut payload, spec, "volume", &volume.to_be_bytes())?;
+            }
             CommandParams::ToneSet { bank, presets } => {
                 write_param(&mut payload, spec, "bank", &[*bank])?;
                 for (index, preset) in presets.iter().enumerate() {
@@ -198,6 +208,13 @@ impl Nexg2CommandMap {
                 battery: u8_field(&fields, "battery")?,
             })]),
             EventMapping::SoundConsole => decode_sound_console(&frame.payload),
+            EventMapping::SoundConsoleMode => {
+                Ok(vec![Event::SoundConsoleMode(SoundConsoleModeState {
+                    switch: u8_field(&fields, "switch")?,
+                    kind: u8_field(&fields, "kind")?,
+                    volume: u16_field(&fields, "volume")?,
+                })])
+            }
             EventMapping::ToneSet => Ok(vec![Event::ToneSet(ToneSetState {
                 bank: u8_field(&fields, "bank")?,
                 presets: [
@@ -371,6 +388,13 @@ fn field<'a>(
 fn u8_field(fields: &[(String, FieldValue)], name: &str) -> Result<u8, DecodeError> {
     match field(fields, name)? {
         FieldValue::U8(value) => Ok(*value),
+        _ => Err(DecodeError::Malformed),
+    }
+}
+
+fn u16_field(fields: &[(String, FieldValue)], name: &str) -> Result<u16, DecodeError> {
+    match field(fields, name)? {
+        FieldValue::U16(value) => Ok(*value),
         _ => Err(DecodeError::Malformed),
     }
 }

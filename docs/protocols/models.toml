@@ -427,7 +427,7 @@ state_path = "mixer.switch"
 param = "switch"
 
 [capability_sets.nexg2_stage2.capabilities.binding.set]
-command = "set_sound_console"
+command = "set_sound_console_mode"
 source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]

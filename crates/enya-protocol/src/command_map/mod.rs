@@ -22,6 +22,7 @@ pub enum EventMapping {
     DeviceIdentity,
     GlobalSettings,
     SoundConsole,
+    SoundConsoleMode,
     ToneSet,
     ToneName,
     ResetStatus,

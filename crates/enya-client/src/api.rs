@@ -259,6 +259,7 @@ impl ApiValue {
             Event::DeviceIdentity(value) => Some(Self::DeviceIdentity(value.clone())),
             Event::GlobalSettings(value) => Some(Self::GlobalSettings(value.clone())),
             Event::SoundConsole(value) => Some(Self::SoundConsole(*value)),
+            Event::SoundConsoleMode(_) => None,
             Event::ToneSet(value) => Some(Self::ToneSet(value.clone())),
             Event::ToneName(value) => Some(Self::ToneName(value.clone())),
             Event::ResetStatus(value) => Some(Self::ResetStatus(*value)),

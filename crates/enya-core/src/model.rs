@@ -104,12 +104,14 @@ pub enum CommandId {
     GetDeviceId,
     GetGlobalSettings,
     GetSoundConsole,
+    GetSoundConsoleMode,
     GetToneSet,
     GetToneName,
     GetResetStatus,
     GetWirelessPair,
     SetGlobalSettings,
     SetSoundConsole,
+    SetSoundConsoleMode,
     SetToneSet,
     SaveToneName,
     SetActiveState,
@@ -138,6 +140,11 @@ pub enum CommandParams {
         gt_in: u16,
         channels: Option<MixerChannels>,
     },
+    SoundConsoleMode {
+        switch: u8,
+        kind: u8,
+        volume: u16,
+    },
     ToneSet {
         bank: u8,
         presets: [u8; 4],
@@ -164,6 +171,7 @@ pub enum Event {
     DeviceIdentity(DeviceIdentity),
     GlobalSettings(GlobalSettings),
     SoundConsole(SoundConsoleState),
+    SoundConsoleMode(SoundConsoleModeState),
     ToneSet(ToneSetState),
     ToneName(ToneNameState),
     ResetStatus(u8),
@@ -219,6 +227,15 @@ pub struct SoundConsoleState {
     pub kind: u8,
     pub gt_in: u16,
     pub channels: Option<MixerChannels>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SoundConsoleModeState {
+    pub switch: u8,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub volume: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

@@ -1,11 +1,12 @@
 use crate::model::{CommandId, DeviceState, Event};
 
-const READ_COMMANDS: [CommandId; 9] = [
+const READ_COMMANDS: [CommandId; 10] = [
     CommandId::GetVersion,
     CommandId::GetActiveState,
     CommandId::GetDeviceId,
     CommandId::GetGlobalSettings,
     CommandId::GetSoundConsole,
+    CommandId::GetSoundConsoleMode,
     CommandId::GetToneSet,
     CommandId::GetToneName,
     CommandId::GetResetStatus,
@@ -32,7 +33,6 @@ pub fn state_paths_for(id: CommandId) -> &'static [&'static str] {
             "global.battery",
         ],
         CommandId::GetSoundConsole => &[
-            "mixer.switch",
             "mixer.type",
             "mixer.gt_in",
             "mixer.channels.line_out",
@@ -43,6 +43,7 @@ pub fn state_paths_for(id: CommandId) -> &'static [&'static str] {
             "mixer.channels.bt",
             "mixer.channels.gt",
         ],
+        CommandId::GetSoundConsoleMode => &["mixer.switch"],
         CommandId::GetToneSet => &["tone_set.bank", "tone_set.presets"],
         CommandId::GetResetStatus => &["reset_status"],
         CommandId::GetWirelessPair => &["wireless.fs_status", "wireless.mic_status"],
@@ -63,7 +64,19 @@ impl DeviceState {
             Event::ActiveState(active) => self.active_state = Some(*active),
             Event::DeviceIdentity(identity) => self.identity = Some(identity.clone()),
             Event::GlobalSettings(settings) => self.global = Some(settings.clone()),
-            Event::SoundConsole(console) => self.mixer = Some(*console),
+            Event::SoundConsole(console) => {
+                let mixer = self.mixer.get_or_insert_default();
+                // Byte 0 of the 18-byte console payload is a write header, not
+                // the switch; only 0x1019 is authoritative (NEXG SE V0.0.5).
+                mixer.kind = console.kind;
+                mixer.gt_in = console.gt_in;
+                mixer.channels = console.channels;
+            }
+            Event::SoundConsoleMode(mode) => {
+                let mixer = self.mixer.get_or_insert_default();
+                mixer.switch = mode.switch;
+                mixer.kind = mode.kind;
+            }
             Event::ToneSet(set) => self.tone_set = Some(set.clone()),
             Event::ToneName(_) => {}
             Event::ResetStatus(status) => self.reset_status = Some(*status),

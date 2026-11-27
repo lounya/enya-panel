@@ -1,6 +1,7 @@
 use enya_core::{
     Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, MixerChannels,
-    SoundConsoleState, ToneNameState, ToneSetState, VersionInfo, WirelessPairState,
+    SoundConsoleModeState, SoundConsoleState, ToneNameState, ToneSetState, VersionInfo,
+    WirelessPairState,
 };
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::command_map::{CommandMap, CommandMapError, Correlation};
@@ -36,6 +37,7 @@ fn loads_all_read_specs_with_exact_opcodes() {
         (CommandId::GetDeviceId, 0x1005, 0x2005),
         (CommandId::GetGlobalSettings, 0x1021, 0x2021),
         (CommandId::GetSoundConsole, 0x1020, 0x2020),
+        (CommandId::GetSoundConsoleMode, 0x1019, 0x2019),
         (CommandId::GetToneSet, 0x1031, 0x2031),
         (CommandId::GetToneName, 0x1032, 0x2032),
         (CommandId::GetResetStatus, 0x1029, 0x2029),
@@ -61,6 +63,7 @@ fn loads_all_read_specs_with_exact_opcodes() {
         CommandId::GetDeviceId,
         CommandId::GetGlobalSettings,
         CommandId::GetSoundConsole,
+        CommandId::GetSoundConsoleMode,
         CommandId::GetToneSet,
         CommandId::GetToneName,
         CommandId::GetResetStatus,
@@ -225,6 +228,56 @@ fn rejects_malformed_sound_console_lengths() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn decodes_sound_console_mode() {
+    let events = map()
+        .decode(
+            CommandId::GetSoundConsoleMode,
+            &raw(0x2019, vec![1, 0, 0, 90]),
+        )
+        .unwrap();
+    assert_eq!(
+        events,
+        vec![Event::SoundConsoleMode(SoundConsoleModeState {
+            switch: 1,
+            kind: 0,
+            volume: 90,
+        })]
+    );
+}
+
+#[test]
+fn encodes_sound_console_mode() {
+    let frames = map()
+        .encode(&Command {
+            id: CommandId::SetSoundConsoleMode,
+            params: CommandParams::SoundConsoleMode {
+                switch: 1,
+                kind: 0,
+                volume: 90,
+            },
+        })
+        .unwrap();
+    assert_eq!(frames[0].opcode, 0x0019);
+    assert_eq!(frames[0].payload, vec![1, 0, 0, 90]);
+}
+
+#[test]
+fn sound_console_mode_read_matches_the_hardware_fixture() {
+    let map = map();
+    let fixture = map.fixture(CommandId::GetSoundConsoleMode).unwrap();
+    assert_eq!(fixture.response, vec![1, 0, 0, 90]);
+    assert_eq!(
+        map.decode(
+            CommandId::GetSoundConsoleMode,
+            &raw(0x2019, fixture.response.clone())
+        )
+        .unwrap()
+        .len(),
+        1
+    );
 }
 
 #[test]

@@ -10,7 +10,8 @@ use enya_client::{
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams,
     DeviceProfile, DeviceState, EnyaGuitarDeviceEnum, Event, ProfileStore, SafetyLevel,
-    SoundConsoleState, StatePath, ToneNameState, ToneSetState, state_paths_for,
+    SoundConsoleModeState, SoundConsoleState, StatePath, ToneNameState, ToneSetState,
+    state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -366,6 +367,7 @@ impl Service {
             CommandId::GetDeviceId,
             CommandId::GetGlobalSettings,
             CommandId::GetSoundConsole,
+            CommandId::GetSoundConsoleMode,
             CommandId::GetToneSet,
             CommandId::GetResetStatus,
             CommandId::GetWirelessPair,
@@ -695,6 +697,10 @@ impl Service {
                 )
                 .await
             }
+            CommandId::SetSoundConsoleMode => {
+                Self::set_mixer_switch(state, &session.executor, value, spec, allow_destructive)
+                    .await
+            }
             _ => Err(ServiceError::Unavailable(format!(
                 "unsupported set command: {command:?}"
             ))),
@@ -751,7 +757,7 @@ impl Service {
                 return Err(error);
             }
         };
-        let second = match Self::read_mixer(executor).await {
+        let mut second = match Self::read_mixer(executor).await {
             Ok(mixer) => mixer,
             Err(error) => {
                 state.mixer = None;
@@ -762,6 +768,8 @@ impl Service {
             state.mixer = None;
             return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
         }
+        // The channel write cannot change the switch; keep the mode value.
+        second.switch = current.switch;
         let actual = mixer_field(&second, param)?;
         state.mixer = Some(second);
         if actual != value {
@@ -773,6 +781,57 @@ impl Service {
             });
         }
         Ok(actual)
+    }
+
+    async fn set_mixer_switch(
+        state: &mut DeviceState,
+        executor: &Executor,
+        value: CapabilityValue,
+        spec: &CommandSpec,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        let CapabilityValue::Boolean(on) = value.clone() else {
+            return Err(ServiceError::InvalidArgument(
+                "switch needs a boolean".into(),
+            ));
+        };
+        let current = Self::read_console_mode(executor).await?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetSoundConsoleMode,
+                    params: CommandParams::SoundConsoleMode {
+                        switch: u8::from(on),
+                        kind: current.kind,
+                        volume: current.volume,
+                    },
+                },
+                timeout: None,
+            }],
+            allow_destructive,
+        };
+        Self::execute_write(executor, &plan).await?;
+        if spec.response_opcode == 0 {
+            tokio::time::sleep(MIXER_WRITE_SETTLE).await;
+        }
+        let first = Self::read_console_mode(executor).await?;
+        let second = Self::read_console_mode(executor).await?;
+        if first != second {
+            return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
+        }
+        let actual = first.switch != 0;
+        let mixer = state.mixer.get_or_insert_default();
+        mixer.switch = first.switch;
+        mixer.kind = first.kind;
+        if actual != on {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::Capability {
+                    expected: value,
+                    actual: CapabilityValue::Boolean(actual),
+                },
+            });
+        }
+        Ok(CapabilityValue::Boolean(actual))
     }
 
     async fn read_mixer(executor: &Executor) -> Result<SoundConsoleState, ServiceError> {
@@ -792,6 +851,21 @@ impl Service {
             return Err(ServiceError::Unavailable("state_missing".into()));
         }
         Ok(mixer)
+    }
+
+    async fn read_console_mode(executor: &Executor) -> Result<SoundConsoleModeState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetSoundConsoleMode,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::SoundConsoleMode(mode) => Some(*mode),
+                _ => None,
+            })
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))
     }
 
     pub async fn shutdown(&self) {
@@ -1073,14 +1147,6 @@ fn build_mixer_command(
         .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
     let mut switch = state.switch;
     match param {
-        "switch" => {
-            let CapabilityValue::Boolean(on) = value else {
-                return Err(ServiceError::InvalidArgument(
-                    "switch needs a boolean".into(),
-                ));
-            };
-            switch = u8::from(*on);
-        }
         "channels.line_out" => channels.line_out = channel_value(param, value)?,
         "channels.line_in" => channels.line_in = channel_value(param, value)?,
         "channels.otg" => channels.otg = channel_value(param, value)?,
@@ -1116,9 +1182,6 @@ fn channel_value(param: &str, value: &CapabilityValue) -> Result<u16, ServiceErr
 }
 
 fn mixer_field(state: &SoundConsoleState, param: &str) -> Result<CapabilityValue, ServiceError> {
-    if param == "switch" {
-        return Ok(CapabilityValue::Boolean(state.switch != 0));
-    }
     let channels = state
         .channels
         .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
@@ -1279,16 +1342,15 @@ mod tests {
             forced,
             CommandParams::SoundConsole { switch: 1, .. }
         ));
-        let direct_switch = build_mixer_command(
-            &state,
-            "switch",
-            &CapabilityValue::Boolean(false),
-            SwitchPolicy::ForceOn,
-        )
-        .unwrap();
         assert!(
-            matches!(direct_switch, CommandParams::SoundConsole { switch: 0, .. }),
-            "ForceOn is a channel-write policy, not a switch override"
+            build_mixer_command(
+                &state,
+                "switch",
+                &CapabilityValue::Boolean(false),
+                SwitchPolicy::ForceOn,
+            )
+            .is_err(),
+            "the switch is not part of the 18-byte mixer payload"
         );
     }
 

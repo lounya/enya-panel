@@ -276,6 +276,58 @@ params = [
 [commands.response]
 kind = "none"
 
+# Sound console switch/type/volume. The switch is not the 18-byte mixer header.
+[[commands]]
+id = "get_sound_console_mode"
+request_opcode = 0x1019
+response_opcode = 0x2019
+request = []
+safety = "safe"
+idempotent = true
+event = "sound_console_mode"
+verified = true
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "volume", offset = 2, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "0100005a"
+
+[[commands]]
+id = "set_sound_console_mode"
+request_opcode = 0x0019
+response_opcode = 0x2019
+request = [0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "sound_console_mode"
+verified = false
+effect_verified = true
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "volume", offset = 2, len = 2 },
+]
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "volume", offset = 2, len = 2, encoding = "u16_be" },
+]
+
 # Write opcodes from T4/Q.java: b() uses 0x0031 for the tone set, u() uses
 # 0x0032 for the name. Both were confirmed on a NEXG SE with V0.0.5.
 [[commands]]

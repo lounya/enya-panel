@@ -519,13 +519,19 @@ async fn state_returns_partial_data_on_a_command_timeout() {
 }
 
 #[tokio::test]
-async fn state_reads_eight_commands_and_no_names() {
+async fn state_reads_nine_commands_and_no_names() {
     let (service, transport) = nexg2_service().await;
     service.scan(Duration::from_millis(100)).await.unwrap();
     service.connect(DeviceSelector::Auto).await.unwrap();
     let before = transport.writes().len();
     service.state().await.unwrap();
-    assert_eq!(transport.writes().len() - before, 8);
+    assert_eq!(transport.writes().len() - before, 9);
+    assert!(
+        !written_frames(&transport)
+            .iter()
+            .any(|frame| frame.opcode == 0x1032),
+        "state must not read the 20 tone names"
+    );
 }
 
 #[tokio::test]
@@ -670,28 +676,100 @@ async fn set_capability_channel_read_modify_write() {
 }
 
 #[tokio::test]
-async fn set_capability_switch_preserves_channels() {
+async fn set_capability_switch_leaves_the_mixer_channels_alone() {
     let (service, transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.state().await.unwrap();
+    let before = service
+        .test_snapshot()
+        .await
+        .state
+        .mixer
+        .unwrap()
+        .channels
+        .unwrap();
+    let value = service
+        .set_capability(
+            &CapabilityId("mixer.switch".into()),
+            CapabilityValue::Boolean(true),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Boolean(true));
+    let after = service
+        .test_snapshot()
+        .await
+        .state
+        .mixer
+        .unwrap()
+        .channels
+        .unwrap();
+    assert_eq!(before, after);
+    assert!(
+        !written_frames(&transport)
+            .iter()
+            .any(|frame| frame.opcode == 0x0020),
+        "the switch must not rewrite the 18-byte mixer payload"
+    );
+}
+
+#[tokio::test]
+async fn set_capability_switch_uses_the_console_mode_command() {
+    let (service, transport) = nexg2_service().await;
+    transport.set_mixer_payload(vec![
+        0, 2, 0, 3, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30,
+    ]);
     service.scan(Duration::from_millis(100)).await.unwrap();
     service.connect(DeviceSelector::Auto).await.unwrap();
     let value = service
         .set_capability(
             &CapabilityId("mixer.switch".into()),
-            CapabilityValue::Boolean(false),
+            CapabilityValue::Boolean(true),
             false,
         )
         .await
         .unwrap();
-    assert_eq!(value, CapabilityValue::Boolean(false));
-    let frame = written_frames(&transport)
-        .into_iter()
-        .find(|f| f.opcode == 0x0020)
-        .unwrap();
-    assert_eq!(frame.payload[0], 0);
-    assert_eq!(
-        &frame.payload[4..],
-        &[0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30]
+    assert_eq!(value, CapabilityValue::Boolean(true));
+    let frames = written_frames(&transport);
+    assert!(
+        frames
+            .iter()
+            .any(|frame| frame.opcode == 0x0019 && frame.payload == [1, 0, 0, 90]),
+        "the switch must use the console mode command"
     );
+    assert!(
+        !frames.iter().any(|frame| frame.opcode == 0x0020),
+        "the switch must not touch the 18-byte mixer payload"
+    );
+}
+
+#[tokio::test]
+async fn channel_write_keeps_the_console_switch() {
+    let (service, _transport) = nexg2_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.state().await.unwrap();
+    service
+        .set_capability(
+            &CapabilityId("mixer.switch".into()),
+            CapabilityValue::Boolean(true),
+            false,
+        )
+        .await
+        .unwrap();
+    service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(50),
+            false,
+        )
+        .await
+        .unwrap();
+    let mixer = service.test_snapshot().await.state.mixer.unwrap();
+    assert_eq!(mixer.switch, 1, "a channel write must not clear the switch");
+    assert_eq!(mixer.channels.unwrap().line_out, 50);
 }
 
 #[tokio::test]
@@ -809,24 +887,32 @@ async fn set_capability_rejects_unverified_profile() {
 }
 
 #[tokio::test]
-async fn set_capability_requires_the_full_mixer_state() {
+async fn set_capability_channels_require_the_full_mixer_state() {
     let (service, transport) = nexg2_service().await;
     transport.set_mixer_payload(vec![1, 2, 0, 3]);
     service.scan(Duration::from_millis(100)).await.unwrap();
     service.connect(DeviceSelector::Auto).await.unwrap();
-    for (id, value) in [
-        ("mixer.line_out", CapabilityValue::Integer(51)),
-        ("mixer.switch", CapabilityValue::Boolean(false)),
-    ] {
-        let error = service
-            .set_capability(&CapabilityId(id.into()), value, false)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, ServiceError::Unavailable(_)),
-            "short mixer must refuse {id}"
-        );
-    }
+    let error = service
+        .set_capability(
+            &CapabilityId("mixer.line_out".into()),
+            CapabilityValue::Integer(51),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(_)),
+        "a short mixer must refuse mixer.line_out"
+    );
+    let value = service
+        .set_capability(
+            &CapabilityId("mixer.switch".into()),
+            CapabilityValue::Boolean(false),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Boolean(false));
 }
 
 #[tokio::test]

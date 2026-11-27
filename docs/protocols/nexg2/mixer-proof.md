@@ -44,6 +44,11 @@ restore pair clean: yes
 - The restore write was also followed by two identical reads matching the original payload.
 - The `0x1020` read-back is authoritative; the `0x2020` echo is recorded but not treated as proof of the effect.
 
+2026-11-27 follow-up: byte 0 of the 18-byte payload is a write header, not the
+sound console switch. The switch is `0x1019`/`0x0019`; see
+`switch-proof.md`. The channel layout and the two-read gate above are
+unaffected.
+
 ## Flag changes
 
 - `get_sound_console`: full 18-byte response layout (switch, kind, gt_in, seven `u16_be` channels), fixture `000000000064006400640064006400640064`, `verified = true`.
