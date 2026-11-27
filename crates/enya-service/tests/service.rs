@@ -83,7 +83,6 @@ async fn nexg_se_service() -> (Arc<Service>, Arc<CannedTransport>) {
     .await
 }
 
-#[allow(dead_code)]
 fn cap(id: &str) -> CapabilityId {
     CapabilityId(id.into())
 }
@@ -129,7 +128,6 @@ async fn stage3_service_with_map(
     (service, transport)
 }
 
-#[allow(dead_code)]
 async fn stage3_service_with_timeout(
     executor_timeout: Duration,
 ) -> (Arc<Service>, Arc<CannedTransport>) {
@@ -1661,4 +1659,373 @@ async fn preset_select_clears_tone_and_clone_cache() {
     let snapshot = service.state().await.unwrap();
     assert!(snapshot.state.tone.is_none());
     assert!(snapshot.state.clone_eq.is_none());
+}
+
+#[tokio::test]
+async fn set_dist_gain_preserves_other_fields() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(40));
+    let tone = service.tone().await.unwrap().tone;
+    let dist = tone.dist.unwrap();
+    assert_eq!(dist.gain, 40);
+    assert_eq!(dist.level, 10);
+    assert_eq!(dist.tone, 50);
+    assert_eq!(dist.mix, 100);
+}
+
+#[tokio::test]
+async fn stage3_write_rejects_non_se() {
+    let (service, _transport) = stage3_service_with_name("NEXG2").await;
+    let error = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "device_identity"));
+}
+
+#[tokio::test]
+async fn stage3_write_reads_the_identity_when_missing() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service.clear_version_for_test().await;
+    let value = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(40));
+}
+
+#[tokio::test]
+async fn stage3_write_fails_identity_when_the_version_read_fails() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.clear_version_for_test().await;
+    transport.drop_response_once(0x0000);
+    let error = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "device_identity"));
+}
+
+#[tokio::test]
+async fn eq_band_above_twenty_four_is_rejected() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let error = service
+        .set_capability(
+            &cap("tone.eq.guitar.band0"),
+            CapabilityValue::Integer(25),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::InvalidArgument(_)));
+}
+
+#[tokio::test]
+async fn guitar_eq_band_write_preserves_other_bands_and_level() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.eq.guitar.band0"),
+            CapabilityValue::Integer(11),
+            false,
+        )
+        .await
+        .unwrap();
+    let eq = service.tone().await.unwrap().tone.guitar_eq.unwrap();
+    assert_eq!(eq.bands[0], 11);
+    assert_eq!(eq.bands[1], 10);
+    assert_eq!(eq.level, 60);
+    assert_eq!(eq.switch, 1);
+}
+
+#[tokio::test]
+async fn fx_type_change_does_not_copy_the_old_pair() {
+    let (service, transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.fx.type"),
+            CapabilityValue::Text("1".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    let frames = written_frames(&transport);
+    let fx_write = frames
+        .iter()
+        .rev()
+        .find(|frame| frame.opcode == 0x0015)
+        .unwrap();
+    assert_eq!(&fx_write.payload[2..6], &[0, 0, 0, 0]);
+    let fx = service.tone().await.unwrap().tone.fx.unwrap();
+    assert_eq!(fx.kind, 1);
+    assert_eq!(fx.depth, 0);
+    assert_eq!(fx.rate, 0);
+}
+
+#[tokio::test]
+async fn enum_text_is_converted_to_wire_value() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(
+            &cap("tone.effects.fx.type"),
+            CapabilityValue::Text("3".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Text("3".into()));
+}
+
+#[tokio::test]
+async fn delay_type_enum_is_written_as_a_number() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(
+            &cap("tone.effects.delay.type"),
+            CapabilityValue::Text("1".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Text("1".into()));
+    let delay = service.tone().await.unwrap().tone.delay.unwrap();
+    assert_eq!(delay.kind, 1);
+    assert_eq!(delay.time, 500);
+}
+
+#[tokio::test]
+async fn read_back_mismatch_reports_effect_not_applied() {
+    let (service, transport) = connected_service_with_dist().await;
+    transport.ignore_write_once(0x0013);
+    let error = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::EffectNotApplied { .. }));
+}
+
+#[tokio::test]
+async fn ambiguous_read_back_is_rejected() {
+    let (service, transport) = connected_service_with_dist().await;
+    transport.queue_tone_payload(0x1013, vec![0, 0, 0, 10, 0, 30, 0, 50, 0, 100]);
+    let error = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "ambiguous_read_back"));
+}
+
+#[tokio::test]
+async fn comp_write_preserves_other_fields() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.comp.attack"),
+            CapabilityValue::Integer(120),
+            false,
+        )
+        .await
+        .unwrap();
+    let comp = service.tone().await.unwrap().tone.comp.unwrap();
+    assert_eq!(comp.attack, 120);
+    assert_eq!(comp.release, 10);
+    assert_eq!(comp.level, 50);
+    assert_eq!(comp.ratio, 5);
+    assert_eq!(comp.threshold, 50);
+    assert_eq!(comp.switch, 0);
+}
+
+#[tokio::test]
+async fn octave_write_preserves_other_fields() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.octave.dry"),
+            CapabilityValue::Integer(80),
+            false,
+        )
+        .await
+        .unwrap();
+    let octave = service.tone().await.unwrap().tone.octave.unwrap();
+    assert_eq!(octave.dry, 80);
+    assert_eq!(octave.wet, 50);
+    assert_eq!(octave.switch, 0);
+}
+
+#[tokio::test]
+async fn dry_write_preserves_other_fields() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.dry.level"),
+            CapabilityValue::Integer(90),
+            false,
+        )
+        .await
+        .unwrap();
+    let dry = service.tone().await.unwrap().tone.dry.unwrap();
+    assert_eq!(dry.level, 90);
+    assert_eq!(dry.switch, 1);
+}
+
+#[tokio::test]
+async fn fx_value_write_preserves_the_current_type_fields() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.fx.depth"),
+            CapabilityValue::Integer(70),
+            false,
+        )
+        .await
+        .unwrap();
+    let fx = service.tone().await.unwrap().tone.fx.unwrap();
+    assert_eq!(fx.depth, 70);
+    assert_eq!(fx.rate, 75);
+    assert_eq!(fx.pre_delay, 50);
+    assert_eq!(fx.level, 60);
+    assert_eq!(fx.kind, 0);
+}
+
+#[tokio::test]
+async fn reverb_write_preserves_other_fields() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.reverb.decay"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap();
+    let reverb = service.tone().await.unwrap().tone.reverb.unwrap();
+    assert_eq!(reverb.decay, 40);
+    assert_eq!(reverb.kind, 1);
+    assert_eq!(reverb.pre_delay, 20);
+    assert_eq!(reverb.lp, 90);
+    assert_eq!(reverb.hp, 30);
+    assert_eq!(reverb.level, 60);
+    assert_eq!(reverb.switch, 1);
+}
+
+#[tokio::test]
+async fn fx_type_change_rejects_fields_from_other_types() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.fx.type"),
+            CapabilityValue::Text("1".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    let error = service
+        .set_capability(
+            &cap("tone.effects.fx.pre_delay"),
+            CapabilityValue::Integer(10),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "not_applicable"));
+}
+
+#[tokio::test]
+async fn tone_write_sends_only_the_changed_block() {
+    let (service, transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap();
+    let writes: Vec<u16> = written_frames(&transport)
+        .into_iter()
+        .map(|frame| frame.opcode)
+        .filter(|opcode| *opcode != 0x0000 && *opcode < 0x1000)
+        .collect();
+    assert_eq!(writes, vec![0x0013]);
+}
+
+#[tokio::test]
+async fn guitar_eq_write_keeps_the_voice_and_bt_blocks() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.eq.guitar.band0"),
+            CapabilityValue::Integer(11),
+            false,
+        )
+        .await
+        .unwrap();
+    let tone = service.test_snapshot().await.state.tone.unwrap();
+    assert_eq!(tone.voice_eq.unwrap().bands[0], 7);
+    assert_eq!(tone.bt_eq.unwrap().bands[0], 12);
+    assert_eq!(tone.voice_reverb.unwrap().level, 50);
+}
+
+#[tokio::test]
+async fn read_back_timeout_invalidates_the_block() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.tone().await.unwrap();
+    transport.drop_response_once(0x1013);
+    let error = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "state_missing"));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.and_then(|tone| tone.dist).is_none());
+}
+
+#[tokio::test]
+async fn write_timeout_invalidates_the_block() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.tone().await.unwrap();
+    transport.drop_response_once(0x0013);
+    let error = service
+        .set_capability(
+            &cap("tone.effects.dist.gain"),
+            CapabilityValue::Integer(40),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.and_then(|tone| tone.dist).is_none());
 }

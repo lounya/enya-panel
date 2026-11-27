@@ -9,10 +9,10 @@ use enya_client::{
     ToolsSnapshot,
 };
 use enya_core::{
-    CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams,
-    DeviceProfile, DeviceState, EnyaGuitarDeviceEnum, Event, ProfileStore, SafetyLevel,
-    SoundConsoleModeState, SoundConsoleState, StatePath, ToneNameState, ToneSetState,
-    state_paths_for,
+    CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams, CompState,
+    DelayState, DeviceProfile, DeviceState, DistState, DryState, EnyaGuitarDeviceEnum, EqState,
+    Event, FxState, OctaveState, ProfileStore, ReverbState, SafetyLevel, SoundConsoleModeState,
+    SoundConsoleState, StatePath, ToneNameState, ToneSetState, ToneState, state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -749,6 +749,34 @@ impl Service {
         }
     }
 
+    async fn require_nexg_se(
+        state: &mut DeviceState,
+        executor: &Executor,
+    ) -> Result<(), ServiceError> {
+        if state.version.is_none() {
+            let plan = Self::read_plan(Command {
+                id: CommandId::GetVersion,
+                params: CommandParams::None,
+            });
+            match Self::execute_read(executor, &plan).await {
+                Ok(PlanOutcome::Completed { events }) => {
+                    for event in &events {
+                        state.apply(event);
+                    }
+                }
+                Err(_) => return Err(ServiceError::Unavailable("device_identity".into())),
+            }
+        }
+        match state
+            .version
+            .as_ref()
+            .map(|version| version.device_name.as_str())
+        {
+            Some(STAGE3_DEVICE_NAME) => Ok(()),
+            _ => Err(ServiceError::Unavailable("device_identity".into())),
+        }
+    }
+
     async fn read_tone_set(executor: &Executor) -> Result<ToneSetState, ServiceError> {
         let plan = Self::read_plan(Command {
             id: CommandId::GetToneSet,
@@ -848,6 +876,31 @@ impl Service {
             CommandId::SetSoundConsoleMode => {
                 Self::set_mixer_switch(state, &session.executor, value, spec, allow_destructive)
                     .await
+            }
+            CommandId::SetGuitarEq => {
+                Self::set_guitar_eq(state, &session.executor, &param.0, value, allow_destructive)
+                    .await
+            }
+            CommandId::SetComp => {
+                Self::set_comp(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetDist => {
+                Self::set_dist(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetOctave => {
+                Self::set_octave(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetFx => {
+                Self::set_fx(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetDry => {
+                Self::set_dry(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetDelay => {
+                Self::set_delay(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetReverb => {
+                Self::set_reverb(state, &session.executor, &param.0, value, allow_destructive).await
             }
             _ => Err(ServiceError::Unavailable(format!(
                 "unsupported set command: {command:?}"
@@ -1016,6 +1069,365 @@ impl Service {
             .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))
     }
 
+    async fn read_tone_block(
+        executor: &Executor,
+        block: ToneBlock,
+    ) -> Result<ToneState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: block.read_command(),
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        let mut state = DeviceState::default();
+        for event in &events {
+            state.apply(event);
+        }
+        let tone = state.tone.ok_or_else(state_missing)?;
+        if !tone_block_present(Some(&tone), block) {
+            return Err(state_missing());
+        }
+        Ok(tone)
+    }
+
+    async fn ensure_tone_block(
+        state: &mut DeviceState,
+        executor: &Executor,
+        block: ToneBlock,
+    ) -> Result<(), ServiceError> {
+        if tone_block_present(state.tone.as_ref(), block) {
+            return Ok(());
+        }
+        let read = match Self::read_tone_block(executor, block).await {
+            Ok(read) => read,
+            Err(_) => return Err(state_missing()),
+        };
+        merge_tone(state.tone.get_or_insert_default(), &read);
+        Ok(())
+    }
+
+    async fn commit_tone_block(
+        state: &mut DeviceState,
+        executor: &Executor,
+        block: ToneBlock,
+        command: Command,
+        field: &str,
+        expected: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command,
+                timeout: None,
+            }],
+            allow_destructive,
+        };
+        if let Err(error) = Self::execute_write(executor, &plan).await {
+            invalidate_tone_block(state, block);
+            return Err(error);
+        }
+        let first = match Self::read_tone_block(executor, block).await {
+            Ok(read) => read,
+            Err(error) => {
+                invalidate_tone_block(state, block);
+                return Err(read_back_error(error));
+            }
+        };
+        let second = match Self::read_tone_block(executor, block).await {
+            Ok(read) => read,
+            Err(error) => {
+                invalidate_tone_block(state, block);
+                return Err(read_back_error(error));
+            }
+        };
+        if first != second {
+            invalidate_tone_block(state, block);
+            return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
+        }
+        merge_tone(state.tone.get_or_insert_default(), &first);
+        let actual = tone_block_field(&first, block, field)?;
+        if actual != expected {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::Capability { expected, actual },
+            });
+        }
+        Ok(actual)
+    }
+
+    async fn set_guitar_eq(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::GuitarEq).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.guitar_eq)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = eq_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::GuitarEq,
+            Command {
+                id: CommandId::SetGuitarEq,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_comp(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::Comp).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.comp)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = comp_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Comp,
+            Command {
+                id: CommandId::SetComp,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_dist(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::Dist).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.dist)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = dist_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Dist,
+            Command {
+                id: CommandId::SetDist,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_octave(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::Octave).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.octave)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = octave_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Octave,
+            Command {
+                id: CommandId::SetOctave,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_fx(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::Fx).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.fx)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        if param == "kind" {
+            return Self::set_fx_type(state, executor, current, value, allow_destructive).await;
+        }
+        let params = fx_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Fx,
+            Command {
+                id: CommandId::SetFx,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_fx_type(
+        state: &mut DeviceState,
+        executor: &Executor,
+        current: FxState,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        let kind = u8_value("kind", &value)?;
+        if kind > 3 {
+            return Err(ServiceError::InvalidArgument(
+                "fx type is outside 0..=3".into(),
+            ));
+        }
+        // The four value slots change meaning with the type, so the target type
+        // starts at zero instead of inheriting the previous type's values.
+        let params = CommandParams::Fx {
+            switch: current.switch,
+            kind,
+            pre_delay: (kind == 0).then_some(0),
+            level: (kind == 0).then_some(0),
+            depth: 0,
+            rate: 0,
+            range: (kind == 3).then_some(0),
+            mix: (kind == 3).then_some(0),
+        };
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Fx,
+            Command {
+                id: CommandId::SetFx,
+                params,
+            },
+            "kind",
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_dry(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::Dry).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.dry)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = dry_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Dry,
+            Command {
+                id: CommandId::SetDry,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_delay(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::Delay).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.delay)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = delay_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Delay,
+            Command {
+                id: CommandId::SetDelay,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_reverb(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::Reverb).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.reverb)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = reverb_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::Reverb,
+            Command {
+                id: CommandId::SetReverb,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
     pub async fn shutdown(&self) {
         let mut slot = self.session.lock().await;
         let session = slot.session.take();
@@ -1181,6 +1593,475 @@ impl Service {
             }
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToneBlock {
+    GuitarEq,
+    Comp,
+    Dist,
+    Octave,
+    Fx,
+    Dry,
+    Delay,
+    Reverb,
+}
+
+impl ToneBlock {
+    fn read_command(self) -> CommandId {
+        match self {
+            Self::GuitarEq => CommandId::GetGuitarEq,
+            Self::Comp => CommandId::GetComp,
+            Self::Dist => CommandId::GetDist,
+            Self::Octave => CommandId::GetOctave,
+            Self::Fx => CommandId::GetFx,
+            Self::Dry => CommandId::GetDry,
+            Self::Delay => CommandId::GetDelay,
+            Self::Reverb => CommandId::GetReverb,
+        }
+    }
+}
+
+fn state_missing() -> ServiceError {
+    ServiceError::Unavailable("state_missing".into())
+}
+
+fn tone_block_present(tone: Option<&ToneState>, block: ToneBlock) -> bool {
+    let Some(tone) = tone else {
+        return false;
+    };
+    match block {
+        ToneBlock::GuitarEq => tone.guitar_eq.is_some(),
+        ToneBlock::Comp => tone.comp.is_some(),
+        ToneBlock::Dist => tone.dist.is_some(),
+        ToneBlock::Octave => tone.octave.is_some(),
+        ToneBlock::Fx => tone.fx.is_some(),
+        ToneBlock::Dry => tone.dry.is_some(),
+        ToneBlock::Delay => tone.delay.is_some(),
+        ToneBlock::Reverb => tone.reverb.is_some(),
+    }
+}
+
+fn merge_tone(target: &mut ToneState, source: &ToneState) {
+    target.guitar_eq = source.guitar_eq.or(target.guitar_eq);
+    target.voice_eq = source.voice_eq.or(target.voice_eq);
+    target.bt_eq = source.bt_eq.or(target.bt_eq);
+    target.voice_reverb = source.voice_reverb.or(target.voice_reverb);
+    target.comp = source.comp.or(target.comp);
+    target.dist = source.dist.or(target.dist);
+    target.octave = source.octave.or(target.octave);
+    target.fx = source.fx.or(target.fx);
+    target.dry = source.dry.or(target.dry);
+    target.delay = source.delay.or(target.delay);
+    target.reverb = source.reverb.or(target.reverb);
+}
+
+fn invalidate_tone_block(state: &mut DeviceState, block: ToneBlock) {
+    let Some(tone) = state.tone.as_mut() else {
+        return;
+    };
+    match block {
+        ToneBlock::GuitarEq => tone.guitar_eq = None,
+        ToneBlock::Comp => tone.comp = None,
+        ToneBlock::Dist => tone.dist = None,
+        ToneBlock::Octave => tone.octave = None,
+        ToneBlock::Fx => tone.fx = None,
+        ToneBlock::Dry => tone.dry = None,
+        ToneBlock::Delay => tone.delay = None,
+        ToneBlock::Reverb => tone.reverb = None,
+    }
+    if *tone == ToneState::default() {
+        state.tone = None;
+    }
+}
+
+fn read_back_error(error: ServiceError) -> ServiceError {
+    match issue_reason(&error) {
+        Some(_) => state_missing(),
+        None => error,
+    }
+}
+
+fn tone_block_field(
+    tone: &ToneState,
+    block: ToneBlock,
+    param: &str,
+) -> Result<CapabilityValue, ServiceError> {
+    match block {
+        ToneBlock::GuitarEq => eq_field(tone.guitar_eq.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::Comp => comp_field(tone.comp.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::Dist => dist_field(tone.dist.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::Octave => octave_field(tone.octave.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::Fx => fx_field(tone.fx.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::Dry => dry_field(tone.dry.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::Delay => delay_field(tone.delay.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::Reverb => reverb_field(tone.reverb.as_ref().ok_or_else(state_missing)?, param),
+    }
+}
+
+fn eq_field(eq: &EqState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    match param {
+        "switch" => Ok(CapabilityValue::Boolean(eq.switch != 0)),
+        "level" => Ok(CapabilityValue::Integer(i64::from(eq.level))),
+        other => {
+            let index = band_index(other).ok_or_else(|| unknown_tone_field(other))?;
+            Ok(CapabilityValue::Integer(i64::from(eq.bands[index])))
+        }
+    }
+}
+
+fn comp_field(comp: &CompState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(comp.switch != 0),
+        "attack" => CapabilityValue::Integer(i64::from(comp.attack)),
+        "release" => CapabilityValue::Integer(i64::from(comp.release)),
+        "level" => CapabilityValue::Integer(i64::from(comp.level)),
+        "ratio" => CapabilityValue::Integer(i64::from(comp.ratio)),
+        "threshold" => CapabilityValue::Integer(i64::from(comp.threshold)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn dist_field(dist: &DistState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(dist.switch != 0),
+        "level" => CapabilityValue::Integer(i64::from(dist.level)),
+        "gain" => CapabilityValue::Integer(i64::from(dist.gain)),
+        "tone" => CapabilityValue::Integer(i64::from(dist.tone)),
+        "mix" => CapabilityValue::Integer(i64::from(dist.mix)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn octave_field(octave: &OctaveState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(octave.switch != 0),
+        "dry" => CapabilityValue::Integer(i64::from(octave.dry)),
+        "wet" => CapabilityValue::Integer(i64::from(octave.wet)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn fx_field(fx: &FxState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(fx.switch != 0),
+        "kind" => CapabilityValue::Text(fx.kind.to_string()),
+        "pre_delay" => CapabilityValue::Integer(i64::from(fx.pre_delay)),
+        "level" => CapabilityValue::Integer(i64::from(fx.level)),
+        "depth" => CapabilityValue::Integer(i64::from(fx.depth)),
+        "rate" => CapabilityValue::Integer(i64::from(fx.rate)),
+        "range" => CapabilityValue::Integer(i64::from(fx.range)),
+        "mix" => CapabilityValue::Integer(i64::from(fx.mix)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn dry_field(dry: &DryState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(dry.switch != 0),
+        "level" => CapabilityValue::Integer(i64::from(dry.level)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn delay_field(delay: &DelayState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(delay.switch != 0),
+        "kind" => CapabilityValue::Text(delay.kind.to_string()),
+        "time" => CapabilityValue::Integer(i64::from(delay.time)),
+        "feedback" => CapabilityValue::Integer(i64::from(delay.feedback)),
+        "level" => CapabilityValue::Integer(i64::from(delay.level)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn reverb_field(reverb: &ReverbState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(reverb.switch != 0),
+        "kind" => CapabilityValue::Text(reverb.kind.to_string()),
+        "decay" => CapabilityValue::Integer(i64::from(reverb.decay)),
+        "pre_delay" => CapabilityValue::Integer(i64::from(reverb.pre_delay)),
+        "lp" => CapabilityValue::Integer(i64::from(reverb.lp)),
+        "hp" => CapabilityValue::Integer(i64::from(reverb.hp)),
+        "level" => CapabilityValue::Integer(i64::from(reverb.level)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn switch_value(param: &str, value: &CapabilityValue) -> Result<u8, ServiceError> {
+    match value {
+        CapabilityValue::Boolean(on) => Ok(u8::from(*on)),
+        _ => Err(ServiceError::InvalidArgument(format!(
+            "{param} needs a boolean"
+        ))),
+    }
+}
+
+fn u8_value(param: &str, value: &CapabilityValue) -> Result<u8, ServiceError> {
+    match value {
+        CapabilityValue::Integer(integer) => u8::try_from(*integer)
+            .map_err(|_| ServiceError::InvalidArgument(format!("{param} is out of range"))),
+        CapabilityValue::Text(text) => text
+            .parse::<u8>()
+            .map_err(|_| ServiceError::InvalidArgument(format!("{param} is not a number"))),
+        CapabilityValue::Boolean(_) => Err(ServiceError::InvalidArgument(format!(
+            "{param} needs a number"
+        ))),
+    }
+}
+
+fn u16_value(param: &str, value: &CapabilityValue) -> Result<u16, ServiceError> {
+    let CapabilityValue::Integer(integer) = value else {
+        return Err(ServiceError::InvalidArgument(format!(
+            "{param} needs an integer"
+        )));
+    };
+    u16::try_from(*integer)
+        .map_err(|_| ServiceError::InvalidArgument(format!("{param} is out of range")))
+}
+
+fn band_index(param: &str) -> Option<usize> {
+    let index = param.strip_prefix("band")?.parse::<usize>().ok()?;
+    (index < 10).then_some(index)
+}
+
+fn unknown_tone_field(param: &str) -> ServiceError {
+    ServiceError::Unavailable(format!("unknown tone field: {param}"))
+}
+
+fn eq_params(
+    current: EqState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut eq = current;
+    match param {
+        "switch" => eq.switch = switch_value(param, value)?,
+        "level" => eq.level = u16_value(param, value)?,
+        other => {
+            let index = band_index(other).ok_or_else(|| unknown_tone_field(other))?;
+            eq.bands[index] = u16_value(param, value)?;
+        }
+    }
+    Ok(CommandParams::Eq {
+        switch: eq.switch,
+        kind: eq.kind,
+        bands: eq.bands,
+        level: eq.level,
+    })
+}
+
+fn comp_params(
+    current: CompState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut comp = current;
+    match param {
+        "switch" => comp.switch = switch_value(param, value)?,
+        "attack" => comp.attack = u16_value(param, value)?,
+        "release" => comp.release = u16_value(param, value)?,
+        "level" => comp.level = u16_value(param, value)?,
+        "ratio" => comp.ratio = u16_value(param, value)?,
+        "threshold" => comp.threshold = u16_value(param, value)?,
+        other => return Err(unknown_tone_field(other)),
+    }
+    Ok(CommandParams::Comp {
+        switch: comp.switch,
+        attack: comp.attack,
+        release: comp.release,
+        level: comp.level,
+        ratio: comp.ratio,
+        threshold: comp.threshold,
+    })
+}
+
+fn dist_params(
+    current: DistState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut dist = current;
+    match param {
+        "switch" => dist.switch = switch_value(param, value)?,
+        "level" => dist.level = u16_value(param, value)?,
+        "gain" => dist.gain = u16_value(param, value)?,
+        "tone" => dist.tone = u16_value(param, value)?,
+        "mix" => dist.mix = u16_value(param, value)?,
+        other => return Err(unknown_tone_field(other)),
+    }
+    Ok(CommandParams::Dist {
+        switch: dist.switch,
+        level: dist.level,
+        gain: dist.gain,
+        tone: dist.tone,
+        mix: dist.mix,
+    })
+}
+
+fn octave_params(
+    current: OctaveState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut octave = current;
+    match param {
+        "switch" => octave.switch = switch_value(param, value)?,
+        "dry" => octave.dry = u16_value(param, value)?,
+        "wet" => octave.wet = u16_value(param, value)?,
+        other => return Err(unknown_tone_field(other)),
+    }
+    Ok(CommandParams::Octave {
+        switch: octave.switch,
+        dry: octave.dry,
+        wet: octave.wet,
+    })
+}
+
+fn fx_params(
+    current: FxState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut fx = current;
+    match param {
+        "switch" => fx.switch = switch_value(param, value)?,
+        "depth" => fx.depth = u16_value(param, value)?,
+        "rate" => fx.rate = u16_value(param, value)?,
+        "pre_delay" | "level" => {
+            if current.kind != 0 {
+                return Err(ServiceError::Unavailable("not_applicable".into()));
+            }
+            if param == "pre_delay" {
+                fx.pre_delay = u16_value(param, value)?;
+            } else {
+                fx.level = u16_value(param, value)?;
+            }
+        }
+        "range" | "mix" => {
+            if current.kind != 3 {
+                return Err(ServiceError::Unavailable("not_applicable".into()));
+            }
+            if param == "range" {
+                fx.range = u16_value(param, value)?;
+            } else {
+                fx.mix = u16_value(param, value)?;
+            }
+        }
+        other => return Err(unknown_tone_field(other)),
+    }
+    fx_command_params(&fx)
+}
+
+fn fx_command_params(fx: &FxState) -> Result<CommandParams, ServiceError> {
+    let params = match fx.kind {
+        0 => CommandParams::Fx {
+            switch: fx.switch,
+            kind: fx.kind,
+            pre_delay: Some(fx.pre_delay),
+            level: Some(fx.level),
+            depth: fx.depth,
+            rate: fx.rate,
+            range: None,
+            mix: None,
+        },
+        1 | 2 => CommandParams::Fx {
+            switch: fx.switch,
+            kind: fx.kind,
+            pre_delay: None,
+            level: None,
+            depth: fx.depth,
+            rate: fx.rate,
+            range: None,
+            mix: None,
+        },
+        3 => CommandParams::Fx {
+            switch: fx.switch,
+            kind: fx.kind,
+            pre_delay: None,
+            level: None,
+            depth: fx.depth,
+            rate: fx.rate,
+            range: Some(fx.range),
+            mix: Some(fx.mix),
+        },
+        _ => return Err(state_missing()),
+    };
+    Ok(params)
+}
+
+fn dry_params(
+    current: DryState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut dry = current;
+    match param {
+        "switch" => dry.switch = switch_value(param, value)?,
+        "level" => dry.level = u16_value(param, value)?,
+        other => return Err(unknown_tone_field(other)),
+    }
+    Ok(CommandParams::Dry {
+        switch: dry.switch,
+        level: dry.level,
+    })
+}
+
+fn delay_params(
+    current: DelayState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut delay = current;
+    match param {
+        "switch" => delay.switch = switch_value(param, value)?,
+        "kind" => delay.kind = u8_value(param, value)?,
+        "time" => delay.time = u16_value(param, value)?,
+        "feedback" => delay.feedback = u16_value(param, value)?,
+        "level" => delay.level = u16_value(param, value)?,
+        other => return Err(unknown_tone_field(other)),
+    }
+    Ok(CommandParams::Delay {
+        switch: delay.switch,
+        kind: delay.kind,
+        time: delay.time,
+        feedback: delay.feedback,
+        level: delay.level,
+    })
+}
+
+fn reverb_params(
+    current: ReverbState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut reverb = current;
+    match param {
+        "switch" => reverb.switch = switch_value(param, value)?,
+        "kind" => reverb.kind = u8_value(param, value)?,
+        "decay" => reverb.decay = u16_value(param, value)?,
+        "pre_delay" => reverb.pre_delay = u16_value(param, value)?,
+        "lp" => reverb.lp = u16_value(param, value)?,
+        "hp" => reverb.hp = u16_value(param, value)?,
+        "level" => reverb.level = u16_value(param, value)?,
+        other => return Err(unknown_tone_field(other)),
+    }
+    Ok(CommandParams::Reverb {
+        switch: reverb.switch,
+        kind: reverb.kind,
+        decay: reverb.decay,
+        pre_delay: reverb.pre_delay,
+        lp: reverb.lp,
+        hp: reverb.hp,
+        level: reverb.level,
+    })
 }
 
 fn validate_preset_index(bank: u8, preset: u8) -> Result<(), ServiceError> {
