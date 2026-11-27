@@ -1,15 +1,35 @@
 import type { ApiResponse } from "./api/ApiResponse";
 import type { CapabilityValue } from "./api/CapabilityValue";
 import type { CapabilityView } from "./api/CapabilityView";
+import type { CloneEqState } from "./api/CloneEqState";
 import type { DeviceSelector } from "./api/DeviceSelector";
 import type { DeviceState } from "./api/DeviceState";
 import type { DeviceSummary } from "./api/DeviceSummary";
 import type { StateIssue } from "./api/StateIssue";
 import type { ToneNameState } from "./api/ToneNameState";
+import type { ToneState } from "./api/ToneState";
+import type { ToolsState } from "./api/ToolsState";
 import * as daemon from "./daemon";
 import { applyLocale, initialLocale, type PanelLocale } from "./i18n";
 
 export type ConnectionState = "offline" | "online" | "connected";
+
+export function emptyDeviceState(): DeviceState {
+  return {
+    version: null,
+    active_state: null,
+    identity: null,
+    global: null,
+    mixer: null,
+    tone_set: null,
+    reset_status: null,
+    wireless: null,
+    tone: null,
+    tools: null,
+    lamp: null,
+    clone_eq: null,
+  };
+}
 
 export class PanelStore {
   connection = $state<ConnectionState>("offline");
@@ -87,6 +107,57 @@ export class PanelStore {
       return;
     }
     this.fail(response);
+  }
+
+  async refreshTone(): Promise<void> {
+    const response = await this.call(() => daemon.tone());
+    if (!response) {
+      return;
+    }
+    if (response.type === "tone") {
+      this.applyTone(response.data.tone, response.data.missing);
+      return;
+    }
+    this.fail(response);
+  }
+
+  async refreshTools(): Promise<void> {
+    const response = await this.call(() => daemon.tools());
+    if (!response) {
+      return;
+    }
+    if (response.type === "tools") {
+      this.applyTools(response.data.tools, response.data.missing);
+      return;
+    }
+    this.fail(response);
+  }
+
+  async refreshCloneEq(): Promise<void> {
+    const response = await this.call(() => daemon.cloneEq());
+    if (!response) {
+      return;
+    }
+    if (response.type === "clone_eq") {
+      this.applyCloneEq(response.data.clone_eq, response.data.missing);
+      return;
+    }
+    this.fail(response);
+  }
+
+  applyTone(tone: ToneState, missing: StateIssue[] = []): void {
+    this.state = { ...emptyDeviceState(), ...(this.state ?? {}), tone };
+    this.replaceMissing("tone.", missing);
+  }
+
+  applyTools(tools: ToolsState, missing: StateIssue[] = []): void {
+    this.state = { ...emptyDeviceState(), ...(this.state ?? {}), tools };
+    this.replaceMissing("tools.", missing);
+  }
+
+  applyCloneEq(cloneEq: CloneEqState, missing: StateIssue[] = []): void {
+    this.state = { ...emptyDeviceState(), ...(this.state ?? {}), clone_eq: cloneEq };
+    this.replaceMissing("clone_eq.", missing);
   }
 
   async refreshPresets(): Promise<void> {
@@ -208,6 +279,13 @@ export class PanelStore {
       );
     }
     return true;
+  }
+
+  private replaceMissing(prefix: string, missing: StateIssue[]): void {
+    this.missing = [
+      ...this.missing.filter((issue) => !issue.paths.some((path) => path.startsWith(prefix))),
+      ...missing,
+    ];
   }
 
   private resetSession(): void {

@@ -10,13 +10,38 @@ const capabilityIds = [
   "preset.grid",
 ];
 
+const toneToolsLabels = [
+  "capability.tone", "capability.tone.eq",
+  "capability.tone.eq.guitar", "capability.tone.eq.voice", "capability.tone.eq.bluetooth", "capability.tone.eq.voice_reverb",
+  "capability.tone.effects",
+  "capability.tone.comp", "capability.tone.dist", "capability.tone.octave", "capability.tone.fx", "capability.tone.dry", "capability.tone.delay", "capability.tone.reverb",
+  "capability.tone.eq.band0", "capability.tone.eq.band1", "capability.tone.eq.band2", "capability.tone.eq.band3", "capability.tone.eq.band4",
+  "capability.tone.eq.band5", "capability.tone.eq.band6", "capability.tone.eq.band7", "capability.tone.eq.band8", "capability.tone.eq.band9",
+  "capability.tone.eq.guitar.switch", "capability.tone.eq.guitar.type", "capability.tone.eq.guitar.level",
+  "capability.tone.eq.voice.switch", "capability.tone.eq.voice.type", "capability.tone.eq.voice.level",
+  "capability.tone.eq.bluetooth.switch", "capability.tone.eq.bluetooth.type", "capability.tone.eq.bluetooth.level",
+  "capability.tone.eq.voice_reverb.switch", "capability.tone.eq.voice_reverb.type", "capability.tone.eq.voice_reverb.level",
+  "capability.tone.comp.switch", "capability.tone.comp.attack", "capability.tone.comp.release", "capability.tone.comp.level", "capability.tone.comp.ratio", "capability.tone.comp.threshold",
+  "capability.tone.dist.switch", "capability.tone.dist.level", "capability.tone.dist.gain", "capability.tone.dist.tone", "capability.tone.dist.mix",
+  "capability.tone.octave.switch", "capability.tone.octave.dry", "capability.tone.octave.wet",
+  "capability.tone.fx.switch", "capability.tone.fx.type", "capability.tone.fx.pre_delay", "capability.tone.fx.level", "capability.tone.fx.rate", "capability.tone.fx.depth", "capability.tone.fx.range", "capability.tone.fx.mix",
+  "capability.tone.dry.switch", "capability.tone.dry.level",
+  "capability.tone.delay.switch", "capability.tone.delay.type", "capability.tone.delay.time", "capability.tone.delay.feedback", "capability.tone.delay.level",
+  "capability.tone.reverb.switch", "capability.tone.reverb.type", "capability.tone.reverb.decay", "capability.tone.reverb.pre_delay", "capability.tone.reverb.lp", "capability.tone.reverb.hp", "capability.tone.reverb.level",
+  "capability.tools", "capability.tools.drum", "capability.tools.loop",
+  "capability.tools.drum_follow", "capability.tools.drum_switch", "capability.tools.drum_style", "capability.tools.drum_volume",
+  "capability.tools.bpm", "capability.tools.loop_volume",
+];
+
 const reasonIds = [
   "command_missing", "profile_unverified", "effect_unverified", "state_missing", "inactive", "read_only", "unsupported",
 ];
 
 const required = [
-  "app_title", "nav_connect", "nav_device", "nav_mixer", "nav_presets",
+  "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets",
+  "tone_title", "tone_missing", "tools_title", "tools_missing",
   ...capabilityIds.map((id) => `capability.${id}`),
+  ...toneToolsLabels,
   ...reasonIds.map((id) => `reason.${id}`),
 ];
 

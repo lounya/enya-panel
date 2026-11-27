@@ -88,6 +88,21 @@ async fn state(state: State<'_, AppState>) -> Result<ApiResponse, String> {
 }
 
 #[tauri::command]
+async fn tone(state: State<'_, AppState>) -> Result<ApiResponse, String> {
+    forward(&state, ApiRequest::Tone).await
+}
+
+#[tauri::command]
+async fn tools(state: State<'_, AppState>) -> Result<ApiResponse, String> {
+    forward(&state, ApiRequest::Tools).await
+}
+
+#[tauri::command]
+async fn clone_eq(state: State<'_, AppState>) -> Result<ApiResponse, String> {
+    forward(&state, ApiRequest::CloneEq).await
+}
+
+#[tauri::command]
 async fn presets(state: State<'_, AppState>) -> Result<ApiResponse, String> {
     forward(&state, ApiRequest::Presets).await
 }
@@ -149,6 +164,9 @@ pub fn run() {
             disconnect,
             capabilities,
             state,
+            tone,
+            tools,
+            clone_eq,
             presets,
             set_capability,
             preset_select,

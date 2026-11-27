@@ -28,6 +28,18 @@ export function state(): Promise<ApiResponse> {
   return invoke<ApiResponse>("state");
 }
 
+export function tone(): Promise<ApiResponse> {
+  return invoke<ApiResponse>("tone");
+}
+
+export function tools(): Promise<ApiResponse> {
+  return invoke<ApiResponse>("tools");
+}
+
+export function cloneEq(): Promise<ApiResponse> {
+  return invoke<ApiResponse>("clone_eq");
+}
+
 export function presets(): Promise<ApiResponse> {
   return invoke<ApiResponse>("presets");
 }
