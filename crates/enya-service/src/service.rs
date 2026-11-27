@@ -13,7 +13,7 @@ use enya_core::{
     DelayState, DeviceProfile, DeviceState, DistState, DryState, EnyaGuitarDeviceEnum, EqState,
     Event, FxState, GlobalSettings, LampState, OctaveState, ProfileStore, ReverbState, SafetyLevel,
     SoundConsoleModeState, SoundConsoleState, StatePath, ToneNameState, ToneSetState, ToneState,
-    ToolsState, state_paths_for,
+    ToolsState, VoiceReverbState, state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -903,6 +903,17 @@ impl Service {
             CommandId::SetReverb => {
                 Self::set_reverb(state, &session.executor, &param.0, value, allow_destructive).await
             }
+            CommandId::SetVoiceEq => {
+                Self::set_voice_eq(state, &session.executor, &param.0, value, allow_destructive)
+                    .await
+            }
+            CommandId::SetBtEq => {
+                Self::set_bt_eq(state, &session.executor, &param.0, value, allow_destructive).await
+            }
+            CommandId::SetVoiceReverb => {
+                Self::set_voice_reverb(state, &session.executor, &param.0, value, allow_destructive)
+                    .await
+            }
             CommandId::SetGlobalSettings => {
                 Self::set_global_settings(
                     state,
@@ -1490,6 +1501,93 @@ impl Service {
         .await
     }
 
+    async fn set_voice_eq(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::VoiceEq).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.voice_eq)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = eq_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::VoiceEq,
+            Command {
+                id: CommandId::SetVoiceEq,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_bt_eq(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::BtEq).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.bt_eq)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = eq_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::BtEq,
+            Command {
+                id: CommandId::SetBtEq,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
+    async fn set_voice_reverb(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        Self::ensure_tone_block(state, executor, ToneBlock::VoiceReverb).await?;
+        let current = state
+            .tone
+            .and_then(|tone| tone.voice_reverb)
+            .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?;
+        let params = voice_reverb_params(current, param, &value)?;
+        Self::commit_tone_block(
+            state,
+            executor,
+            ToneBlock::VoiceReverb,
+            Command {
+                id: CommandId::SetVoiceReverb,
+                params,
+            },
+            param,
+            value,
+            allow_destructive,
+        )
+        .await
+    }
+
     async fn set_global_settings(
         state: &mut DeviceState,
         executor: &Executor,
@@ -1857,6 +1955,9 @@ impl Service {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToneBlock {
     GuitarEq,
+    VoiceEq,
+    BtEq,
+    VoiceReverb,
     Comp,
     Dist,
     Octave,
@@ -1870,6 +1971,9 @@ impl ToneBlock {
     fn read_command(self) -> CommandId {
         match self {
             Self::GuitarEq => CommandId::GetGuitarEq,
+            Self::VoiceEq => CommandId::GetVoiceEq,
+            Self::BtEq => CommandId::GetBtEq,
+            Self::VoiceReverb => CommandId::GetVoiceReverb,
             Self::Comp => CommandId::GetComp,
             Self::Dist => CommandId::GetDist,
             Self::Octave => CommandId::GetOctave,
@@ -1891,6 +1995,9 @@ fn tone_block_present(tone: Option<&ToneState>, block: ToneBlock) -> bool {
     };
     match block {
         ToneBlock::GuitarEq => tone.guitar_eq.is_some(),
+        ToneBlock::VoiceEq => tone.voice_eq.is_some(),
+        ToneBlock::BtEq => tone.bt_eq.is_some(),
+        ToneBlock::VoiceReverb => tone.voice_reverb.is_some(),
         ToneBlock::Comp => tone.comp.is_some(),
         ToneBlock::Dist => tone.dist.is_some(),
         ToneBlock::Octave => tone.octave.is_some(),
@@ -1921,6 +2028,9 @@ fn invalidate_tone_block(state: &mut DeviceState, block: ToneBlock) {
     };
     match block {
         ToneBlock::GuitarEq => tone.guitar_eq = None,
+        ToneBlock::VoiceEq => tone.voice_eq = None,
+        ToneBlock::BtEq => tone.bt_eq = None,
+        ToneBlock::VoiceReverb => tone.voice_reverb = None,
         ToneBlock::Comp => tone.comp = None,
         ToneBlock::Dist => tone.dist = None,
         ToneBlock::Octave => tone.octave = None,
@@ -1948,6 +2058,11 @@ fn tone_block_field(
 ) -> Result<CapabilityValue, ServiceError> {
     match block {
         ToneBlock::GuitarEq => eq_field(tone.guitar_eq.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::VoiceEq => eq_field(tone.voice_eq.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::BtEq => eq_field(tone.bt_eq.as_ref().ok_or_else(state_missing)?, param),
+        ToneBlock::VoiceReverb => {
+            voice_reverb_field(tone.voice_reverb.as_ref().ok_or_else(state_missing)?, param)
+        }
         ToneBlock::Comp => comp_field(tone.comp.as_ref().ok_or_else(state_missing)?, param),
         ToneBlock::Dist => dist_field(tone.dist.as_ref().ok_or_else(state_missing)?, param),
         ToneBlock::Octave => octave_field(tone.octave.as_ref().ok_or_else(state_missing)?, param),
@@ -2048,6 +2163,19 @@ fn reverb_field(reverb: &ReverbState, param: &str) -> Result<CapabilityValue, Se
         "pre_delay" => CapabilityValue::Integer(i64::from(reverb.pre_delay)),
         "lp" => CapabilityValue::Integer(i64::from(reverb.lp)),
         "hp" => CapabilityValue::Integer(i64::from(reverb.hp)),
+        "level" => CapabilityValue::Integer(i64::from(reverb.level)),
+        other => return Err(unknown_tone_field(other)),
+    };
+    Ok(value)
+}
+
+fn voice_reverb_field(
+    reverb: &VoiceReverbState,
+    param: &str,
+) -> Result<CapabilityValue, ServiceError> {
+    let value = match param {
+        "switch" => CapabilityValue::Boolean(reverb.switch != 0),
+        "kind" => CapabilityValue::Text(reverb.kind.to_string()),
         "level" => CapabilityValue::Integer(i64::from(reverb.level)),
         other => return Err(unknown_tone_field(other)),
     };
@@ -2359,6 +2487,25 @@ fn reverb_params(
         pre_delay: reverb.pre_delay,
         lp: reverb.lp,
         hp: reverb.hp,
+        level: reverb.level,
+    })
+}
+
+fn voice_reverb_params(
+    current: VoiceReverbState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut reverb = current;
+    match param {
+        "switch" => reverb.switch = switch_value(param, value)?,
+        "kind" => reverb.kind = u8_value(param, value)?,
+        "level" => reverb.level = u16_value(param, value)?,
+        other => return Err(unknown_tone_field(other)),
+    }
+    Ok(CommandParams::VoiceReverb {
+        switch: reverb.switch,
+        kind: reverb.kind,
         level: reverb.level,
     })
 }

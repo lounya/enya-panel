@@ -1995,6 +1995,60 @@ async fn guitar_eq_write_keeps_the_voice_and_bt_blocks() {
 }
 
 #[tokio::test]
+async fn voice_eq_write_preserves_other_bands() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.eq.voice.band0"),
+            CapabilityValue::Integer(8),
+            false,
+        )
+        .await
+        .unwrap();
+    let eq = service.tone().await.unwrap().tone.voice_eq.unwrap();
+    assert_eq!(eq.bands[0], 8);
+    assert_eq!(eq.bands[1], 12);
+    assert_eq!(eq.switch, 1);
+    assert_eq!(eq.level, 60);
+}
+
+#[tokio::test]
+async fn bt_eq_write_preserves_other_bands() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.eq.bluetooth.band0"),
+            CapabilityValue::Integer(13),
+            false,
+        )
+        .await
+        .unwrap();
+    let eq = service.tone().await.unwrap().tone.bt_eq.unwrap();
+    assert_eq!(eq.bands[0], 13);
+    assert_eq!(eq.bands[1], 12);
+    assert_eq!(eq.switch, 1);
+    assert_eq!(eq.level, 60);
+}
+
+#[tokio::test]
+async fn voice_reverb_write_preserves_type_and_switch() {
+    let (service, _transport) = connected_service_with_dist().await;
+    service
+        .set_capability(
+            &cap("tone.eq.voice_reverb.level"),
+            CapabilityValue::Integer(49),
+            false,
+        )
+        .await
+        .unwrap();
+    let tone = service.tone().await.unwrap().tone;
+    let reverb = tone.voice_reverb.unwrap();
+    assert_eq!(reverb.level, 49);
+    assert_eq!(reverb.kind, 0);
+    assert_eq!(reverb.switch, 1);
+}
+
+#[tokio::test]
 async fn read_back_timeout_invalidates_the_block() {
     let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
     service.tone().await.unwrap();
