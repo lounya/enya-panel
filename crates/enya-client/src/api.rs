@@ -52,6 +52,8 @@ pub enum ApiRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
+// DeviceState now carries every stage 3 block; boxing it would leak into the wire shape.
+#[allow(clippy::large_enum_variant)]
 pub enum ApiResponse {
     Hello {
         version: u32,
@@ -265,6 +267,8 @@ impl ApiValue {
             Event::ResetStatus(value) => Some(Self::ResetStatus(*value)),
             Event::WirelessPair(value) => Some(Self::WirelessPair(*value)),
             Event::Raw { .. } => None,
+            // stage 3 event arms land in Task 3
+            _ => None,
         }
     }
 }

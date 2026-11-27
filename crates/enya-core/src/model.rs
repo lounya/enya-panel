@@ -116,6 +116,35 @@ pub enum CommandId {
     SaveToneName,
     SetActiveState,
     SetToneMode,
+    GetGuitarEq,
+    GetVoiceEq,
+    GetBtEq,
+    GetVoiceReverb,
+    GetComp,
+    GetDist,
+    GetOctave,
+    GetFx,
+    GetDry,
+    GetDelay,
+    GetReverb,
+    GetCloneEq,
+    GetLamp,
+    GetTools,
+    SetGuitarEq,
+    SetVoiceEq,
+    SetBtEq,
+    SetVoiceReverb,
+    SetComp,
+    SetDist,
+    SetOctave,
+    SetFx,
+    SetDry,
+    SetDelay,
+    SetReverb,
+    SetCloneEq,
+    SetLamp,
+    SetTools,
+    SetWirelessPair,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +191,92 @@ pub enum CommandParams {
     ToneMode {
         mode: u8,
     },
+    Eq {
+        switch: u8,
+        kind: u8,
+        bands: [u16; 10],
+        level: u16,
+    },
+    VoiceReverb {
+        switch: u8,
+        kind: u8,
+        level: u16,
+    },
+    Comp {
+        switch: u8,
+        attack: u16,
+        release: u16,
+        level: u16,
+        ratio: u16,
+        threshold: u16,
+    },
+    Dist {
+        switch: u8,
+        level: u16,
+        gain: u16,
+        tone: u16,
+        mix: u16,
+    },
+    Octave {
+        switch: u8,
+        dry: u16,
+        wet: u16,
+    },
+    Fx {
+        switch: u8,
+        kind: u8,
+        pre_delay: Option<u16>,
+        level: Option<u16>,
+        depth: u16,
+        rate: u16,
+        range: Option<u16>,
+        mix: Option<u16>,
+    },
+    Dry {
+        switch: u8,
+        level: u16,
+    },
+    Delay {
+        switch: u8,
+        kind: u8,
+        time: u16,
+        feedback: u16,
+        level: u16,
+    },
+    Reverb {
+        switch: u8,
+        kind: u8,
+        decay: u16,
+        pre_delay: u16,
+        lp: u16,
+        hp: u16,
+        level: u16,
+    },
+    CloneEq {
+        switch: u8,
+        kind: u8,
+        freqs: [u16; 20],
+        gains: [u16; 20],
+    },
+    Lamp {
+        mode: u8,
+        red: u8,
+        green: u8,
+        blue: u8,
+    },
+    Tools {
+        drum_follow: u8,
+        drum_switch: u8,
+        drum_style: u8,
+        bpm: u8,
+        loop_volume: u8,
+        drum_volume: u8,
+        board_key: u8,
+    },
+    WirelessPair {
+        part_type: u8,
+        mode: u8,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +291,20 @@ pub enum Event {
     ToneName(ToneNameState),
     ResetStatus(u8),
     WirelessPair(WirelessPairState),
+    GuitarEq(EqState),
+    VoiceEq(EqState),
+    BtEq(EqState),
+    VoiceReverb(VoiceReverbState),
+    Comp(CompState),
+    Dist(DistState),
+    Octave(OctaveState),
+    Fx(FxState),
+    Dry(DryState),
+    Delay(DelayState),
+    Reverb(ReverbState),
+    CloneEq(CloneEqState),
+    Lamp(LampState),
+    Tools(ToolsState),
     Raw { opcode: u16, payload: Vec<u8> },
 }
 
@@ -260,6 +389,151 @@ pub struct ToneNameState {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EqState {
+    pub switch: u8,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub bands: [u16; 10],
+    pub level: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CompState {
+    pub switch: u8,
+    pub attack: u16,
+    pub release: u16,
+    pub level: u16,
+    pub ratio: u16,
+    pub threshold: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DistState {
+    pub switch: u8,
+    pub level: u16,
+    pub gain: u16,
+    pub tone: u16,
+    pub mix: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct OctaveState {
+    pub switch: u8,
+    pub dry: u16,
+    pub wet: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FxState {
+    pub switch: u8,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub pre_delay: u16,
+    pub level: u16,
+    pub rate: u16,
+    pub depth: u16,
+    pub range: u16,
+    pub mix: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DryState {
+    pub switch: u8,
+    pub level: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DelayState {
+    pub switch: u8,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub time: u16,
+    pub feedback: u16,
+    pub level: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ReverbState {
+    pub switch: u8,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub decay: u16,
+    pub pre_delay: u16,
+    pub lp: u16,
+    pub hp: u16,
+    pub level: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VoiceReverbState {
+    pub switch: u8,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub level: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CloneEqState {
+    pub switch: u8,
+    #[serde(rename = "type")]
+    pub kind: u8,
+    pub freqs: [u16; 20],
+    pub gains: [u16; 20],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LampState {
+    pub mode: u8,
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ToolsState {
+    pub drum_follow: u8,
+    pub drum_switch: u8,
+    pub drum_style: u8,
+    /// Wire value, UI = bpm + 40.
+    pub bpm: u8,
+    pub loop_volume: u8,
+    pub drum_volume: u8,
+    pub ft_status: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ToneState {
+    pub guitar_eq: Option<EqState>,
+    pub voice_eq: Option<EqState>,
+    pub bt_eq: Option<EqState>,
+    pub voice_reverb: Option<VoiceReverbState>,
+    pub comp: Option<CompState>,
+    pub dist: Option<DistState>,
+    pub octave: Option<OctaveState>,
+    pub fx: Option<FxState>,
+    pub dry: Option<DryState>,
+    pub delay: Option<DelayState>,
+    pub reverb: Option<ReverbState>,
+}
+
+pub fn clamp_clone_gain(value: u16) -> u16 {
+    value.min(24)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DeviceState {
@@ -271,6 +545,10 @@ pub struct DeviceState {
     pub tone_set: Option<ToneSetState>,
     pub reset_status: Option<u8>,
     pub wireless: Option<WirelessPairState>,
+    pub tone: Option<ToneState>,
+    pub tools: Option<ToolsState>,
+    pub lamp: Option<LampState>,
+    pub clone_eq: Option<CloneEqState>,
 }
 
 #[test]
@@ -350,4 +628,35 @@ fn device_state_applies_reset_status_and_wireless() {
             mic_status: 0
         })
     );
+}
+
+#[test]
+fn tone_state_round_trips() {
+    let state = ToneState {
+        guitar_eq: Some(EqState {
+            switch: 1,
+            kind: 0,
+            bands: [10; 10],
+            level: 60,
+        }),
+        ..ToneState::default()
+    };
+    let json = serde_json::to_value(state).unwrap();
+    assert_eq!(json["guitar_eq"]["type"], 0);
+    assert_eq!(json["guitar_eq"]["bands"][0], 10);
+}
+
+#[test]
+fn tools_bpm_is_wire_value() {
+    let tools = ToolsState {
+        bpm: 80,
+        ..ToolsState::default()
+    };
+    assert_eq!(tools.bpm + 40, 120);
+}
+
+#[test]
+fn clone_gain_is_clamped_to_twenty_four() {
+    assert_eq!(clamp_clone_gain(25), 24);
+    assert_eq!(clamp_clone_gain(24), 24);
 }

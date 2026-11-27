@@ -165,6 +165,8 @@ impl Nexg2CommandMap {
             CommandParams::ToneMode { mode } => {
                 write_param(&mut payload, spec, "mode", &[*mode])?;
             }
+            // stage 3 write arms land in Task 10
+            _ => return Err(EncodeError::UnsupportedCommand),
         }
         Ok(vec![Frame {
             opcode: spec.request_opcode,
