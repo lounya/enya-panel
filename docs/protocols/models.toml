@@ -867,17 +867,21 @@ children = ["lamp.mode", "lamp.red", "lamp.green", "lamp.blue"]
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.switch"
 label_key = "capability.tone.eq.guitar.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.type"
@@ -897,167 +901,244 @@ state_path = "tone.guitar_eq.type"
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band0"
 label_key = "capability.tone.eq.band0"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.0"
+param = "band0"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band1"
 label_key = "capability.tone.eq.band1"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.1"
+param = "band1"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band2"
 label_key = "capability.tone.eq.band2"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.2"
+param = "band2"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band3"
 label_key = "capability.tone.eq.band3"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.3"
+param = "band3"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band4"
 label_key = "capability.tone.eq.band4"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.4"
+param = "band4"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band5"
 label_key = "capability.tone.eq.band5"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.5"
+param = "band5"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band6"
 label_key = "capability.tone.eq.band6"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.6"
+param = "band6"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band7"
 label_key = "capability.tone.eq.band7"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.7"
+param = "band7"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band8"
 label_key = "capability.tone.eq.band8"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.8"
+param = "band8"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.band9"
 label_key = "capability.tone.eq.band9"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 24
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.bands.9"
+param = "band9"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.guitar.level"
 label_key = "capability.tone.eq.guitar.level"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.guitar_eq.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.eq.voice.switch"
@@ -1497,542 +1578,778 @@ state_path = "tone.voice_reverb.level"
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.comp.switch"
 label_key = "capability.tone.comp.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.comp.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.comp.attack"
 label_key = "capability.tone.comp.attack"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 200
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.comp.attack"
+param = "attack"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.comp.release"
 label_key = "capability.tone.comp.release"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 200
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.comp.release"
+param = "release"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.comp.level"
 label_key = "capability.tone.comp.level"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.comp.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.comp.ratio"
 label_key = "capability.tone.comp.ratio"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.comp.ratio"
+param = "ratio"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.comp.threshold"
 label_key = "capability.tone.comp.threshold"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.comp.threshold"
+param = "threshold"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.dist.switch"
 label_key = "capability.tone.dist.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.dist.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.dist.level"
 label_key = "capability.tone.dist.level"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.dist.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.dist.gain"
 label_key = "capability.tone.dist.gain"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.dist.gain"
+param = "gain"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.dist.tone"
 label_key = "capability.tone.dist.tone"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.dist.tone"
+param = "tone"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.dist.mix"
 label_key = "capability.tone.dist.mix"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.dist.mix"
+param = "mix"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.octave.switch"
 label_key = "capability.tone.octave.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.octave.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_octave"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.octave.dry"
 label_key = "capability.tone.octave.dry"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.octave.dry"
+param = "dry"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_octave"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.octave.wet"
 label_key = "capability.tone.octave.wet"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.octave.wet"
+param = "wet"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_octave"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.switch"
 label_key = "capability.tone.fx.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.type"
 label_key = "capability.tone.fx.type"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tone.fx.type.0" },
+  { value = "1", label_key = "capability.tone.fx.type.1" },
+  { value = "2", label_key = "capability.tone.fx.type.2" },
+  { value = "3", label_key = "capability.tone.fx.type.3" },
+]
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.type"
+param = "type"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.pre_delay"
 label_key = "capability.tone.fx.pre_delay"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.pre_delay"
+param = "pre_delay"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.level"
 label_key = "capability.tone.fx.level"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.rate"
 label_key = "capability.tone.fx.rate"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.rate"
+param = "rate"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.depth"
 label_key = "capability.tone.fx.depth"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.depth"
+param = "depth"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.range"
 label_key = "capability.tone.fx.range"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.range"
+param = "range"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.fx.mix"
 label_key = "capability.tone.fx.mix"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.fx.mix"
+param = "mix"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.dry.switch"
 label_key = "capability.tone.dry.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.dry.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dry"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.dry.level"
 label_key = "capability.tone.dry.level"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.dry.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dry"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.delay.switch"
 label_key = "capability.tone.delay.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.delay.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.delay.type"
 label_key = "capability.tone.delay.type"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tone.delay.type.0" },
+  { value = "1", label_key = "capability.tone.delay.type.1" },
+]
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.delay.type"
+param = "type"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.delay.time"
 label_key = "capability.tone.delay.time"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 1000
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.delay.time"
+param = "time"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.delay.feedback"
 label_key = "capability.tone.delay.feedback"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.delay.feedback"
+param = "feedback"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.delay.level"
 label_key = "capability.tone.delay.level"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.delay.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.reverb.switch"
 label_key = "capability.tone.reverb.switch"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "toggle"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.reverb.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.reverb.type"
 label_key = "capability.tone.reverb.type"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tone.reverb.type.0" },
+  { value = "1", label_key = "capability.tone.reverb.type.1" },
+]
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.reverb.type"
+param = "type"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.reverb.decay"
 label_key = "capability.tone.reverb.decay"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.reverb.decay"
+param = "decay"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.reverb.pre_delay"
 label_key = "capability.tone.reverb.pre_delay"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.reverb.pre_delay"
+param = "pre_delay"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.reverb.lp"
 label_key = "capability.tone.reverb.lp"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.reverb.lp"
+param = "lp"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.reverb.hp"
 label_key = "capability.tone.reverb.hp"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.reverb.hp"
+param = "hp"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tone.effects.reverb.level"
 label_key = "capability.tone.reverb.level"
-read_only = true
-safety = "safe"
+read_only = false
+safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "readout"
-format = "integer"
+kind = "slider"
+min = 0
+max = 100
+step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
-kind = "readout"
+kind = "scalar"
 state_path = "tone.reverb.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
 
 [[capability_sets.nexg2_stage2.capabilities]]
 id = "tools.drum_follow"

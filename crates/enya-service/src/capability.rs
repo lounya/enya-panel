@@ -354,6 +354,46 @@ fields = [
         assert!(!line_out.actions.set.as_ref().unwrap().effect_verified);
     }
 
+    fn stage3_views() -> Vec<CapabilityView> {
+        let config = ServiceConfig::embedded();
+        let map = Nexg2CommandMap::from_toml(config.command_map_toml).unwrap();
+        let profiles = ProfileStore::from_toml(config.profiles_toml).unwrap();
+        let profile = profiles.get(&ProfileId("nexg2/0".into())).unwrap();
+        build_capability_views(profile, &map)
+    }
+
+    #[test]
+    fn tone_controls_have_set_actions_and_ranges() {
+        let views = stage3_views();
+        let dist = views
+            .iter()
+            .find(|v| v.capability.id.0 == "tone.effects.dist.gain")
+            .unwrap();
+        assert!(!dist.capability.read_only);
+        assert_eq!(dist.capability.safety, SafetyLevel::StateChanging);
+        assert!(dist.actions.set.is_some());
+        let eq = views
+            .iter()
+            .find(|v| v.capability.id.0 == "tone.eq.guitar.band0")
+            .unwrap();
+        assert!(matches!(
+            &eq.capability.kind,
+            CapabilityKind::Slider {
+                min: 0,
+                max: 24,
+                ..
+            }
+        ));
+        let delay_type = views
+            .iter()
+            .find(|v| v.capability.id.0 == "tone.effects.delay.type")
+            .unwrap();
+        assert!(
+            matches!(&delay_type.capability.kind, CapabilityKind::Enum { options } if options.len() == 2)
+        );
+        assert!(delay_type.actions.set.is_some());
+    }
+
     #[test]
     fn every_manifest_path_has_a_read_command() {
         let config = ServiceConfig::embedded();
