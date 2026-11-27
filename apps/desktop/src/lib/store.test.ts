@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { formatBpm, parseBpm } from "./bpm";
 import { PanelStore } from "./store.svelte";
 
 vi.mock("./daemon", () => ({
@@ -64,6 +65,18 @@ describe("panel store snapshots", () => {
     store.applyTools({ bpm: 80 } as never);
     expect((store.state as any).tools.bpm).toBe(80);
     expect((store.state as any).tone.dist.gain).toBe(30);
+  });
+});
+
+describe("tools bpm", () => {
+  it("shows tools bpm with the forty offset", () => {
+    expect(formatBpm(0)).toBe("40 BPM");
+    expect(formatBpm(80)).toBe("120 BPM");
+    expect(formatBpm(220)).toBe("260 BPM");
+    expect(parseBpm("120")).toBe(80);
+    expect(parseBpm("20")).toBe(0);
+    expect(parseBpm("300")).toBe(220);
+    expect(parseBpm("abc")).toBe(0);
   });
 });
 

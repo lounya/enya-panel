@@ -34,6 +34,17 @@ const toneToolsLabels = [
   "capability.tools", "capability.tools.drum", "capability.tools.loop",
   "capability.tools.drum_follow", "capability.tools.drum_switch", "capability.tools.drum_style", "capability.tools.drum_volume",
   "capability.tools.bpm", "capability.tools.loop_volume",
+  ...Array.from({ length: 44 }, (_, index) => `capability.tools.drum_style.${index}`),
+];
+
+const settingsLabels = [
+  "nav_settings", "settings_title", "settings_missing", "settings_wireless", "settings_device_info",
+  "capability.global", "capability.global.master_volume", "capability.global.screen_light",
+  "capability.global.auto_close_time", "capability.global.language", "capability.global.tuner_sound",
+  "capability.global.language.0", "capability.global.language.1",
+  "capability.global.tuner_sound.0", "capability.global.tuner_sound.1", "capability.global.tuner_sound.2",
+  "capability.lamp", "capability.lamp.mode", "capability.lamp.red", "capability.lamp.green", "capability.lamp.blue",
+  "capability.lamp.mode.0", "capability.lamp.mode.1", "capability.lamp.mode.2", "capability.lamp.mode.3", "capability.lamp.mode.4",
 ];
 
 const reasonIds = [
@@ -45,6 +56,7 @@ const required = [
   "tone_title", "tone_missing", "tone_preset_bank", "tone_preset_slot", "tone_preset_name", "tone_apply_notice", "tone_eq_curve", "tools_title", "tools_missing",
   ...capabilityIds.map((id) => `capability.${id}`),
   ...toneToolsLabels,
+  ...settingsLabels,
   ...reasonIds.map((id) => `reason.${id}`),
 ];
 

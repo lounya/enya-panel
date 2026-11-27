@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Cable, Gauge, Languages, Music, SlidersHorizontal, Waves, Wifi, WifiOff, Wrench } from "lucide-svelte";
+  import { Cable, Gauge, Languages, Music, Settings as SettingsIcon, SlidersHorizontal, Waves, Wifi, WifiOff, Wrench } from "lucide-svelte";
   import { onMount } from "svelte";
   import { m } from "./lib/paraglide/messages.js";
   import { getPath } from "./lib/state_paths";
@@ -8,10 +8,11 @@
   import Device from "./screens/Device.svelte";
   import Mixer from "./screens/Mixer.svelte";
   import Presets from "./screens/Presets.svelte";
+  import Settings from "./screens/Settings.svelte";
   import Tone from "./screens/Tone.svelte";
   import Tools from "./screens/Tools.svelte";
 
-  type Screen = "connect" | "device" | "tone" | "tools" | "mixer" | "presets";
+  type Screen = "connect" | "device" | "tone" | "tools" | "mixer" | "presets" | "settings";
 
   const store = new PanelStore();
   let screen = $state<Screen>("connect");
@@ -112,6 +113,14 @@
           <Music size={16} />
           {m.nav_presets()}
         </button>
+        <button
+          class:active={screen === "settings"}
+          disabled={!store.connected}
+          onclick={() => (screen = "settings")}
+        >
+          <SettingsIcon size={16} />
+          {m.nav_settings()}
+        </button>
       </nav>
 
       <main>
@@ -129,8 +138,10 @@
           <Tools {store} />
         {:else if screen === "mixer"}
           <Mixer {store} />
-        {:else}
+        {:else if screen === "presets"}
           <Presets {store} />
+        {:else}
+          <Settings {store} />
         {/if}
       </main>
     </div>
