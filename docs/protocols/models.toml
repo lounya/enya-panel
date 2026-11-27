@@ -22,6 +22,7 @@ probe_command = "get_version"
 expected_fields = ["device_name", "device_version"]
 
 # The 4.3.1 app resolves NEXG2 System to this profile before NEXG SE.
+# Verified on a NEXG SE V0.0.5 on 2026-11-27; see the nexg2 proof files.
 [[profiles]]
 profile_id = "nexg2/0"
 enum = "NEXG2"
@@ -33,7 +34,7 @@ notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
 chunk_size = 20
 origin = "c3981g"
 capability_set = "nexg2_stage2"
-hardware_verified = false
+hardware_verified = true
 
 [profiles.firmware]
 min = "0.0.0"

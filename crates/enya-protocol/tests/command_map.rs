@@ -57,33 +57,20 @@ fn loads_all_read_specs_with_exact_opcodes() {
 
     for id in [
         CommandId::GetVersion,
+        CommandId::GetActiveState,
+        CommandId::GetDeviceId,
+        CommandId::GetGlobalSettings,
+        CommandId::GetSoundConsole,
         CommandId::GetToneSet,
         CommandId::GetToneName,
+        CommandId::GetResetStatus,
+        CommandId::GetWirelessPair,
     ] {
         let spec = map.spec(id).unwrap();
         assert!(spec.verified, "read spec for {id:?} has evidence");
         assert!(
             map.fixture(id).is_some(),
             "verified spec for {id:?} has a fixture"
-        );
-    }
-
-    for id in [
-        CommandId::GetActiveState,
-        CommandId::GetDeviceId,
-        CommandId::GetGlobalSettings,
-        CommandId::GetSoundConsole,
-        CommandId::GetResetStatus,
-        CommandId::GetWirelessPair,
-    ] {
-        let spec = map.spec(id).unwrap();
-        assert!(
-            !spec.verified,
-            "read spec for {id:?} is not capture-verified yet"
-        );
-        assert!(
-            map.fixture(id).is_none(),
-            "unverified spec for {id:?} has no fixture"
         );
     }
 }

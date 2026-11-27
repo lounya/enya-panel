@@ -187,8 +187,8 @@ fn profile_resolves_shared_capability_set() {
     let store = ProfileStore::from_toml(MODELS).unwrap();
     let profile = store.get(&ProfileId("nexg2/0".into())).unwrap();
     assert!(
-        !profile.hardware_verified,
-        "flipped by the prologue in Task 6"
+        profile.hardware_verified,
+        "verified by the 2026-11-27 hardware prologue"
     );
     assert!(
         profile

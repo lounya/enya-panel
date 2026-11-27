@@ -1,11 +1,11 @@
 # Commands for NEXG SE (family nexg2).
 # Read opcodes: T4/Q.java. Read responses are 0x20XX; the presenter only
 # accepts responses whose instructHigh is "20" (T4/Q.java:201-207).
-# get_version and get_tone_set are frame-verified from raw captures;
-# get_tone_name is verified from the response layout in the write echo. The
-# other reads stay unverified until Task 6 captures raw frames.
+# All nine reads are frame-verified from raw hardware captures taken on a
+# NEXG SE V0.0.5 on 2026-11-27; see state-reads-proof.md.
 # Write specs 0x0031/0x0032 were verified on hardware by read-back; see
-# write-proof.md.
+# write-proof.md. The mixer write and the no-mode tone-set path were
+# verified on 2026-11-27; see mixer-proof.md and tone-set-proof.md.
 
 [[commands]]
 id = "get_version"
@@ -42,6 +42,7 @@ request = []
 safety = "safe"
 idempotent = true
 event = "active_state"
+verified = true
 
 [commands.request_layout]
 params = []
@@ -52,6 +53,10 @@ fields = [
   { name = "active_state", offset = 0, len = 1, encoding = "u8" },
 ]
 
+[commands.fixture]
+request = ""
+response = "01"
+
 [[commands]]
 id = "get_device_id"
 request_opcode = 0x1005
@@ -60,6 +65,7 @@ request = []
 safety = "safe"
 idempotent = true
 event = "device_identity"
+verified = true
 
 [commands.request_layout]
 params = []
@@ -71,6 +77,10 @@ fields = [
   { name = "device_id", offset = 1, len = 8, encoding = "hex" },
 ]
 
+[commands.fixture]
+request = ""
+response = "01bd60122496c8544b"
+
 [[commands]]
 id = "get_global_settings"
 request_opcode = 0x1021
@@ -79,6 +89,7 @@ request = []
 safety = "safe"
 idempotent = true
 event = "global_settings"
+verified = true
 
 [commands.request_layout]
 params = []
@@ -94,6 +105,10 @@ fields = [
   { name = "battery", offset = 5, len = 1, encoding = "u8" },
 ]
 
+[commands.fixture]
+request = ""
+response = "073c1e000104"
+
 [[commands]]
 id = "get_sound_console"
 request_opcode = 0x1020
@@ -102,6 +117,7 @@ request = []
 safety = "safe"
 idempotent = true
 event = "sound_console"
+verified = true
 
 [commands.request_layout]
 params = []
@@ -112,7 +128,18 @@ fields = [
   { name = "switch", offset = 0, len = 1, encoding = "u8" },
   { name = "kind", offset = 1, len = 1, encoding = "u8" },
   { name = "gt_in", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "line_out", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "line_in", offset = 6, len = 2, encoding = "u16_be" },
+  { name = "otg", offset = 8, len = 2, encoding = "u16_be" },
+  { name = "mic", offset = 10, len = 2, encoding = "u16_be" },
+  { name = "hp", offset = 12, len = 2, encoding = "u16_be" },
+  { name = "bt", offset = 14, len = 2, encoding = "u16_be" },
+  { name = "gt", offset = 16, len = 2, encoding = "u16_be" },
 ]
+
+[commands.fixture]
+request = ""
+response = "000000000064006400640064006400640064"
 
 [[commands]]
 id = "get_tone_set"
@@ -167,7 +194,7 @@ fields = [
 
 [commands.fixture]
 request = "010000"
-response = "0000005a5a5445535400000000000000000000"
+response = "00000044726561640000000000000000000000"
 
 [[commands]]
 id = "get_reset_status"
@@ -177,7 +204,7 @@ request = []
 safety = "safe"
 idempotent = true
 event = "reset_status"
-verified = false
+verified = true
 
 [commands.request_layout]
 params = []
@@ -188,6 +215,10 @@ fields = [
   { name = "status", offset = 0, len = 1, encoding = "u8" },
 ]
 
+[commands.fixture]
+request = ""
+response = "00"
+
 [[commands]]
 id = "get_wireless_pair"
 request_opcode = 0x1024
@@ -196,7 +227,7 @@ request = []
 safety = "safe"
 idempotent = true
 event = "wireless_pair"
-verified = false
+verified = true
 
 [commands.request_layout]
 params = []
@@ -208,9 +239,14 @@ fields = [
   { name = "mic_status", offset = 1, len = 1, encoding = "u8" },
 ]
 
+[commands.fixture]
+request = ""
+response = "0000"
+
 # Mixer write from NEXG2SoundConsoleLandView.g(): 18 bytes, switch, type,
-# gt_in, then seven u16 BE channel levels. 0x0020 is unproven on hardware;
-# Task 6 records whether it acks or stays silent.
+# gt_in, then seven u16 BE channel levels. On a NEXG SE V0.0.5 the write was
+# acknowledged with an 18-byte echo and the 0x1020 two-read gate matched the
+# changed payload; see mixer-proof.md. The 0x1020 read-back is authoritative.
 [[commands]]
 id = "set_sound_console"
 request_opcode = 0x0020
@@ -220,7 +256,7 @@ safety = "state_changing"
 idempotent = true
 event = "sound_console"
 verified = false
-effect_verified = false
+effect_verified = true
 switch_policy = "preserve"
 
 [commands.request_layout]
@@ -243,10 +279,19 @@ fields = [
   { name = "switch", offset = 0, len = 1, encoding = "u8" },
   { name = "kind", offset = 1, len = 1, encoding = "u8" },
   { name = "gt_in", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "line_out", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "line_in", offset = 6, len = 2, encoding = "u16_be" },
+  { name = "otg", offset = 8, len = 2, encoding = "u16_be" },
+  { name = "mic", offset = 10, len = 2, encoding = "u16_be" },
+  { name = "hp", offset = 12, len = 2, encoding = "u16_be" },
+  { name = "bt", offset = 14, len = 2, encoding = "u16_be" },
+  { name = "gt", offset = 16, len = 2, encoding = "u16_be" },
 ]
 
 # Write opcodes from T4/Q.java: b() uses 0x0031 for the tone set, u() uses
-# 0x0032 for the name. Both were confirmed on a NEXG SE with V0.0.5.
+# 0x0032 for the name. Both were confirmed on a NEXG SE with V0.0.5. The
+# no-mode path was verified on 2026-11-27 without a preceding 0x0023; see
+# tone-set-proof.md.
 [[commands]]
 id = "set_tone_set"
 request_opcode = 0x0031
@@ -256,8 +301,8 @@ safety = "state_changing"
 idempotent = true
 event = "none"
 verified = true
-effect_verified = false
-tone_mode = { kind = "unsupported" }
+effect_verified = true
+tone_mode = { kind = "none" }
 mode_settle_ms = 0
 
 [commands.request_layout]
@@ -322,21 +367,3 @@ params = [
 
 [commands.response]
 kind = "ack"
-
-# Tone mode write from T4/Q.q(): payload <mode>00. The response dispatcher has
-# no 0x2023 branch, so the firmware stays silent and the command is write-only.
-[[commands]]
-id = "set_tone_mode"
-request_opcode = 0x0023
-response_opcode = 0
-request = [0, 0]
-safety = "state_changing"
-idempotent = true
-event = "none"
-verified = false
-
-[commands.request_layout]
-params = [{ name = "mode", offset = 0, len = 1 }]
-
-[commands.response]
-kind = "none"
