@@ -1,5 +1,5 @@
 use clap::Parser;
-use enya_probe::{Cli, CliCommand};
+use enya_probe::{Cli, CliCommand, ProbeError, run_write_raw};
 
 #[test]
 fn parses_scan_command() {
@@ -84,6 +84,7 @@ fn parses_write_raw() {
             payload,
             name,
             wait_ms,
+            ..
         } => {
             assert_eq!(opcode, "0x0032");
             assert_eq!(payload, "00 00 00 44 72 65 61 64");
@@ -92,6 +93,35 @@ fn parses_write_raw() {
         }
         other => panic!("unexpected command: {other:?}"),
     }
+}
+
+#[test]
+fn parses_write_raw_allow_destructive() {
+    let cli = Cli::try_parse_from([
+        "enya-probe",
+        "write-raw",
+        "--opcode",
+        "0022",
+        "--name",
+        "NEXG2 System",
+        "--allow-destructive",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        CliCommand::WriteRaw {
+            allow_destructive: true,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn write_raw_rejects_a_destructive_opcode_without_the_flag() {
+    let error = run_write_raw("0022", "0102", "NEXG2 System", 0, false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ProbeError::InvalidValue(_)));
 }
 
 #[test]

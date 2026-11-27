@@ -181,8 +181,166 @@ impl Nexg2CommandMap {
             CommandParams::ToneMode { mode } => {
                 write_param(&mut payload, spec, "mode", &[*mode])?;
             }
-            // stage 3 write arms land in Task 10
-            _ => return Err(EncodeError::UnsupportedCommand),
+            CommandParams::Eq {
+                switch,
+                kind,
+                bands,
+                level,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "kind", &[*kind])?;
+                for (index, band) in bands.iter().enumerate() {
+                    write_param(
+                        &mut payload,
+                        spec,
+                        &format!("band{index}"),
+                        &band.to_be_bytes(),
+                    )?;
+                }
+                write_param(&mut payload, spec, "level", &level.to_be_bytes())?;
+            }
+            CommandParams::VoiceReverb {
+                switch,
+                kind,
+                level,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "kind", &[*kind])?;
+                write_param(&mut payload, spec, "level", &level.to_be_bytes())?;
+            }
+            CommandParams::Comp {
+                switch,
+                attack,
+                release,
+                level,
+                ratio,
+                threshold,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "attack", &attack.to_be_bytes())?;
+                write_param(&mut payload, spec, "release", &release.to_be_bytes())?;
+                write_param(&mut payload, spec, "level", &level.to_be_bytes())?;
+                write_param(&mut payload, spec, "ratio", &ratio.to_be_bytes())?;
+                write_param(&mut payload, spec, "threshold", &threshold.to_be_bytes())?;
+            }
+            CommandParams::Dist {
+                switch,
+                level,
+                gain,
+                tone,
+                mix,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "level", &level.to_be_bytes())?;
+                write_param(&mut payload, spec, "gain", &gain.to_be_bytes())?;
+                write_param(&mut payload, spec, "tone", &tone.to_be_bytes())?;
+                write_param(&mut payload, spec, "mix", &mix.to_be_bytes())?;
+            }
+            CommandParams::Octave { switch, dry, wet } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "dry", &dry.to_be_bytes())?;
+                write_param(&mut payload, spec, "wet", &wet.to_be_bytes())?;
+            }
+            CommandParams::Fx {
+                switch,
+                kind,
+                pre_delay,
+                level,
+                depth,
+                rate,
+                range,
+                mix,
+            } => {
+                // FX slots change meaning with the type and the payload length
+                // changes too, so the template is not used.
+                let mut bytes = vec![*switch, *kind];
+                match kind {
+                    0 => {
+                        bytes.extend(pre_delay.ok_or(EncodeError::ParamsMismatch)?.to_be_bytes());
+                        bytes.extend(level.ok_or(EncodeError::ParamsMismatch)?.to_be_bytes());
+                        bytes.extend(depth.to_be_bytes());
+                        bytes.extend(rate.to_be_bytes());
+                    }
+                    1 | 2 => {
+                        bytes.extend(depth.to_be_bytes());
+                        bytes.extend(rate.to_be_bytes());
+                        bytes.extend([0, 0]);
+                    }
+                    3 => {
+                        bytes.extend(range.ok_or(EncodeError::ParamsMismatch)?.to_be_bytes());
+                        bytes.extend(rate.to_be_bytes());
+                        bytes.extend(depth.to_be_bytes());
+                        bytes.extend(mix.ok_or(EncodeError::ParamsMismatch)?.to_be_bytes());
+                    }
+                    _ => return Err(EncodeError::ParamsMismatch),
+                }
+                payload = bytes;
+            }
+            CommandParams::Dry { switch, level } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "level", &level.to_be_bytes())?;
+            }
+            CommandParams::Delay {
+                switch,
+                kind,
+                time,
+                feedback,
+                level,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "kind", &[*kind])?;
+                write_param(&mut payload, spec, "time", &time.to_be_bytes())?;
+                write_param(&mut payload, spec, "feedback", &feedback.to_be_bytes())?;
+                write_param(&mut payload, spec, "level", &level.to_be_bytes())?;
+            }
+            CommandParams::Reverb {
+                switch,
+                kind,
+                decay,
+                pre_delay,
+                lp,
+                hp,
+                level,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "kind", &[*kind])?;
+                write_param(&mut payload, spec, "decay", &decay.to_be_bytes())?;
+                write_param(&mut payload, spec, "pre_delay", &pre_delay.to_be_bytes())?;
+                write_param(&mut payload, spec, "lp", &lp.to_be_bytes())?;
+                write_param(&mut payload, spec, "hp", &hp.to_be_bytes())?;
+                write_param(&mut payload, spec, "level", &level.to_be_bytes())?;
+            }
+            CommandParams::CloneEq {
+                switch,
+                kind,
+                freqs,
+                gains,
+            } => {
+                write_param(&mut payload, spec, "switch", &[*switch])?;
+                write_param(&mut payload, spec, "kind", &[*kind])?;
+                for (index, freq) in freqs.iter().enumerate() {
+                    write_param(
+                        &mut payload,
+                        spec,
+                        &format!("freq{index}"),
+                        &freq.to_be_bytes(),
+                    )?;
+                }
+                for (index, gain) in gains.iter().enumerate() {
+                    write_param(
+                        &mut payload,
+                        spec,
+                        &format!("gain{index}"),
+                        &gain.to_be_bytes(),
+                    )?;
+                }
+            }
+            CommandParams::Lamp { .. }
+            | CommandParams::Tools { .. }
+            | CommandParams::WirelessPair { .. } => {
+                // stage 3 arms land in Tasks 17 and 21
+                return Err(EncodeError::UnsupportedCommand);
+            }
         }
         Ok(vec![Frame {
             opcode: spec.request_opcode,

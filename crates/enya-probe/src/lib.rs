@@ -86,6 +86,8 @@ pub enum CliCommand {
         name: String,
         #[arg(long, default_value_t = 2000)]
         wait_ms: u64,
+        #[arg(long)]
+        allow_destructive: bool,
     },
     Replay {
         path: std::path::PathBuf,
@@ -562,9 +564,15 @@ pub async fn run_write_raw(
     payload: &str,
     name: &str,
     wait_ms: u64,
+    allow_destructive: bool,
 ) -> Result<(), ProbeError> {
     let opcode = parse_opcode(opcode)?;
     let payload = parse_payload(payload)?;
+    if !allow_destructive && opcode & 0xFF00 != 0x1000 && opcode != 0x0000 {
+        return Err(ProbeError::InvalidValue(
+            "write-raw requires --allow-destructive".into(),
+        ));
+    }
     let connection = connect_transport(name).await?;
     let mut codec = Nexg2Codec::default();
     let bytes = codec.encode(&Frame { opcode, payload })?;

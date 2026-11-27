@@ -35,7 +35,8 @@ async fn main() -> Result<(), ProbeError> {
             payload,
             name,
             wait_ms,
-        } => enya_probe::run_write_raw(&opcode, &payload, &name, wait_ms).await,
+            allow_destructive,
+        } => enya_probe::run_write_raw(&opcode, &payload, &name, wait_ms, allow_destructive).await,
         CliCommand::Replay { path } => {
             let output = enya_probe::run_replay(&path)?;
             for event in &output.events {

@@ -769,3 +769,368 @@ params = [
 
 [commands.response]
 kind = "ack"
+
+# Stage 3 tone writes. Opcodes are 0x00XX with 0x20XX responses; layouts follow
+# the decompiled app and the stage 3 design. Only set_dist has a hardware
+# proof, so every other write keeps verified = false and effect_verified =
+# false until its proof task records one. See distortion-proof.md.
+[[commands]]
+id = "set_guitar_eq"
+request_opcode = 0x0011
+response_opcode = 0x2011
+request = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "band0", offset = 2, len = 2 },
+  { name = "band1", offset = 4, len = 2 },
+  { name = "band2", offset = 6, len = 2 },
+  { name = "band3", offset = 8, len = 2 },
+  { name = "band4", offset = 10, len = 2 },
+  { name = "band5", offset = 12, len = 2 },
+  { name = "band6", offset = 14, len = 2 },
+  { name = "band7", offset = 16, len = 2 },
+  { name = "band8", offset = 18, len = 2 },
+  { name = "band9", offset = 20, len = 2 },
+  { name = "level", offset = 22, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_comp"
+request_opcode = 0x0012
+response_opcode = 0x2012
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "reserved", offset = 1, len = 1 },
+  { name = "attack", offset = 2, len = 2 },
+  { name = "release", offset = 4, len = 2 },
+  { name = "level", offset = 6, len = 2 },
+  { name = "ratio", offset = 8, len = 2 },
+  { name = "threshold", offset = 10, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+# Proven on a NEXG SE V0.0.5 on 2026-11-27: 0x0013 with gain 40 was echoed and
+# read back, and the edit stayed in the preset. See distortion-proof.md.
+[[commands]]
+id = "set_dist"
+request_opcode = 0x0013
+response_opcode = 0x2013
+request = [0, 0, 0, 10, 0, 40, 0, 50, 0, 100]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = true
+effect_verified = true
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "reserved", offset = 1, len = 1 },
+  { name = "level", offset = 2, len = 2 },
+  { name = "gain", offset = 4, len = 2 },
+  { name = "tone", offset = 6, len = 2 },
+  { name = "mix", offset = 8, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = "0000000a002800320064"
+response = "0000000a002800320064"
+
+[[commands]]
+id = "set_octave"
+request_opcode = 0x0014
+response_opcode = 0x2014
+request = [0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "reserved", offset = 1, len = 1 },
+  { name = "dry", offset = 2, len = 2 },
+  { name = "wet", offset = 4, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+# The request is the 10-byte type 0 reference. Types 1 and 2 encode 8 bytes and
+# type 3 reuses the 10-byte length in a different slot order; the encoder builds
+# the payload per kind instead of copying this template.
+[[commands]]
+id = "set_fx"
+request_opcode = 0x0015
+response_opcode = 0x2015
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "pre_delay", offset = 2, len = 2 },
+  { name = "level", offset = 4, len = 2 },
+  { name = "depth", offset = 6, len = 2 },
+  { name = "rate", offset = 8, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_dry"
+request_opcode = 0x0016
+response_opcode = 0x2016
+request = [0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "reserved", offset = 1, len = 1 },
+  { name = "level", offset = 2, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_delay"
+request_opcode = 0x0017
+response_opcode = 0x2017
+request = [0, 0, 0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "time", offset = 2, len = 2 },
+  { name = "feedback", offset = 4, len = 2 },
+  { name = "level", offset = 6, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_reverb"
+request_opcode = 0x0018
+response_opcode = 0x2018
+request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "decay", offset = 2, len = 2 },
+  { name = "pre_delay", offset = 4, len = 2 },
+  { name = "lp", offset = 6, len = 2 },
+  { name = "hp", offset = 8, len = 2 },
+  { name = "level", offset = 10, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_clone_eq"
+request_opcode = 0x001A
+response_opcode = 0x201A
+request = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "freq0", offset = 2, len = 2 },
+  { name = "freq1", offset = 4, len = 2 },
+  { name = "freq2", offset = 6, len = 2 },
+  { name = "freq3", offset = 8, len = 2 },
+  { name = "freq4", offset = 10, len = 2 },
+  { name = "freq5", offset = 12, len = 2 },
+  { name = "freq6", offset = 14, len = 2 },
+  { name = "freq7", offset = 16, len = 2 },
+  { name = "freq8", offset = 18, len = 2 },
+  { name = "freq9", offset = 20, len = 2 },
+  { name = "freq10", offset = 22, len = 2 },
+  { name = "freq11", offset = 24, len = 2 },
+  { name = "freq12", offset = 26, len = 2 },
+  { name = "freq13", offset = 28, len = 2 },
+  { name = "freq14", offset = 30, len = 2 },
+  { name = "freq15", offset = 32, len = 2 },
+  { name = "freq16", offset = 34, len = 2 },
+  { name = "freq17", offset = 36, len = 2 },
+  { name = "freq18", offset = 38, len = 2 },
+  { name = "freq19", offset = 40, len = 2 },
+  { name = "gain0", offset = 42, len = 2 },
+  { name = "gain1", offset = 44, len = 2 },
+  { name = "gain2", offset = 46, len = 2 },
+  { name = "gain3", offset = 48, len = 2 },
+  { name = "gain4", offset = 50, len = 2 },
+  { name = "gain5", offset = 52, len = 2 },
+  { name = "gain6", offset = 54, len = 2 },
+  { name = "gain7", offset = 56, len = 2 },
+  { name = "gain8", offset = 58, len = 2 },
+  { name = "gain9", offset = 60, len = 2 },
+  { name = "gain10", offset = 62, len = 2 },
+  { name = "gain11", offset = 64, len = 2 },
+  { name = "gain12", offset = 66, len = 2 },
+  { name = "gain13", offset = 68, len = 2 },
+  { name = "gain14", offset = 70, len = 2 },
+  { name = "gain15", offset = 72, len = 2 },
+  { name = "gain16", offset = 74, len = 2 },
+  { name = "gain17", offset = 76, len = 2 },
+  { name = "gain18", offset = 78, len = 2 },
+  { name = "gain19", offset = 80, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_voice_reverb"
+request_opcode = 0x0025
+response_opcode = 0x2025
+request = [0, 0, 0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "level", offset = 2, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_voice_eq"
+request_opcode = 0x0026
+response_opcode = 0x2026
+request = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "band0", offset = 2, len = 2 },
+  { name = "band1", offset = 4, len = 2 },
+  { name = "band2", offset = 6, len = 2 },
+  { name = "band3", offset = 8, len = 2 },
+  { name = "band4", offset = 10, len = 2 },
+  { name = "band5", offset = 12, len = 2 },
+  { name = "band6", offset = 14, len = 2 },
+  { name = "band7", offset = 16, len = 2 },
+  { name = "band8", offset = 18, len = 2 },
+  { name = "band9", offset = 20, len = 2 },
+  { name = "level", offset = 22, len = 2 },
+]
+
+[commands.response]
+kind = "none"
+
+[[commands]]
+id = "set_bt_eq"
+request_opcode = 0x0027
+response_opcode = 0x2027
+request = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "switch", offset = 0, len = 1 },
+  { name = "kind", offset = 1, len = 1 },
+  { name = "band0", offset = 2, len = 2 },
+  { name = "band1", offset = 4, len = 2 },
+  { name = "band2", offset = 6, len = 2 },
+  { name = "band3", offset = 8, len = 2 },
+  { name = "band4", offset = 10, len = 2 },
+  { name = "band5", offset = 12, len = 2 },
+  { name = "band6", offset = 14, len = 2 },
+  { name = "band7", offset = 16, len = 2 },
+  { name = "band8", offset = 18, len = 2 },
+  { name = "band9", offset = 20, len = 2 },
+  { name = "level", offset = 22, len = 2 },
+]
+
+[commands.response]
+kind = "none"

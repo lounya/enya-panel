@@ -5,7 +5,7 @@ use enya_core::{
 };
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::command_map::{CommandMap, CommandMapError, Correlation};
-use enya_protocol::frame::{EncodeError, RawFrame};
+use enya_protocol::frame::{EncodeError, Frame, RawFrame};
 use enya_protocol::plan::ResponseMatcher;
 
 const COMMANDS: &str = include_str!("../../../docs/protocols/nexg2/commands.toml");
@@ -31,6 +31,10 @@ fn raw(opcode: u16, payload: Vec<u8>) -> RawFrame {
 fn hex_payload(input: &str) -> Vec<u8> {
     let compact: String = input.split_whitespace().collect();
     hex::decode(compact).unwrap()
+}
+
+fn encode(id: CommandId, params: CommandParams) -> Frame {
+    map().encode(&Command { id, params }).unwrap().remove(0)
 }
 
 #[test]
@@ -1011,6 +1015,350 @@ fn stage3_read_fixtures_match_the_proof_frames() {
             .len(),
             1,
             "fixture decodes for {id:?}"
+        );
+    }
+}
+
+#[test]
+fn encodes_guitar_eq_as_exactly_twenty_four_bytes() {
+    let frame = encode(
+        CommandId::SetGuitarEq,
+        CommandParams::Eq {
+            switch: 1,
+            kind: 0,
+            bands: [12; 10],
+            level: 60,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0011);
+    assert_eq!(frame.payload.len(), 24);
+    assert_eq!(&frame.payload[..2], &[1, 0]);
+    assert_eq!(&frame.payload[2..4], &[0, 12]);
+    assert_eq!(&frame.payload[22..24], &[0, 60]);
+}
+
+#[test]
+fn encodes_voice_eq_with_the_guitar_layout() {
+    let frame = encode(
+        CommandId::SetVoiceEq,
+        CommandParams::Eq {
+            switch: 1,
+            kind: 0,
+            bands: [7, 12, 13, 12, 10, 9, 10, 8, 9, 10],
+            level: 60,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0026);
+    assert_eq!(
+        frame.payload,
+        hex_payload("01 00 0007 000c 000d 000c 000a 0009 000a 0008 0009 000a 003c")
+    );
+}
+
+#[test]
+fn encodes_fx_type_one_as_eight_bytes() {
+    let frame = encode(
+        CommandId::SetFx,
+        CommandParams::Fx {
+            switch: 1,
+            kind: 1,
+            pre_delay: None,
+            level: None,
+            depth: 20,
+            rate: 30,
+            range: None,
+            mix: None,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0015);
+    assert_eq!(frame.payload, vec![1, 1, 0, 20, 0, 30, 0, 0]);
+}
+
+#[test]
+fn encodes_fx_type_two_without_the_type_zero_fields() {
+    // Types 1 and 2 use only depth and rate; any pre_delay/level values must
+    // not leak into the 8-byte payload.
+    let frame = encode(
+        CommandId::SetFx,
+        CommandParams::Fx {
+            switch: 1,
+            kind: 2,
+            pre_delay: Some(99),
+            level: Some(88),
+            depth: 20,
+            rate: 30,
+            range: None,
+            mix: None,
+        },
+    );
+    assert_eq!(frame.payload, vec![1, 2, 0, 20, 0, 30, 0, 0]);
+}
+
+#[test]
+fn encodes_fx_type_zero_as_ten_bytes() {
+    let frame = encode(
+        CommandId::SetFx,
+        CommandParams::Fx {
+            switch: 1,
+            kind: 0,
+            pre_delay: Some(10),
+            level: Some(20),
+            depth: 30,
+            rate: 40,
+            range: None,
+            mix: None,
+        },
+    );
+    assert_eq!(frame.payload, vec![1, 0, 0, 10, 0, 20, 0, 30, 0, 40]);
+}
+
+#[test]
+fn encodes_fx_type_three_in_wire_order() {
+    let frame = encode(
+        CommandId::SetFx,
+        CommandParams::Fx {
+            switch: 1,
+            kind: 3,
+            pre_delay: None,
+            level: None,
+            depth: 20,
+            rate: 30,
+            range: Some(40),
+            mix: Some(50),
+        },
+    );
+    assert_eq!(frame.payload, vec![1, 3, 0, 40, 0, 30, 0, 20, 0, 50]);
+}
+
+#[test]
+fn rejects_fx_fields_missing_for_the_selected_type() {
+    for (kind, pre_delay, level, range, mix) in [
+        (0u8, None, Some(20), None, None),
+        (0, Some(10), None, None, None),
+        (3, None, None, Some(40), None),
+        (3, None, None, None, Some(50)),
+        (4, None, None, Some(40), Some(50)),
+    ] {
+        let result = map().encode(&Command {
+            id: CommandId::SetFx,
+            params: CommandParams::Fx {
+                switch: 1,
+                kind,
+                pre_delay,
+                level,
+                depth: 20,
+                rate: 30,
+                range,
+                mix,
+            },
+        });
+        assert!(
+            matches!(result, Err(EncodeError::ParamsMismatch)),
+            "fx kind {kind}"
+        );
+    }
+}
+
+#[test]
+fn encodes_clone_eq_as_82_bytes() {
+    let frame = encode(
+        CommandId::SetCloneEq,
+        CommandParams::CloneEq {
+            switch: 0,
+            kind: 0,
+            freqs: [1000; 20],
+            gains: [12; 20],
+        },
+    );
+    assert_eq!(frame.opcode, 0x001A);
+    assert_eq!(frame.payload.len(), 82);
+    assert_eq!(&frame.payload[..2], &[0, 0]);
+    assert_eq!(&frame.payload[2..4], &[0x03, 0xE8]);
+    assert_eq!(&frame.payload[42..44], &[0, 12]);
+    assert_eq!(&frame.payload[80..82], &[0, 12]);
+}
+
+#[test]
+fn encodes_bt_eq_with_the_same_layout_as_guitar() {
+    let frame = encode(
+        CommandId::SetBtEq,
+        CommandParams::Eq {
+            switch: 1,
+            kind: 0,
+            bands: [12; 10],
+            level: 60,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0027);
+    assert_eq!(
+        frame.payload,
+        encode(
+            CommandId::SetGuitarEq,
+            CommandParams::Eq {
+                switch: 1,
+                kind: 0,
+                bands: [12; 10],
+                level: 60,
+            },
+        )
+        .payload
+    );
+}
+
+#[test]
+fn encodes_voice_reverb_as_four_bytes() {
+    let frame = encode(
+        CommandId::SetVoiceReverb,
+        CommandParams::VoiceReverb {
+            switch: 1,
+            kind: 0,
+            level: 50,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0025);
+    assert_eq!(frame.payload, vec![1, 0, 0, 50]);
+}
+
+#[test]
+fn encodes_comp_with_the_reserved_byte() {
+    let frame = encode(
+        CommandId::SetComp,
+        CommandParams::Comp {
+            switch: 1,
+            attack: 10,
+            release: 20,
+            level: 30,
+            ratio: 40,
+            threshold: 50,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0012);
+    assert_eq!(frame.payload, hex_payload("01 00 000a 0014 001e 0028 0032"));
+}
+
+#[test]
+fn encodes_dist_with_the_proven_frame_shape() {
+    let frame = encode(
+        CommandId::SetDist,
+        CommandParams::Dist {
+            switch: 1,
+            level: 10,
+            gain: 40,
+            tone: 50,
+            mix: 100,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0013);
+    assert_eq!(frame.payload, hex_payload("01 00 000a 0028 0032 0064"));
+}
+
+#[test]
+fn encodes_octave_with_the_reserved_byte() {
+    let frame = encode(
+        CommandId::SetOctave,
+        CommandParams::Octave {
+            switch: 1,
+            dry: 100,
+            wet: 50,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0014);
+    assert_eq!(frame.payload, hex_payload("01 00 0064 0032"));
+}
+
+#[test]
+fn encodes_dry_with_the_reserved_byte() {
+    let frame = encode(
+        CommandId::SetDry,
+        CommandParams::Dry {
+            switch: 1,
+            level: 100,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0016);
+    assert_eq!(frame.payload, hex_payload("01 00 0064"));
+}
+
+#[test]
+fn encodes_delay_in_wire_order() {
+    let frame = encode(
+        CommandId::SetDelay,
+        CommandParams::Delay {
+            switch: 1,
+            kind: 1,
+            time: 500,
+            feedback: 40,
+            level: 30,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0017);
+    assert_eq!(frame.payload, hex_payload("01 01 01f4 0028 001e"));
+}
+
+#[test]
+fn encodes_reverb_in_wire_order() {
+    let frame = encode(
+        CommandId::SetReverb,
+        CommandParams::Reverb {
+            switch: 1,
+            kind: 1,
+            decay: 60,
+            pre_delay: 20,
+            lp: 90,
+            hp: 30,
+            level: 60,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0018);
+    assert_eq!(frame.payload, hex_payload("01 01 003c 0014 005a 001e 003c"));
+}
+
+#[test]
+fn set_dist_matches_its_proof_fixture() {
+    let map = map();
+    let spec = map.spec(CommandId::SetDist).unwrap();
+    assert!(spec.verified);
+    assert!(spec.effect_verified);
+    let fixture = map.fixture(CommandId::SetDist).unwrap();
+    assert_eq!(fixture.request, hex_payload("0000000a002800320064"));
+    assert_eq!(fixture.response, hex_payload("0000000a002800320064"));
+    let frame = encode(
+        CommandId::SetDist,
+        CommandParams::Dist {
+            switch: 0,
+            level: 10,
+            gain: 40,
+            tone: 50,
+            mix: 100,
+        },
+    );
+    assert_eq!(frame.payload, fixture.request);
+}
+
+#[test]
+fn other_stage3_writes_wait_for_their_proofs() {
+    let map = map();
+    for id in [
+        CommandId::SetGuitarEq,
+        CommandId::SetVoiceEq,
+        CommandId::SetBtEq,
+        CommandId::SetVoiceReverb,
+        CommandId::SetComp,
+        CommandId::SetOctave,
+        CommandId::SetFx,
+        CommandId::SetDry,
+        CommandId::SetDelay,
+        CommandId::SetReverb,
+        CommandId::SetCloneEq,
+    ] {
+        let spec = map
+            .spec(id)
+            .unwrap_or_else(|| panic!("missing spec for {id:?}"));
+        assert!(!spec.verified, "verified frame for {id:?}");
+        assert!(!spec.effect_verified, "verified effect for {id:?}");
+        assert!(
+            map.fixture(id).is_none(),
+            "unverified spec for {id:?} has no fixture"
         );
     }
 }
