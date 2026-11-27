@@ -19,6 +19,8 @@ use tokio::time::{sleep, timeout};
 const TEST_COMMANDS: &str = include_str!("../src/mock_commands.toml");
 const PARTIAL_COMMANDS: &str = include_str!("fixtures/stage2-commands-partial.toml");
 const VERIFIED_PROFILES: &str = include_str!("fixtures/stage2-models-verified.toml");
+const STAGE3_COMMANDS_WITHOUT_DIST: &str =
+    include_str!("fixtures/stage3-commands-without-dist.toml");
 
 async fn test_service(
     devices: Vec<(String, Option<String>)>,
@@ -79,6 +81,63 @@ async fn nexg_se_service() -> (Arc<Service>, Arc<CannedTransport>) {
         Some(NEXG_SE_BLE_NAME.to_string()),
     )])
     .await
+}
+
+#[allow(dead_code)]
+fn cap(id: &str) -> CapabilityId {
+    CapabilityId(id.into())
+}
+
+async fn stage3_service() -> (Arc<Service>, Arc<CannedTransport>) {
+    stage3_service_with_map(TEST_COMMANDS).await
+}
+
+#[allow(dead_code)]
+async fn stage3_service_with_name(device_name: &str) -> (Arc<Service>, Arc<CannedTransport>) {
+    let transport = Arc::new(CannedTransport::with_identity(device_name));
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: ServiceConfig::embedded().profiles_toml,
+        ..ServiceConfig::embedded()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    (service, transport)
+}
+
+#[allow(dead_code)]
+async fn stage3_service_without_dist() -> (Arc<Service>, Arc<CannedTransport>) {
+    stage3_service_with_map(STAGE3_COMMANDS_WITHOUT_DIST).await
+}
+
+async fn stage3_service_with_map(
+    command_map_toml: &'static str,
+) -> (Arc<Service>, Arc<CannedTransport>) {
+    let transport = Arc::new(CannedTransport::nexg_se_identity());
+    let config = ServiceConfig {
+        command_map_toml,
+        profiles_toml: ServiceConfig::embedded().profiles_toml,
+        ..ServiceConfig::embedded()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    (service, transport)
+}
+
+#[allow(dead_code)]
+async fn stage3_service_with_timeout(
+    executor_timeout: Duration,
+) -> (Arc<Service>, Arc<CannedTransport>) {
+    let transport = Arc::new(CannedTransport::nexg_se_identity());
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: ServiceConfig::embedded().profiles_toml,
+        executor_timeout,
+        ..ServiceConfig::embedded()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    (service, transport)
 }
 
 fn find<'a>(devices: &'a [DeviceSummary], id: &str) -> &'a DeviceSummary {
@@ -1523,4 +1582,11 @@ async fn preset_rename_timeout_removes_the_cached_name() {
         snapshot.state.mixer.is_some(),
         "preset rename must not clear the mixer"
     );
+}
+
+#[tokio::test]
+async fn canned_transport_identity_is_nexg_se() {
+    let (service, _transport) = stage3_service().await;
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
 }

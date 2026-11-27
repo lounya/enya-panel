@@ -20,6 +20,32 @@ const HEADER: [u8; 2] = [0xAA, 0x55];
 const DEFAULT_DEVICE_NAME: &str = "NEXG SE";
 const DEFAULT_MIXER: [u8; 18] = [1, 2, 0, 3, 0, 50, 0, 60, 0, 70, 0, 80, 0, 90, 0, 40, 0, 30];
 const DEFAULT_TONE_SET: [u8; 5] = [2, 1, 2, 3, 4];
+const DEFAULT_GLOBAL: [u8; 6] = [0x50, 0x03, 0x1E, 0x01, 0x00, 0x4B];
+const DEFAULT_GUITAR_EQ: [u8; 24] = [
+    1, 0, 0, 10, 0, 10, 0, 10, 0, 13, 0, 8, 0, 13, 0, 10, 0, 10, 0, 9, 0, 5, 0, 60,
+];
+const DEFAULT_VOICE_EQ: [u8; 24] = [
+    1, 0, 0, 7, 0, 12, 0, 13, 0, 12, 0, 10, 0, 9, 0, 10, 0, 8, 0, 9, 0, 10, 0, 60,
+];
+const DEFAULT_BT_EQ: [u8; 24] = [
+    1, 0, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 60,
+];
+const DEFAULT_VOICE_REVERB: [u8; 4] = [1, 0, 0, 50];
+const DEFAULT_COMP: [u8; 12] = [0, 0, 0, 10, 0, 10, 0, 50, 0, 5, 0, 50];
+const DEFAULT_DIST: [u8; 10] = [0, 0, 0, 10, 0, 30, 0, 50, 0, 100];
+const DEFAULT_OCTAVE: [u8; 6] = [0, 0, 0, 100, 0, 50];
+const DEFAULT_FX: [u8; 10] = [0, 0, 0, 50, 0, 60, 0, 13, 0, 75];
+const DEFAULT_DRY: [u8; 4] = [1, 0, 0, 100];
+const DEFAULT_DELAY: [u8; 8] = [0, 0, 1, 244, 0, 40, 0, 30];
+const DEFAULT_REVERB: [u8; 12] = [1, 1, 0, 60, 0, 20, 0, 90, 0, 30, 0, 60];
+const DEFAULT_CLONE_EQ: [u8; 82] = [
+    0, 0, 0, 31, 0, 44, 0, 63, 0, 88, 0, 125, 0, 180, 0, 250, 1, 99, 1, 244, 2, 198, 3, 232, 5,
+    120, 7, 208, 10, 240, 15, 160, 21, 224, 31, 64, 44, 36, 62, 128, 85, 240, 0, 12, 0, 12, 0, 12,
+    0, 11, 0, 11, 0, 11, 0, 10, 0, 13, 0, 13, 0, 14, 0, 13, 0, 12, 0, 12, 0, 10, 0, 13, 0, 11, 0,
+    10, 0, 9, 0, 11, 0, 11,
+];
+const DEFAULT_LAMP: [u8; 4] = [0, 255, 76, 108];
+const DEFAULT_TOOLS: [u8; 8] = [1, 1, 0, 80, 12, 14, 0, 0];
 
 struct Inner {
     buffer: Vec<u8>,
@@ -34,6 +60,14 @@ struct Inner {
     console_mode_payload: Vec<u8>,
     tone_set_payload: Vec<u8>,
     tone_names: BTreeMap<(u8, u8), String>,
+    tone_payloads: BTreeMap<u16, Vec<u8>>,
+    clone_eq_payload: Vec<u8>,
+    lamp_payload: Vec<u8>,
+    tools_payload: Vec<u8>,
+    global_payload: Vec<u8>,
+    queued_payloads: Vec<(u16, Vec<u8>)>,
+    ignored_writes: Vec<u16>,
+    echo_wireless_writes: bool,
     active_state_payload: Vec<u8>,
     active_reads: usize,
     active_after_reads: Option<(usize, u8)>,
@@ -67,6 +101,14 @@ impl Inner {
             console_mode_payload: vec![0, 0, 0, 90],
             tone_set_payload: DEFAULT_TONE_SET.to_vec(),
             tone_names: default_tone_names(),
+            tone_payloads: default_tone_payloads(),
+            clone_eq_payload: DEFAULT_CLONE_EQ.to_vec(),
+            lamp_payload: DEFAULT_LAMP.to_vec(),
+            tools_payload: DEFAULT_TOOLS.to_vec(),
+            global_payload: DEFAULT_GLOBAL.to_vec(),
+            queued_payloads: Vec::new(),
+            ignored_writes: Vec::new(),
+            echo_wireless_writes: false,
             active_state_payload: vec![0x01],
             active_reads: 0,
             active_after_reads: None,
@@ -113,6 +155,24 @@ impl CannedTransport {
                 Some(NEXG2_BLE_NAME.to_string()),
             )],
             "NEXG2",
+        )
+    }
+
+    pub fn nexg_se_identity() -> Self {
+        let transport = Self::with_identity("ENYA_NEXG_SE");
+        transport.inner.lock().unwrap().global_payload = vec![0x08, 0x3c, 0x1e, 0x00, 0x01, 0x02];
+        transport
+    }
+
+    pub fn with_identity(device_name: &str) -> Self {
+        // The physical NEXG SE advertises the NEXG2 BLE name, so the service
+        // resolves the verified nexg2/0 profile.
+        Self::with_device_name(
+            vec![(
+                NEXG2_DEVICE_ID.to_string(),
+                Some(NEXG2_BLE_NAME.to_string()),
+            )],
+            device_name,
         )
     }
 
@@ -171,6 +231,50 @@ impl CannedTransport {
 
     pub fn set_mixer_payload(&self, payload: Vec<u8>) {
         self.inner.lock().unwrap().mixer_payload = payload;
+    }
+
+    pub fn set_tone_payload(&self, opcode: u16, payload: Vec<u8>) {
+        self.inner
+            .lock()
+            .unwrap()
+            .tone_payloads
+            .insert(opcode, payload);
+    }
+
+    pub fn set_clone_eq_payload(&self, payload: Vec<u8>) {
+        self.inner.lock().unwrap().clone_eq_payload = payload;
+    }
+
+    pub fn set_lamp_payload(&self, payload: Vec<u8>) {
+        self.inner.lock().unwrap().lamp_payload = payload;
+    }
+
+    pub fn set_tools_payload(&self, payload: Vec<u8>) {
+        self.inner.lock().unwrap().tools_payload = payload;
+    }
+
+    pub fn set_global_payload(&self, payload: Vec<u8>) {
+        self.inner.lock().unwrap().global_payload = payload;
+    }
+
+    pub fn queue_tone_payload(&self, opcode: u16, payload: Vec<u8>) {
+        self.inner
+            .lock()
+            .unwrap()
+            .queued_payloads
+            .push((opcode, payload));
+    }
+
+    pub fn ignore_write_once(&self, request_opcode: u16) {
+        self.inner
+            .lock()
+            .unwrap()
+            .ignored_writes
+            .push(request_opcode);
+    }
+
+    pub fn echo_wireless_writes(&self) {
+        self.inner.lock().unwrap().echo_wireless_writes = true;
     }
 
     pub fn set_active_state(&self, state: u8) {
@@ -353,6 +457,22 @@ fn default_tone_names() -> BTreeMap<(u8, u8), String> {
     names
 }
 
+fn default_tone_payloads() -> BTreeMap<u16, Vec<u8>> {
+    let mut payloads = BTreeMap::new();
+    payloads.insert(0x1011, DEFAULT_GUITAR_EQ.to_vec());
+    payloads.insert(0x1012, DEFAULT_COMP.to_vec());
+    payloads.insert(0x1013, DEFAULT_DIST.to_vec());
+    payloads.insert(0x1014, DEFAULT_OCTAVE.to_vec());
+    payloads.insert(0x1015, DEFAULT_FX.to_vec());
+    payloads.insert(0x1016, DEFAULT_DRY.to_vec());
+    payloads.insert(0x1017, DEFAULT_DELAY.to_vec());
+    payloads.insert(0x1018, DEFAULT_REVERB.to_vec());
+    payloads.insert(0x1025, DEFAULT_VOICE_REVERB.to_vec());
+    payloads.insert(0x1026, DEFAULT_VOICE_EQ.to_vec());
+    payloads.insert(0x1027, DEFAULT_BT_EQ.to_vec());
+    payloads
+}
+
 fn checksum(bytes: &[u8]) -> u8 {
     let sum = bytes.iter().fold(0u32, |acc, byte| acc + u32::from(*byte));
     0xFF - (sum % 256) as u8
@@ -420,6 +540,14 @@ fn response_for(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u
 
 fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
     let delay = inner.response_delay;
+    if let Some(index) = inner
+        .ignored_writes
+        .iter()
+        .position(|ignored| *ignored == opcode)
+    {
+        inner.ignored_writes.remove(index);
+        return echo_response(opcode, payload, delay);
+    }
     match opcode {
         0x0000 => Some((
             build_frame(0x2000, &version_payload(&inner.device_name)),
@@ -468,10 +596,38 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
                 delay,
             ))
         }
-        0x1021 => Some((
-            build_frame(0x2021, &[0x50, 0x03, 0x1E, 0x01, 0x00, 0x4B]),
-            delay,
-        )),
+        0x1011..=0x1018 => {
+            let payload = inner
+                .tone_payloads
+                .get(&opcode)
+                .cloned()
+                .unwrap_or_default();
+            queued_read(inner, opcode, opcode + 0x1000, payload)
+        }
+        0x101A => {
+            let payload = inner.clone_eq_payload.clone();
+            queued_read(inner, 0x101A, 0x201A, payload)
+        }
+        0x1021 => {
+            let payload = inner.global_payload.clone();
+            queued_read(inner, 0x1021, 0x2021, payload)
+        }
+        0x1022 => {
+            let payload = inner.lamp_payload.clone();
+            queued_read(inner, 0x1022, 0x2022, payload)
+        }
+        0x1025..=0x1027 => {
+            let payload = inner
+                .tone_payloads
+                .get(&opcode)
+                .cloned()
+                .unwrap_or_default();
+            queued_read(inner, opcode, opcode + 0x1000, payload)
+        }
+        0x1028 => {
+            let payload = inner.tools_payload.clone();
+            queued_read(inner, 0x1028, 0x2028, payload)
+        }
         0x1024 => Some((build_frame(0x2024, &[0x02, 0x00]), delay)),
         0x1029 => Some((build_frame(0x2029, &[0x01]), delay)),
         0x1031 => Some((build_frame(0x2031, &inner.tone_set_payload.clone()), delay)),
@@ -479,6 +635,52 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
             build_frame(0x2032, &tone_name_payload(inner, payload)),
             delay,
         )),
+        0x0011..=0x0018 => {
+            let stored = if opcode == 0x0015 {
+                let mut padded = payload.to_vec();
+                padded.resize(10, 0);
+                padded
+            } else {
+                payload.to_vec()
+            };
+            inner.tone_payloads.insert(opcode + 0x1000, stored);
+            echo_response(opcode, payload, delay)
+        }
+        0x001A => {
+            inner.clone_eq_payload = payload.to_vec();
+            echo_response(opcode, payload, delay)
+        }
+        0x0021 => {
+            let mut next = inner.global_payload.clone();
+            let count = payload.len().min(5).min(next.len());
+            next[..count].copy_from_slice(&payload[..count]);
+            inner.global_payload = next;
+            echo_response(opcode, payload, delay)
+        }
+        0x0022 => {
+            inner.lamp_payload = payload.to_vec();
+            echo_response(opcode, payload, delay)
+        }
+        0x0024 => {
+            if inner.echo_wireless_writes {
+                echo_response(opcode, payload, delay)
+            } else {
+                None
+            }
+        }
+        0x0025..=0x0027 => {
+            inner
+                .tone_payloads
+                .insert(opcode + 0x1000, payload.to_vec());
+            echo_response(opcode, payload, delay)
+        }
+        0x0028 => {
+            let mut next = vec![0u8; 8];
+            let count = payload.len().min(6);
+            next[..count].copy_from_slice(&payload[..count]);
+            inner.tools_payload = next;
+            echo_response(opcode, payload, delay)
+        }
         0x0020 => mixer_write_response(inner, payload),
         0x0031 => {
             if !inner.ignore_tone_set_writes {
@@ -495,6 +697,27 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
         0x0023 => None,
         _ => None,
     }
+}
+
+fn echo_response(opcode: u16, payload: &[u8], delay: Duration) -> Option<(Vec<u8>, Duration)> {
+    Some((build_frame(opcode + 0x2000, payload), delay))
+}
+
+fn queued_read(
+    inner: &mut Inner,
+    opcode: u16,
+    response_opcode: u16,
+    fallback: Vec<u8>,
+) -> Option<(Vec<u8>, Duration)> {
+    let index = inner
+        .queued_payloads
+        .iter()
+        .position(|(queued, _)| *queued == opcode);
+    let payload = match index {
+        Some(index) => inner.queued_payloads.remove(index).1,
+        None => fallback,
+    };
+    Some((build_frame(response_opcode, &payload), inner.response_delay))
 }
 
 fn mixer_write_response(inner: &mut Inner, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
