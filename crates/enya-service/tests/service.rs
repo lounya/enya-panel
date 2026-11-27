@@ -1662,6 +1662,38 @@ async fn preset_select_clears_tone_and_clone_cache() {
 }
 
 #[tokio::test]
+async fn clone_eq_write_preserves_other_gains() {
+    let (service, _transport) = stage3_service().await;
+    service.clone_eq().await.unwrap();
+    service
+        .set_capability(
+            &cap("tone.eq.clone.gain0"),
+            CapabilityValue::Integer(13),
+            false,
+        )
+        .await
+        .unwrap();
+    let clone = service.clone_eq().await.unwrap().clone_eq;
+    assert_eq!(clone.gains[0], 13);
+    assert_eq!(clone.gains[1], 12);
+    assert_eq!(clone.freqs[0], 31);
+}
+
+#[tokio::test]
+async fn clone_gain_above_twenty_four_is_rejected() {
+    let (service, _transport) = stage3_service().await;
+    let error = service
+        .set_capability(
+            &cap("tone.eq.clone.gain0"),
+            CapabilityValue::Integer(25),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::InvalidArgument(_)));
+}
+
+#[tokio::test]
 async fn set_dist_gain_preserves_other_fields() {
     let (service, _transport) = connected_service_with_dist().await;
     let value = service

@@ -9,11 +9,11 @@ use enya_client::{
     ToolsSnapshot,
 };
 use enya_core::{
-    CapabilityBinding, CapabilityId, CapabilityKind, Command, CommandId, CommandParams, CompState,
-    DelayState, DeviceProfile, DeviceState, DistState, DryState, EnyaGuitarDeviceEnum, EqState,
-    Event, FxState, GlobalSettings, LampState, OctaveState, ProfileStore, ReverbState, SafetyLevel,
-    SoundConsoleModeState, SoundConsoleState, StatePath, ToneNameState, ToneSetState, ToneState,
-    ToolsState, VoiceReverbState, state_paths_for,
+    CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, Command, CommandId,
+    CommandParams, CompState, DelayState, DeviceProfile, DeviceState, DistState, DryState,
+    EnyaGuitarDeviceEnum, EqState, Event, FxState, GlobalSettings, LampState, OctaveState,
+    ProfileStore, ReverbState, SafetyLevel, SoundConsoleModeState, SoundConsoleState, StatePath,
+    ToneNameState, ToneSetState, ToneState, ToolsState, VoiceReverbState, state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -971,6 +971,10 @@ impl Service {
             CommandId::SetTools => {
                 Self::set_tools(state, &session.executor, &param.0, value, allow_destructive).await
             }
+            CommandId::SetCloneEq => {
+                Self::set_clone_eq(state, &session.executor, &param.0, value, allow_destructive)
+                    .await
+            }
             _ => Err(ServiceError::Unavailable(format!(
                 "unsupported set command: {command:?}"
             ))),
@@ -1178,6 +1182,21 @@ impl Service {
             .iter()
             .find_map(|event| match event {
                 Event::Tools(tools) => Some(*tools),
+                _ => None,
+            })
+            .ok_or_else(state_missing)
+    }
+
+    async fn read_clone_eq(executor: &Executor) -> Result<CloneEqState, ServiceError> {
+        let plan = Self::read_plan(Command {
+            id: CommandId::GetCloneEq,
+            params: CommandParams::None,
+        });
+        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::CloneEq(clone_eq) => Some(*clone_eq),
                 _ => None,
             })
             .ok_or_else(state_missing)
@@ -1826,6 +1845,71 @@ impl Service {
         Ok(actual)
     }
 
+    async fn set_clone_eq(
+        state: &mut DeviceState,
+        executor: &Executor,
+        param: &str,
+        value: CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        Self::require_nexg_se(state, executor).await?;
+        if state.clone_eq.is_none() {
+            match Self::read_clone_eq(executor).await {
+                Ok(clone_eq) => state.clone_eq = Some(clone_eq),
+                Err(_) => {
+                    state.clone_eq = None;
+                    return Err(state_missing());
+                }
+            }
+        }
+        let current = state.clone_eq.ok_or_else(state_missing)?;
+        let params = clone_eq_params(current, param, &value)?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetCloneEq,
+                    params,
+                },
+                timeout: None,
+            }],
+            allow_destructive,
+        };
+        if let Err(error) = Self::execute_write(executor, &plan).await {
+            state.clone_eq = None;
+            return Err(error);
+        }
+        let first = match Self::read_clone_eq(executor).await {
+            Ok(clone_eq) => clone_eq,
+            Err(error) => {
+                state.clone_eq = None;
+                return Err(read_back_error(error));
+            }
+        };
+        let second = match Self::read_clone_eq(executor).await {
+            Ok(clone_eq) => clone_eq,
+            Err(error) => {
+                state.clone_eq = None;
+                return Err(read_back_error(error));
+            }
+        };
+        if first != second {
+            state.clone_eq = None;
+            return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
+        }
+        let actual = clone_eq_field(&first, param);
+        state.clone_eq = Some(first);
+        let actual = actual?;
+        if actual != value {
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::Capability {
+                    expected: value,
+                    actual,
+                },
+            });
+        }
+        Ok(actual)
+    }
+
     pub async fn shutdown(&self) {
         let mut slot = self.session.lock().await;
         let session = slot.session.take();
@@ -2300,6 +2384,11 @@ fn band_index(param: &str) -> Option<usize> {
     (index < 10).then_some(index)
 }
 
+fn clone_gain_index(param: &str) -> Option<usize> {
+    let index = param.strip_prefix("gain")?.parse::<usize>().ok()?;
+    (index < 20).then_some(index)
+}
+
 fn unknown_tone_field(param: &str) -> ServiceError {
     ServiceError::Unavailable(format!("unknown tone field: {param}"))
 }
@@ -2323,6 +2412,27 @@ fn eq_params(
         kind: eq.kind,
         bands: eq.bands,
         level: eq.level,
+    })
+}
+
+fn clone_eq_field(clone_eq: &CloneEqState, param: &str) -> Result<CapabilityValue, ServiceError> {
+    let index = clone_gain_index(param).ok_or_else(|| unknown_tone_field(param))?;
+    Ok(CapabilityValue::Integer(i64::from(clone_eq.gains[index])))
+}
+
+fn clone_eq_params(
+    current: CloneEqState,
+    param: &str,
+    value: &CapabilityValue,
+) -> Result<CommandParams, ServiceError> {
+    let mut clone_eq = current;
+    let index = clone_gain_index(param).ok_or_else(|| unknown_tone_field(param))?;
+    clone_eq.gains[index] = u16_value(param, value)?;
+    Ok(CommandParams::CloneEq {
+        switch: clone_eq.switch,
+        kind: clone_eq.kind,
+        freqs: clone_eq.freqs,
+        gains: clone_eq.gains,
     })
 }
 

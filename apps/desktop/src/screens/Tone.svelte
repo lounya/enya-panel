@@ -10,7 +10,7 @@
 
   let { store }: { store: PanelStore } = $props();
 
-  const eqChannels = ["tone.eq.guitar", "tone.eq.voice", "tone.eq.bluetooth"];
+  const eqChannels = ["tone.eq.guitar", "tone.eq.voice", "tone.eq.bluetooth", "tone.eq.clone"];
   let activeEq = $state(eqChannels[0]);
 
   const curveWidth = 320;
@@ -53,6 +53,14 @@
 
   function label(view: CapabilityView): string {
     return labelFor(view.capability.label_key);
+  }
+
+  function selectEq(id: string): void {
+    activeEq = id;
+    // Clone EQ is a separate read; fetch it while the clone state is missing.
+    if (id === "tone.eq.clone" && !store.state?.clone_eq) {
+      void store.refreshCloneEq();
+    }
   }
 
   function readNumber(path: string): number | null {
@@ -178,7 +186,7 @@
           role="tab"
           aria-selected={activeEq === view.capability.id}
           class:active={activeEq === view.capability.id}
-          onclick={() => (activeEq = view.capability.id)}
+          onclick={() => selectEq(view.capability.id)}
         >
           {label(view)}
         </button>
