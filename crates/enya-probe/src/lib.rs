@@ -480,6 +480,11 @@ pub async fn run_get(
                 pair.fs_status, pair.mic_status,
             ),
             ApiValue::Capability(value) => println!("{value:?}"),
+            // stage 3 render lands in Task 7
+            ApiValue::Tone(value) => println!("{value:?}"),
+            ApiValue::Tools(value) => println!("{value:?}"),
+            ApiValue::CloneEq(value) => println!("{value:?}"),
+            ApiValue::Lamp(value) => println!("{value:?}"),
         }
     }
     service.shutdown().await;

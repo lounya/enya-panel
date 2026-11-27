@@ -231,6 +231,12 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                 },
                 missing: Vec::new(),
             },
+            // stage 3 render lands in Task 7
+            ApiRequest::Tone | ApiRequest::Tools | ApiRequest::CloneEq => ApiResponse::Error {
+                code: ApiErrorCode::Internal,
+                message: "stage 3 route lands in Task 7".into(),
+                details: None,
+            },
             ApiRequest::Presets => ApiResponse::Presets {
                 names: vec![ToneNameState {
                     bank: 0,

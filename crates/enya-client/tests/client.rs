@@ -9,7 +9,10 @@ use enya_client::{
     ClientError, ClientMessage, DeviceSummary, RequestId, ServerMessage,
     connect_or_spawn_with_daemon, read_message, resolve_daemon_path, write_message,
 };
-use enya_core::ToneNameState;
+use enya_core::{
+    CloneEqState, CompState, DelayState, DistState, DryState, EqState, Event, FxState, LampState,
+    OctaveState, ReverbState, ToneNameState, ToneState, ToolsState, VoiceReverbState,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
@@ -397,8 +400,227 @@ fn call_timeout_is_ninety_seconds() {
 }
 
 #[test]
-fn api_version_is_two() {
-    assert_eq!(API_VERSION, 2);
+fn api_version_is_three() {
+    assert_eq!(API_VERSION, 3);
+}
+
+#[test]
+fn stage3_read_requests_round_trip() {
+    let request = ApiRequest::Tone;
+    let json = serde_json::to_string(&request).unwrap();
+    assert_eq!(json, r#"{"type":"tone"}"#);
+
+    assert_eq!(
+        serde_json::to_string(&ApiRequest::Tools).unwrap(),
+        r#"{"type":"tools"}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&ApiRequest::CloneEq).unwrap(),
+        r#"{"type":"clone_eq"}"#
+    );
+}
+
+#[test]
+fn from_event_covers_stage3_events() {
+    let event = Event::Lamp(LampState {
+        mode: 1,
+        red: 2,
+        green: 3,
+        blue: 4,
+    });
+    assert!(matches!(
+        ApiValue::from_event(&event),
+        Some(ApiValue::Lamp(_))
+    ));
+    let event = Event::Tools(ToolsState {
+        bpm: 80,
+        ..ToolsState::default()
+    });
+    assert!(matches!(
+        ApiValue::from_event(&event),
+        Some(ApiValue::Tools(_))
+    ));
+    let event = Event::CloneEq(CloneEqState {
+        switch: 0,
+        kind: 0,
+        freqs: [1000; 20],
+        gains: [12; 20],
+    });
+    assert!(matches!(
+        ApiValue::from_event(&event),
+        Some(ApiValue::CloneEq(_))
+    ));
+}
+
+#[test]
+fn from_event_maps_each_tone_block() {
+    fn tone(value: ApiValue) -> ToneState {
+        match value {
+            ApiValue::Tone(state) => state,
+            other => panic!("unexpected value: {other:?}"),
+        }
+    }
+
+    let guitar_eq = EqState {
+        switch: 1,
+        kind: 0,
+        bands: [10; 10],
+        level: 60,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::GuitarEq(guitar_eq)).unwrap()),
+        ToneState {
+            guitar_eq: Some(guitar_eq),
+            ..ToneState::default()
+        }
+    );
+
+    let voice_eq = EqState {
+        switch: 1,
+        kind: 1,
+        bands: [20; 10],
+        level: 70,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::VoiceEq(voice_eq)).unwrap()),
+        ToneState {
+            voice_eq: Some(voice_eq),
+            ..ToneState::default()
+        }
+    );
+
+    let bt_eq = EqState {
+        switch: 1,
+        kind: 2,
+        bands: [30; 10],
+        level: 80,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::BtEq(bt_eq)).unwrap()),
+        ToneState {
+            bt_eq: Some(bt_eq),
+            ..ToneState::default()
+        }
+    );
+
+    let voice_reverb = VoiceReverbState {
+        switch: 1,
+        kind: 2,
+        level: 40,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::VoiceReverb(voice_reverb)).unwrap()),
+        ToneState {
+            voice_reverb: Some(voice_reverb),
+            ..ToneState::default()
+        }
+    );
+
+    let comp = CompState {
+        switch: 1,
+        attack: 10,
+        release: 20,
+        level: 30,
+        ratio: 40,
+        threshold: 50,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::Comp(comp)).unwrap()),
+        ToneState {
+            comp: Some(comp),
+            ..ToneState::default()
+        }
+    );
+
+    let dist = DistState {
+        switch: 1,
+        level: 2,
+        gain: 3,
+        tone: 4,
+        mix: 5,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::Dist(dist)).unwrap()),
+        ToneState {
+            dist: Some(dist),
+            ..ToneState::default()
+        }
+    );
+
+    let octave = OctaveState {
+        switch: 1,
+        dry: 2,
+        wet: 3,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::Octave(octave)).unwrap()),
+        ToneState {
+            octave: Some(octave),
+            ..ToneState::default()
+        }
+    );
+
+    let fx = FxState {
+        switch: 1,
+        kind: 2,
+        pre_delay: 3,
+        level: 4,
+        rate: 5,
+        depth: 6,
+        range: 7,
+        mix: 8,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::Fx(fx)).unwrap()),
+        ToneState {
+            fx: Some(fx),
+            ..ToneState::default()
+        }
+    );
+
+    let dry = DryState {
+        switch: 1,
+        level: 2,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::Dry(dry)).unwrap()),
+        ToneState {
+            dry: Some(dry),
+            ..ToneState::default()
+        }
+    );
+
+    let delay = DelayState {
+        switch: 1,
+        kind: 2,
+        time: 3,
+        feedback: 4,
+        level: 5,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::Delay(delay)).unwrap()),
+        ToneState {
+            delay: Some(delay),
+            ..ToneState::default()
+        }
+    );
+
+    let reverb = ReverbState {
+        switch: 1,
+        kind: 2,
+        decay: 3,
+        pre_delay: 4,
+        lp: 5,
+        hp: 6,
+        level: 7,
+    };
+    assert_eq!(
+        tone(ApiValue::from_event(&Event::Reverb(reverb)).unwrap()),
+        ToneState {
+            reverb: Some(reverb),
+            ..ToneState::default()
+        }
+    );
 }
 
 #[test]

@@ -454,6 +454,10 @@ async fn dispatch_request(
             state: snapshot.state,
             missing: snapshot.missing,
         }),
+        // stage 3 route lands in Task 6
+        ApiRequest::Tone | ApiRequest::Tools | ApiRequest::CloneEq => Err(
+            ServiceError::Unsupported("stage 3 daemon route lands in Task 6".into()),
+        ),
         ApiRequest::Presets => service
             .presets()
             .await

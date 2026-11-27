@@ -1,12 +1,12 @@
 use enya_core::{
-    Capability, CapabilityId, CommandId, DeviceIdentity, DeviceState, Event, GlobalSettings,
-    ProfileId, SafetyLevel, SoundConsoleState, StatePath, ToneNameState, ToneSetState, VersionInfo,
-    WirelessPairState,
+    Capability, CapabilityId, CloneEqState, CommandId, DeviceIdentity, DeviceState, Event,
+    GlobalSettings, LampState, ProfileId, SafetyLevel, SoundConsoleState, StatePath, ToneNameState,
+    ToneSetState, ToneState, ToolsState, VersionInfo, WirelessPairState,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 pub type RequestId = u64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -31,6 +31,9 @@ pub enum ApiRequest {
     },
     Capabilities,
     State,
+    Tone,
+    Tools,
+    CloneEq,
     Presets,
     SetCapability {
         id: CapabilityId,
@@ -82,6 +85,18 @@ pub enum ApiResponse {
         state: DeviceState,
         missing: Vec<StateIssue>,
     },
+    Tone {
+        tone: ToneState,
+        missing: Vec<StateIssue>,
+    },
+    Tools {
+        tools: ToolsState,
+        missing: Vec<StateIssue>,
+    },
+    CloneEq {
+        clone_eq: CloneEqState,
+        missing: Vec<StateIssue>,
+    },
     Presets {
         names: Vec<ToneNameState>,
     },
@@ -108,6 +123,10 @@ pub enum ApiValue {
     ToneName(ToneNameState),
     ResetStatus(u8),
     WirelessPair(WirelessPairState),
+    Tone(ToneState),
+    Tools(ToolsState),
+    CloneEq(CloneEqState),
+    Lamp(LampState),
     Capability(CapabilityValue),
 }
 
@@ -158,6 +177,24 @@ pub enum StateIssueReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct StateSnapshot {
     pub state: DeviceState,
+    pub missing: Vec<StateIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ToneSnapshot {
+    pub tone: ToneState,
+    pub missing: Vec<StateIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ToolsSnapshot {
+    pub tools: ToolsState,
+    pub missing: Vec<StateIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CloneEqSnapshot {
+    pub clone_eq: CloneEqState,
     pub missing: Vec<StateIssue>,
 }
 
@@ -266,9 +303,54 @@ impl ApiValue {
             Event::ToneName(value) => Some(Self::ToneName(value.clone())),
             Event::ResetStatus(value) => Some(Self::ResetStatus(*value)),
             Event::WirelessPair(value) => Some(Self::WirelessPair(*value)),
+            Event::GuitarEq(value) => Some(Self::Tone(ToneState {
+                guitar_eq: Some(*value),
+                ..Default::default()
+            })),
+            Event::VoiceEq(value) => Some(Self::Tone(ToneState {
+                voice_eq: Some(*value),
+                ..Default::default()
+            })),
+            Event::BtEq(value) => Some(Self::Tone(ToneState {
+                bt_eq: Some(*value),
+                ..Default::default()
+            })),
+            Event::VoiceReverb(value) => Some(Self::Tone(ToneState {
+                voice_reverb: Some(*value),
+                ..Default::default()
+            })),
+            Event::Comp(value) => Some(Self::Tone(ToneState {
+                comp: Some(*value),
+                ..Default::default()
+            })),
+            Event::Dist(value) => Some(Self::Tone(ToneState {
+                dist: Some(*value),
+                ..Default::default()
+            })),
+            Event::Octave(value) => Some(Self::Tone(ToneState {
+                octave: Some(*value),
+                ..Default::default()
+            })),
+            Event::Fx(value) => Some(Self::Tone(ToneState {
+                fx: Some(*value),
+                ..Default::default()
+            })),
+            Event::Dry(value) => Some(Self::Tone(ToneState {
+                dry: Some(*value),
+                ..Default::default()
+            })),
+            Event::Delay(value) => Some(Self::Tone(ToneState {
+                delay: Some(*value),
+                ..Default::default()
+            })),
+            Event::Reverb(value) => Some(Self::Tone(ToneState {
+                reverb: Some(*value),
+                ..Default::default()
+            })),
+            Event::CloneEq(value) => Some(Self::CloneEq(*value)),
+            Event::Lamp(value) => Some(Self::Lamp(*value)),
+            Event::Tools(value) => Some(Self::Tools(*value)),
             Event::Raw { .. } => None,
-            // stage 3 event arms land in Task 3
-            _ => None,
         }
     }
 }

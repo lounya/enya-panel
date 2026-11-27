@@ -114,6 +114,11 @@ pub fn render_value(value: &ApiValue, json: bool) -> String {
             pair.fs_status, pair.mic_status,
         ),
         ApiValue::Capability(value) => format!("value: {}", format_capability_value(value)),
+        // stage 3 render lands in Task 7
+        ApiValue::Tone(value) => format!("{value:?}"),
+        ApiValue::Tools(value) => format!("{value:?}"),
+        ApiValue::CloneEq(value) => format!("{value:?}"),
+        ApiValue::Lamp(value) => format!("{value:?}"),
     }
 }
 
