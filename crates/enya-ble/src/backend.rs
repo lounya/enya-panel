@@ -76,6 +76,10 @@ impl BtleplugTransport {
     }
 }
 
+fn cache_peripheral<T>(cache: &mut HashMap<DeviceId, T>, device: DeviceId, fresh: T) {
+    cache.entry(device).or_insert(fresh);
+}
+
 async fn emit_scan_event(
     adapter: &Adapter,
     state: &Mutex<State>,
@@ -102,11 +106,14 @@ async fn emit_scan_event(
     }
     let rssi = properties.as_ref().and_then(|value| value.rssi);
     let device = DeviceId(id.to_string());
-    state
-        .lock()
-        .await
-        .peripherals
-        .insert(device.clone(), peripheral);
+    // A peripheral's resolved GATT services live on the wrapper instance, so a
+    // scan must not swap in a fresh wrapper for a device we already discovered:
+    // writes would then resolve against an empty service cache.
+    cache_peripheral(
+        &mut state.lock().await.peripherals,
+        device.clone(),
+        peripheral,
+    );
     let event = if discovered {
         ScanEvent::Discovered {
             id: device,
@@ -338,5 +345,19 @@ impl BleTransport for BtleplugTransport {
 
     fn events(&self) -> broadcast::Receiver<BleEvent> {
         self.events.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_keeps_the_peripheral_that_owns_the_gatt_cache() {
+        let mut cache = HashMap::new();
+        let device = DeviceId("hci0/dev_test".into());
+        cache_peripheral(&mut cache, device.clone(), 1_u8);
+        cache_peripheral(&mut cache, device.clone(), 2_u8);
+        assert_eq!(cache.get(&device), Some(&1));
     }
 }
