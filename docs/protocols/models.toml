@@ -1912,7 +1912,7 @@ options = [
 [capability_sets.nexg2_stage2.capabilities.binding]
 kind = "scalar"
 state_path = "tone.fx.type"
-param = "type"
+param = "kind"
 
 [capability_sets.nexg2_stage2.capabilities.binding.set]
 command = "set_fx"
@@ -2127,7 +2127,7 @@ options = [
 [capability_sets.nexg2_stage2.capabilities.binding]
 kind = "scalar"
 state_path = "tone.delay.type"
-param = "type"
+param = "kind"
 
 [capability_sets.nexg2_stage2.capabilities.binding.set]
 command = "set_delay"
@@ -2235,7 +2235,7 @@ options = [
 [capability_sets.nexg2_stage2.capabilities.binding]
 kind = "scalar"
 state_path = "tone.reverb.type"
-param = "type"
+param = "kind"
 
 [capability_sets.nexg2_stage2.capabilities.binding.set]
 command = "set_reverb"
