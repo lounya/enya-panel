@@ -141,3 +141,11 @@ Restore verification:
 - Daemon stopped.
 
 Note: the plan's smoke snippet reads `.data.presets`; the actual presets payload uses `.data.names`, so the run used `.data.names` for the list read-back. The rename command response itself is the service read-back and returned the expected values. The prologue evidence is in `state-reads-proof.md`, `mixer-proof.md` and `tone-set-proof.md`.
+
+Desktop manual smoke, 2026-11-27: the first run found that `mixer.switch`
+did not stick because byte 0 of the 18-byte `0x0020` payload is a write
+header, not the switch. After commit `2571518` moved the switch to
+`0x1019`/`0x0019` and the user confirmed the desktop smoke, the final state
+was restored and matched the desktop backup: `active_state = 1`, tone set
+`0:[0,0,2,0]`, mixer switch `0`, all channels `100`, 20 names. Evidence:
+`switch-proof.md`.
