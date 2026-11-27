@@ -53,6 +53,22 @@ An empty `0x0019` payload temporarily produced `01 00 00 00` (switch `1`,
 type `0`, volume `0`). It was corrected back to `00 00 00 5A`; the service
 always sends a full 4-byte payload.
 
+## Service verification
+
+After the service change, the daemon toggled `mixer.switch` on and off through
+`set mixer.switch`; `state` reported `switch: 1` while on and kept `switch: 1`
+through a `mixer.line_out` write. The channel returned to `100`, the switch to
+`0`, and a raw `0x1019` read with the daemon stopped returned:
+
+```
+aa55000620190000005a66
+frame: opcode=0x2019 payload=0000005a
+```
+
+Type `0` and volume `90` survived the cycle. The final state matched the
+`/tmp/opencode/stage2-desktop-smoke-20261127-094540` baseline for tone set,
+active state, mixer and all 20 preset names.
+
 ## Flag changes
 
 - `get_sound_console_mode`: `0x1019`/`0x2019`, 4-byte response, fixture
