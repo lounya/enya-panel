@@ -1,8 +1,9 @@
 # Commands for NEXG SE (family nexg2).
 # Read opcodes: T4/Q.java. Read responses are 0x20XX; the presenter only
 # accepts responses whose instructHigh is "20" (T4/Q.java:201-207).
-# All nine reads are frame-verified from raw hardware captures taken on a
-# NEXG SE V0.0.5 on 2026-11-27; see state-reads-proof.md.
+# All reads are frame-verified from raw hardware captures taken on a
+# NEXG SE V0.0.5 on 2026-11-27; see state-reads-proof.md and
+# stage3-reads-proof.md.
 # Write specs 0x0031/0x0032 were verified on hardware by read-back; see
 # write-proof.md. The mixer write and the no-mode tone-set path were
 # verified on 2026-11-27; see mixer-proof.md and tone-set-proof.md.
@@ -242,6 +243,348 @@ fields = [
 [commands.fixture]
 request = ""
 response = "0000"
+
+# Stage 3 tone, lamp and tools reads. Payloads and decoded values come from
+# stage3-reads-proof.md (NEXG SE V0.0.5, 2026-11-27). EQ, FX, clone EQ, lamp
+# and tools use kind = "none" because their layouts are decoded in nexg2.rs.
+[[commands]]
+id = "get_guitar_eq"
+request_opcode = 0x1011
+response_opcode = 0x2011
+request = []
+safety = "safe"
+idempotent = true
+event = "guitar_eq"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "0100000a000a000a000d0008000d000a000a00090005003c"
+
+[[commands]]
+id = "get_comp"
+request_opcode = 0x1012
+response_opcode = 0x2012
+request = []
+safety = "safe"
+idempotent = true
+event = "comp"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "attack", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "release", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "level", offset = 6, len = 2, encoding = "u16_be" },
+  { name = "ratio", offset = 8, len = 2, encoding = "u16_be" },
+  { name = "threshold", offset = 10, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "0000000a000a003200050032"
+
+[[commands]]
+id = "get_dist"
+request_opcode = 0x1013
+response_opcode = 0x2013
+request = []
+safety = "safe"
+idempotent = true
+event = "dist"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "level", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "gain", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "tone", offset = 6, len = 2, encoding = "u16_be" },
+  { name = "mix", offset = 8, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "0000000a001e00320064"
+
+[[commands]]
+id = "get_octave"
+request_opcode = 0x1014
+response_opcode = 0x2014
+request = []
+safety = "safe"
+idempotent = true
+event = "octave"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "dry", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "wet", offset = 4, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "000000640032"
+
+[[commands]]
+id = "get_fx"
+request_opcode = 0x1015
+response_opcode = 0x2015
+request = []
+safety = "safe"
+idempotent = true
+event = "fx"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "00000032003c000d004b"
+
+[[commands]]
+id = "get_dry"
+request_opcode = 0x1016
+response_opcode = 0x2016
+request = []
+safety = "safe"
+idempotent = true
+event = "dry"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "level", offset = 2, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "01000064"
+
+[[commands]]
+id = "get_delay"
+request_opcode = 0x1017
+response_opcode = 0x2017
+request = []
+safety = "safe"
+idempotent = true
+event = "delay"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "time", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "feedback", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "level", offset = 6, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "000001f40028001e"
+
+[[commands]]
+id = "get_reverb"
+request_opcode = 0x1018
+response_opcode = 0x2018
+request = []
+safety = "safe"
+idempotent = true
+event = "reverb"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "decay", offset = 2, len = 2, encoding = "u16_be" },
+  { name = "pre_delay", offset = 4, len = 2, encoding = "u16_be" },
+  { name = "lp", offset = 6, len = 2, encoding = "u16_be" },
+  { name = "hp", offset = 8, len = 2, encoding = "u16_be" },
+  { name = "level", offset = 10, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "0101003c0014005a001e003c"
+
+[[commands]]
+id = "get_clone_eq"
+request_opcode = 0x101A
+response_opcode = 0x201A
+request = []
+safety = "safe"
+idempotent = true
+event = "clone_eq"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "0000001f002c003f0058007d00b400fa016301f402c603e8057807d00af00fa015e01f402c243e8055f0000c000c000c000b000b000b000a000d000d000e000d000c000c000a000d000b000a0009000b000b"
+
+[[commands]]
+id = "get_lamp"
+request_opcode = 0x1022
+response_opcode = 0x2022
+request = []
+safety = "safe"
+idempotent = true
+event = "lamp"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "00ff4c6c"
+
+[[commands]]
+id = "get_voice_reverb"
+request_opcode = 0x1025
+response_opcode = 0x2025
+request = []
+safety = "safe"
+idempotent = true
+event = "voice_reverb"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "fields"
+fields = [
+  { name = "switch", offset = 0, len = 1, encoding = "u8" },
+  { name = "kind", offset = 1, len = 1, encoding = "u8" },
+  { name = "level", offset = 2, len = 2, encoding = "u16_be" },
+]
+
+[commands.fixture]
+request = ""
+response = "01000032"
+
+[[commands]]
+id = "get_voice_eq"
+request_opcode = 0x1026
+response_opcode = 0x2026
+request = []
+safety = "safe"
+idempotent = true
+event = "voice_eq"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "01000007000c000d000c000a0009000a00080009000a003c"
+
+[[commands]]
+id = "get_bt_eq"
+request_opcode = 0x1027
+response_opcode = 0x2027
+request = []
+safety = "safe"
+idempotent = true
+event = "bt_eq"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "0100000c000c000c000c000c000c000c000c000c000c003c"
+
+[[commands]]
+id = "get_tools"
+request_opcode = 0x1028
+response_opcode = 0x2028
+request = []
+safety = "safe"
+idempotent = true
+event = "tools"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "010100500c0e0000"
 
 # Mixer write from NEXG2SoundConsoleLandView.g(): 18 bytes, header, type,
 # gt_in, then seven u16 BE channel levels. The first four bytes are a write

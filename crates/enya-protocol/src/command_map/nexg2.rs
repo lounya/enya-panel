@@ -5,9 +5,10 @@ use crate::command_map::{
 use crate::frame::{DecodeError, EncodeError, Frame, RawFrame};
 use crate::plan::ResponseMatcher;
 use enya_core::{
-    Command, CommandId, CommandParams, DeviceIdentity, Event, GlobalSettings, MixerChannels,
-    SoundConsoleModeState, SoundConsoleState, ToneNameState, ToneSetState, VersionInfo,
-    WirelessPairState,
+    CloneEqState, Command, CommandId, CommandParams, CompState, DelayState, DeviceIdentity,
+    DistState, DryState, EqState, Event, FxState, GlobalSettings, LampState, MixerChannels,
+    OctaveState, ReverbState, SoundConsoleModeState, SoundConsoleState, ToneNameState,
+    ToneSetState, ToolsState, VersionInfo, VoiceReverbState, WirelessPairState,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -91,10 +92,25 @@ impl Nexg2CommandMap {
                 | CommandId::GetDeviceId
                 | CommandId::GetGlobalSettings
                 | CommandId::GetSoundConsole
+                | CommandId::GetSoundConsoleMode
                 | CommandId::GetToneSet
                 | CommandId::GetToneName
                 | CommandId::GetResetStatus
                 | CommandId::GetWirelessPair
+                | CommandId::GetGuitarEq
+                | CommandId::GetVoiceEq
+                | CommandId::GetBtEq
+                | CommandId::GetVoiceReverb
+                | CommandId::GetComp
+                | CommandId::GetDist
+                | CommandId::GetOctave
+                | CommandId::GetFx
+                | CommandId::GetDry
+                | CommandId::GetDelay
+                | CommandId::GetReverb
+                | CommandId::GetCloneEq
+                | CommandId::GetLamp
+                | CommandId::GetTools
         )
     }
 
@@ -236,9 +252,199 @@ impl Nexg2CommandMap {
                 fs_status: u8_field(&fields, "fs_status")?,
                 mic_status: u8_field(&fields, "mic_status")?,
             })]),
+            EventMapping::GuitarEq => Ok(vec![Event::GuitarEq(decode_eq(&frame.payload)?)]),
+            EventMapping::VoiceEq => Ok(vec![Event::VoiceEq(decode_eq(&frame.payload)?)]),
+            EventMapping::BtEq => Ok(vec![Event::BtEq(decode_eq(&frame.payload)?)]),
+            EventMapping::VoiceReverb => {
+                Ok(vec![Event::VoiceReverb(decode_voice_reverb(&fields)?)])
+            }
+            EventMapping::Comp => Ok(vec![Event::Comp(decode_comp(&fields)?)]),
+            EventMapping::Dist => Ok(vec![Event::Dist(decode_dist(&fields)?)]),
+            EventMapping::Octave => Ok(vec![Event::Octave(decode_octave(&fields)?)]),
+            EventMapping::Fx => Ok(vec![Event::Fx(decode_fx(&frame.payload)?)]),
+            EventMapping::Dry => Ok(vec![Event::Dry(decode_dry(&fields)?)]),
+            EventMapping::Delay => Ok(vec![Event::Delay(decode_delay(&fields)?)]),
+            EventMapping::Reverb => Ok(vec![Event::Reverb(decode_reverb(&fields)?)]),
+            EventMapping::CloneEq => Ok(vec![Event::CloneEq(decode_clone_eq(&frame.payload)?)]),
+            EventMapping::Lamp => Ok(vec![Event::Lamp(decode_lamp(&frame.payload)?)]),
+            EventMapping::Tools => Ok(vec![Event::Tools(decode_tools(&frame.payload)?)]),
             EventMapping::None => Ok(Vec::new()),
         }
     }
+}
+
+fn read_u16(payload: &[u8], offset: usize) -> Result<u16, DecodeError> {
+    let bytes: [u8; 2] = payload
+        .get(offset..offset + 2)
+        .ok_or(DecodeError::Malformed)?
+        .try_into()
+        .map_err(|_| DecodeError::Malformed)?;
+    Ok(u16::from_be_bytes(bytes))
+}
+
+fn decode_eq(payload: &[u8]) -> Result<EqState, DecodeError> {
+    let mut bands = [0u16; 10];
+    for (index, band) in bands.iter_mut().enumerate() {
+        *band = read_u16(payload, 2 + index * 2)?;
+    }
+    Ok(EqState {
+        switch: *payload.first().ok_or(DecodeError::Malformed)?,
+        kind: *payload.get(1).ok_or(DecodeError::Malformed)?,
+        bands,
+        level: read_u16(payload, 22)?,
+    })
+}
+
+fn decode_comp(fields: &[(String, FieldValue)]) -> Result<CompState, DecodeError> {
+    Ok(CompState {
+        switch: u8_field(fields, "switch")?,
+        attack: u16_field(fields, "attack")?,
+        release: u16_field(fields, "release")?,
+        level: u16_field(fields, "level")?,
+        ratio: u16_field(fields, "ratio")?,
+        threshold: u16_field(fields, "threshold")?,
+    })
+}
+
+fn decode_dist(fields: &[(String, FieldValue)]) -> Result<DistState, DecodeError> {
+    Ok(DistState {
+        switch: u8_field(fields, "switch")?,
+        level: u16_field(fields, "level")?,
+        gain: u16_field(fields, "gain")?,
+        tone: u16_field(fields, "tone")?,
+        mix: u16_field(fields, "mix")?,
+    })
+}
+
+fn decode_octave(fields: &[(String, FieldValue)]) -> Result<OctaveState, DecodeError> {
+    Ok(OctaveState {
+        switch: u8_field(fields, "switch")?,
+        dry: u16_field(fields, "dry")?,
+        wet: u16_field(fields, "wet")?,
+    })
+}
+
+fn decode_fx(payload: &[u8]) -> Result<FxState, DecodeError> {
+    let switch = *payload.first().ok_or(DecodeError::Malformed)?;
+    let kind = *payload.get(1).ok_or(DecodeError::Malformed)?;
+    let mut slots = [0u16; 4];
+    for (index, slot) in slots.iter_mut().enumerate() {
+        *slot = read_u16(payload, 2 + index * 2)?;
+    }
+    // The four wire slots change meaning with the FX type. Type 0 is from the
+    // hardware proof; 1, 2 and 3 are inferred from the decompiled app.
+    let fx = match kind {
+        0 => FxState {
+            switch,
+            kind,
+            pre_delay: slots[0],
+            level: slots[1],
+            depth: slots[2],
+            rate: slots[3],
+            range: 0,
+            mix: 0,
+        },
+        1 | 2 => FxState {
+            switch,
+            kind,
+            pre_delay: 0,
+            level: 0,
+            depth: slots[0],
+            rate: slots[1],
+            range: 0,
+            mix: 0,
+        },
+        3 => FxState {
+            switch,
+            kind,
+            pre_delay: 0,
+            level: 0,
+            range: slots[0],
+            rate: slots[1],
+            depth: slots[2],
+            mix: slots[3],
+        },
+        _ => return Err(DecodeError::Malformed),
+    };
+    Ok(fx)
+}
+
+fn decode_dry(fields: &[(String, FieldValue)]) -> Result<DryState, DecodeError> {
+    Ok(DryState {
+        switch: u8_field(fields, "switch")?,
+        level: u16_field(fields, "level")?,
+    })
+}
+
+fn decode_delay(fields: &[(String, FieldValue)]) -> Result<DelayState, DecodeError> {
+    Ok(DelayState {
+        switch: u8_field(fields, "switch")?,
+        kind: u8_field(fields, "kind")?,
+        time: u16_field(fields, "time")?,
+        feedback: u16_field(fields, "feedback")?,
+        level: u16_field(fields, "level")?,
+    })
+}
+
+fn decode_reverb(fields: &[(String, FieldValue)]) -> Result<ReverbState, DecodeError> {
+    Ok(ReverbState {
+        switch: u8_field(fields, "switch")?,
+        kind: u8_field(fields, "kind")?,
+        decay: u16_field(fields, "decay")?,
+        pre_delay: u16_field(fields, "pre_delay")?,
+        lp: u16_field(fields, "lp")?,
+        hp: u16_field(fields, "hp")?,
+        level: u16_field(fields, "level")?,
+    })
+}
+
+fn decode_voice_reverb(fields: &[(String, FieldValue)]) -> Result<VoiceReverbState, DecodeError> {
+    Ok(VoiceReverbState {
+        switch: u8_field(fields, "switch")?,
+        kind: u8_field(fields, "kind")?,
+        level: u16_field(fields, "level")?,
+    })
+}
+
+fn decode_clone_eq(payload: &[u8]) -> Result<CloneEqState, DecodeError> {
+    let mut freqs = [0u16; 20];
+    for (index, freq) in freqs.iter_mut().enumerate() {
+        *freq = read_u16(payload, 2 + index * 2)?;
+    }
+    let mut gains = [0u16; 20];
+    for (index, gain) in gains.iter_mut().enumerate() {
+        *gain = read_u16(payload, 42 + index * 2)?;
+    }
+    Ok(CloneEqState {
+        switch: *payload.first().ok_or(DecodeError::Malformed)?,
+        kind: *payload.get(1).ok_or(DecodeError::Malformed)?,
+        freqs,
+        gains,
+    })
+}
+
+fn decode_lamp(payload: &[u8]) -> Result<LampState, DecodeError> {
+    let bytes = payload.get(..4).ok_or(DecodeError::Malformed)?;
+    Ok(LampState {
+        mode: bytes[0],
+        red: bytes[1],
+        green: bytes[2],
+        blue: bytes[3],
+    })
+}
+
+fn decode_tools(payload: &[u8]) -> Result<ToolsState, DecodeError> {
+    let bytes = payload.get(..8).ok_or(DecodeError::Malformed)?;
+    Ok(ToolsState {
+        drum_follow: bytes[0],
+        drum_switch: bytes[1],
+        drum_style: bytes[2],
+        bpm: bytes[3],
+        loop_volume: bytes[4],
+        drum_volume: bytes[5],
+        // byte 6 is reserved
+        ft_status: bytes[7],
+    })
 }
 
 fn decode_sound_console(payload: &[u8]) -> Result<Vec<Event>, DecodeError> {

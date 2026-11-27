@@ -28,6 +28,11 @@ fn raw(opcode: u16, payload: Vec<u8>) -> RawFrame {
     }
 }
 
+fn hex_payload(input: &str) -> Vec<u8> {
+    let compact: String = input.split_whitespace().collect();
+    hex::decode(compact).unwrap()
+}
+
 #[test]
 fn loads_all_read_specs_with_exact_opcodes() {
     let map = map();
@@ -42,6 +47,20 @@ fn loads_all_read_specs_with_exact_opcodes() {
         (CommandId::GetToneName, 0x1032, 0x2032),
         (CommandId::GetResetStatus, 0x1029, 0x2029),
         (CommandId::GetWirelessPair, 0x1024, 0x2024),
+        (CommandId::GetGuitarEq, 0x1011, 0x2011),
+        (CommandId::GetComp, 0x1012, 0x2012),
+        (CommandId::GetDist, 0x1013, 0x2013),
+        (CommandId::GetOctave, 0x1014, 0x2014),
+        (CommandId::GetFx, 0x1015, 0x2015),
+        (CommandId::GetDry, 0x1016, 0x2016),
+        (CommandId::GetDelay, 0x1017, 0x2017),
+        (CommandId::GetReverb, 0x1018, 0x2018),
+        (CommandId::GetCloneEq, 0x101A, 0x201A),
+        (CommandId::GetLamp, 0x1022, 0x2022),
+        (CommandId::GetVoiceReverb, 0x1025, 0x2025),
+        (CommandId::GetVoiceEq, 0x1026, 0x2026),
+        (CommandId::GetBtEq, 0x1027, 0x2027),
+        (CommandId::GetTools, 0x1028, 0x2028),
     ];
     for (id, request_opcode, response_opcode) in expected {
         let spec = map
@@ -68,6 +87,20 @@ fn loads_all_read_specs_with_exact_opcodes() {
         CommandId::GetToneName,
         CommandId::GetResetStatus,
         CommandId::GetWirelessPair,
+        CommandId::GetGuitarEq,
+        CommandId::GetComp,
+        CommandId::GetDist,
+        CommandId::GetOctave,
+        CommandId::GetFx,
+        CommandId::GetDry,
+        CommandId::GetDelay,
+        CommandId::GetReverb,
+        CommandId::GetCloneEq,
+        CommandId::GetLamp,
+        CommandId::GetVoiceReverb,
+        CommandId::GetVoiceEq,
+        CommandId::GetBtEq,
+        CommandId::GetTools,
     ] {
         let spec = map.spec(id).unwrap();
         assert!(spec.verified, "read spec for {id:?} has evidence");
@@ -705,4 +738,279 @@ fields = [{ name = "active_state", offset = 0, len = 1, encoding = "u8" }]
         Nexg2CommandMap::from_toml(&input),
         Err(CommandMapError::DuplicateCommand(CommandId::GetActiveState))
     ));
+}
+
+#[test]
+fn decodes_guitar_eq_read() {
+    let map = map();
+    let frame = raw(
+        0x2011,
+        hex_payload("01 00 000a 000a 000a 000d 0008 000d 000a 000a 0009 0005 003c"),
+    );
+    let events = map.decode(CommandId::GetGuitarEq, &frame).unwrap();
+    assert!(matches!(&events[0], Event::GuitarEq(eq)
+        if eq.switch == 1 && eq.kind == 0
+        && eq.bands == [10,10,10,13,8,13,10,10,9,5] && eq.level == 60));
+}
+
+#[test]
+fn decodes_voice_eq_read() {
+    let map = map();
+    let frame = raw(
+        0x2026,
+        hex_payload("01 00 0007 000c 000d 000c 000a 0009 000a 0008 0009 000a 003c"),
+    );
+    let events = map.decode(CommandId::GetVoiceEq, &frame).unwrap();
+    assert!(matches!(&events[0], Event::VoiceEq(eq)
+        if eq.switch == 1 && eq.kind == 0
+        && eq.bands == [7,12,13,12,10,9,10,8,9,10] && eq.level == 60));
+}
+
+#[test]
+fn decodes_bt_eq_read() {
+    let map = map();
+    let frame = raw(
+        0x2027,
+        hex_payload("01 00 000c 000c 000c 000c 000c 000c 000c 000c 000c 000c 003c"),
+    );
+    let events = map.decode(CommandId::GetBtEq, &frame).unwrap();
+    assert!(matches!(&events[0], Event::BtEq(eq)
+        if eq.switch == 1 && eq.kind == 0 && eq.bands == [12; 10] && eq.level == 60));
+}
+
+#[test]
+fn decodes_voice_reverb_read() {
+    let map = map();
+    let frame = raw(0x2025, hex_payload("01 00 0032"));
+    let events = map.decode(CommandId::GetVoiceReverb, &frame).unwrap();
+    assert!(matches!(&events[0], Event::VoiceReverb(reverb)
+        if reverb.switch == 1 && reverb.kind == 0 && reverb.level == 50));
+}
+
+#[test]
+fn decodes_comp_read() {
+    let map = map();
+    let frame = raw(0x2012, hex_payload("00 00 000a 000a 0032 0005 0032"));
+    let events = map.decode(CommandId::GetComp, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Comp(comp)
+        if comp.switch == 0 && comp.attack == 10 && comp.release == 10
+        && comp.level == 50 && comp.ratio == 5 && comp.threshold == 50));
+}
+
+#[test]
+fn decodes_dist_read() {
+    let map = map();
+    let frame = raw(0x2013, hex_payload("00 00 000a 001e 0032 0064"));
+    let events = map.decode(CommandId::GetDist, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Dist(dist)
+        if dist.switch == 0 && dist.level == 10 && dist.gain == 30
+        && dist.tone == 50 && dist.mix == 100));
+}
+
+#[test]
+fn decodes_octave_read() {
+    let map = map();
+    let frame = raw(0x2014, hex_payload("00 00 0064 0032"));
+    let events = map.decode(CommandId::GetOctave, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Octave(octave)
+        if octave.switch == 0 && octave.dry == 100 && octave.wet == 50));
+}
+
+#[test]
+fn decodes_fx_type_zero_from_the_proof() {
+    let map = map();
+    let frame = raw(0x2015, hex_payload("00 00 0032 003c 000d 004b"));
+    let events = map.decode(CommandId::GetFx, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Fx(fx)
+        if fx.kind == 0 && fx.pre_delay == 50 && fx.level == 60
+        && fx.depth == 13 && fx.rate == 75));
+}
+
+// Synthetic frame: the proof only captured FX type 0. The slot layout for
+// types 1/2 comes from the decompiled app and Task 15 confirms it on hardware.
+#[test]
+fn decodes_fx_type_one_from_slots_zero_and_one() {
+    let map = map();
+    let frame = raw(0x2015, hex_payload("01 01 000d 004b 0000 0000"));
+    let events = map.decode(CommandId::GetFx, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Fx(fx)
+        if fx.kind == 1 && fx.depth == 13 && fx.rate == 75
+        && fx.pre_delay == 0 && fx.level == 0));
+}
+
+// Synthetic frame, same caveat as the type 1 case above.
+#[test]
+fn decodes_fx_type_three_in_wire_order() {
+    let map = map();
+    let frame = raw(0x2015, hex_payload("01 03 003c 004b 000d 0028"));
+    let events = map.decode(CommandId::GetFx, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Fx(fx)
+        if fx.range == 60 && fx.rate == 75 && fx.depth == 13 && fx.mix == 40));
+}
+
+#[test]
+fn decodes_dry_read() {
+    let map = map();
+    let frame = raw(0x2016, hex_payload("01 00 0064"));
+    let events = map.decode(CommandId::GetDry, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Dry(dry)
+        if dry.switch == 1 && dry.level == 100));
+}
+
+#[test]
+fn decodes_delay_read() {
+    let map = map();
+    let frame = raw(0x2017, hex_payload("00 00 01f4 0028 001e"));
+    let events = map.decode(CommandId::GetDelay, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Delay(delay)
+        if delay.switch == 0 && delay.kind == 0 && delay.time == 500
+        && delay.feedback == 40 && delay.level == 30));
+}
+
+#[test]
+fn decodes_reverb_read() {
+    let map = map();
+    let frame = raw(0x2018, hex_payload("01 01 003c 0014 005a 001e 003c"));
+    let events = map.decode(CommandId::GetReverb, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Reverb(reverb)
+        if reverb.switch == 1 && reverb.kind == 1 && reverb.decay == 60
+        && reverb.pre_delay == 20 && reverb.lp == 90 && reverb.hp == 30
+        && reverb.level == 60));
+}
+
+#[test]
+fn decodes_clone_eq_read() {
+    let map = map();
+    let frame = raw(
+        0x201A,
+        hex_payload(
+            "00 00 \
+             001f 002c 003f 0058 007d 00b4 00fa 0163 01f4 02c6 \
+             03e8 0578 07d0 0af0 0fa0 15e0 1f40 2c24 3e80 55f0 \
+             000c 000c 000c 000b 000b 000b 000a 000d 000d 000e \
+             000d 000c 000c 000a 000d 000b 000a 0009 000b 000b",
+        ),
+    );
+    let events = map.decode(CommandId::GetCloneEq, &frame).unwrap();
+    assert!(matches!(&events[0], Event::CloneEq(eq)
+        if eq.switch == 0 && eq.kind == 0
+        && eq.freqs == [31,44,63,88,125,180,250,355,500,710,
+                        1000,1400,2000,2800,4000,5600,8000,11300,16000,22000]
+        && eq.gains == [12,12,12,11,11,11,10,13,13,14,
+                        13,12,12,10,13,11,10,9,11,11]));
+}
+
+#[test]
+fn decodes_lamp_read() {
+    let map = map();
+    let frame = raw(0x2022, hex_payload("00 ff 4c 6c"));
+    let events = map.decode(CommandId::GetLamp, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Lamp(lamp)
+        if lamp.mode == 0 && lamp.red == 255 && lamp.green == 76 && lamp.blue == 108));
+}
+
+#[test]
+fn decodes_tools_read_as_wire_bpm() {
+    let map = map();
+    let frame = raw(0x2028, hex_payload("01 01 00 50 0c 0e 00 00"));
+    let events = map.decode(CommandId::GetTools, &frame).unwrap();
+    assert!(matches!(&events[0], Event::Tools(tools)
+        if tools.bpm == 80 && tools.drum_style == 0 && tools.ft_status == 0
+        && tools.drum_follow == 1 && tools.drum_switch == 1
+        && tools.loop_volume == 12 && tools.drum_volume == 14));
+}
+
+#[test]
+fn decodes_tools_bpm_at_both_wire_ends() {
+    let map = map();
+    for wire in [0u8, 220] {
+        let frame = raw(0x2028, vec![1, 1, 0, wire, 12, 14, 0, 0]);
+        let events = map.decode(CommandId::GetTools, &frame).unwrap();
+        assert!(
+            matches!(&events[0], Event::Tools(tools) if tools.bpm == wire),
+            "wire bpm {wire}"
+        );
+    }
+}
+
+#[test]
+fn rejects_truncated_stage3_payloads() {
+    let map = map();
+    let cases = [
+        (CommandId::GetGuitarEq, 0x2011, vec![0u8; 23]),
+        (CommandId::GetFx, 0x2015, vec![0u8; 9]),
+        (CommandId::GetCloneEq, 0x201A, vec![0u8; 81]),
+        (CommandId::GetLamp, 0x2022, vec![0u8; 3]),
+        (CommandId::GetTools, 0x2028, vec![0u8; 7]),
+    ];
+    for (id, opcode, payload) in cases {
+        assert!(
+            map.decode(id, &raw(opcode, payload)).is_err(),
+            "short payload for {id:?}"
+        );
+    }
+}
+
+#[test]
+fn rejects_unknown_fx_type() {
+    let map = map();
+    let frame = raw(0x2015, hex_payload("01 04 000d 004b 0000 0000"));
+    assert!(map.decode(CommandId::GetFx, &frame).is_err());
+}
+
+#[test]
+fn stage3_read_fixtures_match_the_proof_frames() {
+    let map = map();
+    let expected = [
+        (
+            CommandId::GetGuitarEq,
+            "0100000a000a000a000d0008000d000a000a00090005003c",
+        ),
+        (CommandId::GetComp, "0000000a000a003200050032"),
+        (CommandId::GetDist, "0000000a001e00320064"),
+        (CommandId::GetOctave, "000000640032"),
+        (CommandId::GetFx, "00000032003c000d004b"),
+        (CommandId::GetDry, "01000064"),
+        (CommandId::GetDelay, "000001f40028001e"),
+        (CommandId::GetReverb, "0101003c0014005a001e003c"),
+        (
+            CommandId::GetCloneEq,
+            "0000001f002c003f0058007d00b400fa016301f402c603e8057807d00af00fa015e01f402c243e8055f0000c000c000c000b000b000b000a000d000d000e000d000c000c000a000d000b000a0009000b000b",
+        ),
+        (CommandId::GetLamp, "00ff4c6c"),
+        (CommandId::GetVoiceReverb, "01000032"),
+        (
+            CommandId::GetVoiceEq,
+            "01000007000c000d000c000a0009000a00080009000a003c",
+        ),
+        (
+            CommandId::GetBtEq,
+            "0100000c000c000c000c000c000c000c000c000c000c003c",
+        ),
+        (CommandId::GetTools, "010100500c0e0000"),
+    ];
+    for (id, response) in expected {
+        let fixture = map
+            .fixture(id)
+            .unwrap_or_else(|| panic!("missing fixture for {id:?}"));
+        assert_eq!(fixture.request, Vec::<u8>::new(), "request for {id:?}");
+        assert_eq!(
+            hex::encode(&fixture.response),
+            response,
+            "response for {id:?}"
+        );
+        assert_eq!(
+            map.decode(
+                id,
+                &raw(
+                    map.spec(id).unwrap().response_opcode,
+                    fixture.response.clone()
+                )
+            )
+            .unwrap()
+            .len(),
+            1,
+            "fixture decodes for {id:?}"
+        );
+    }
 }
