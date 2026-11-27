@@ -81,6 +81,7 @@ impl Executor {
         let timeout = step.timeout.unwrap_or(self.config.default_timeout);
         let mut retries = 0;
         let mut quarantined = 0;
+        let mut recovered = false;
         loop {
             let result = match &matcher {
                 Some(matcher) => self
@@ -109,6 +110,28 @@ impl Executor {
                 }
                 Err(LinkError::ResponseTimeout) if retries < self.config.retry.retries() => {
                     retries += 1;
+                }
+                Err(error @ (LinkError::NeedsReconnect | LinkError::Disconnected))
+                    if !recovered =>
+                {
+                    recovered = true;
+                    if let Err(reconnect_error) = self.link.reconnect().await {
+                        return Err(PlanError::Link(reconnect_error));
+                    }
+                    // NeedsReconnect is rejected before a frame is sent; a
+                    // Disconnected write may have reached the device, so only
+                    // retry it when the command is idempotent.
+                    if matches!(error, LinkError::Disconnected) && !spec.idempotent {
+                        return Err(PlanError::Link(error));
+                    }
+                }
+                Err(error @ LinkError::Transport(_)) => {
+                    if let Err(reconnect_error) = self.link.reconnect().await {
+                        return Err(PlanError::Link(reconnect_error));
+                    }
+                    // A transport error may follow a sent frame; reconnect for
+                    // the next command but never replay this one.
+                    return Err(PlanError::Link(error));
                 }
                 Err(error) => return Err(PlanError::Link(error)),
             }

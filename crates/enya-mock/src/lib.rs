@@ -138,6 +138,12 @@ impl MockTransport {
         }
     }
 
+    pub fn emit_disconnected(&self) {
+        let _ = self.events.send(BleEvent::Disconnected {
+            device: DeviceId("mock".into()),
+        });
+    }
+
     fn emit(&self, bytes: Vec<u8>) {
         let _ = self.events.send(BleEvent::Notification {
             device: DeviceId("mock".into()),

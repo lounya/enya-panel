@@ -203,6 +203,81 @@ async fn plan_succeeds_on_matching_response() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn reconnects_after_a_disconnect_and_retries_the_step() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    transport.emit_disconnected();
+    tokio::task::yield_now().await;
+    transport.respond_to_next_write(response_frame(0x2004, vec![1]));
+
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+            quarantine_limit: 3,
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: active_state_command(),
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    assert_eq!(
+        executor.execute(&plan).await.unwrap(),
+        PlanOutcome::Completed {
+            events: vec![Event::ActiveState(1)]
+        }
+    );
+    assert_eq!(transport.writes().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retries_an_idempotent_step_after_a_mid_write_disconnect() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let executor = Arc::new(Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+            quarantine_limit: 3,
+        },
+    ));
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: active_state_command(),
+            timeout: None,
+        }],
+        allow_destructive: false,
+    };
+    let task = tokio::spawn(async move { executor.execute(&plan).await });
+
+    for _ in 0..10 {
+        if !transport.writes().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    transport.emit_disconnected();
+    transport.respond_to_next_write(response_frame(0x2004, vec![1]));
+
+    assert_eq!(
+        task.await.unwrap().unwrap(),
+        PlanOutcome::Completed {
+            events: vec![Event::ActiveState(1)]
+        }
+    );
+    assert_eq!(transport.writes().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn write_does_not_block_notification_processing() {
     let transport = Arc::new(MockTransport::new());
     let map = test_map();
