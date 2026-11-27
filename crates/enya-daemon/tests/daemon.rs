@@ -654,6 +654,19 @@ async fn capabilities_state_presets_round_trip() {
 }
 
 #[tokio::test]
+async fn daemon_routes_tone_request() {
+    let daemon = Daemon::spawn_nexg2();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+    match client.call(ApiRequest::Tone).await.unwrap() {
+        ApiResponse::Tone { tone, .. } => assert!(tone.dist.is_some()),
+        other => panic!("unexpected tone response: {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn set_capability_and_preset_actions_round_trip() {
     let daemon = Daemon::spawn_nexg2();
     wait_for_socket(&daemon.socket).await;
