@@ -2242,3 +2242,24 @@ async fn setting_writes_reject_non_se() {
         .unwrap_err();
     assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "device_identity"));
 }
+
+#[tokio::test]
+async fn wireless_pair_is_rejected_until_effect_verified() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let error = service.wireless_pair(1, 0, true).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "effect_verified"));
+}
+
+#[tokio::test]
+async fn wireless_pair_requires_confirmation() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let error = service.wireless_pair(1, 0, false).await.unwrap_err();
+    assert!(matches!(error, ServiceError::ConfirmationRequired));
+}
+
+#[tokio::test]
+async fn wireless_pair_rejects_non_se() {
+    let (service, _transport) = stage3_service_with_name("NEXG2").await;
+    let error = service.wireless_pair(1, 0, true).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "device_identity"));
+}

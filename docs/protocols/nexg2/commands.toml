@@ -1184,6 +1184,28 @@ params = [
 [commands.response]
 kind = "none"
 
+# Pairing is unproven on the NEXG SE: the write stays silent (response_opcode = 0)
+# until a proof shows an echo. No fixture while verified = false.
+[[commands]]
+id = "set_wireless_pair"
+request_opcode = 0x0024
+response_opcode = 0
+request = [0, 0]
+safety = "state_changing"
+idempotent = true
+event = "none"
+verified = false
+effect_verified = false
+
+[commands.request_layout]
+params = [
+  { name = "part_type", offset = 0, len = 1 },
+  { name = "mode", offset = 1, len = 1 },
+]
+
+[commands.response]
+kind = "none"
+
 [[commands]]
 id = "set_tools"
 request_opcode = 0x0028

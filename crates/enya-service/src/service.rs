@@ -727,6 +727,47 @@ impl Service {
         Ok(actual)
     }
 
+    pub async fn wireless_pair(
+        &self,
+        part_type: u8,
+        mode: u8,
+        allow_destructive: bool,
+    ) -> Result<(), ServiceError> {
+        let mut slot = self.session.lock().await;
+        let SessionSlot {
+            session,
+            state,
+            preset_cache: _,
+        } = &mut *slot;
+        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+        let spec = self
+            .command_map
+            .spec(CommandId::SetWirelessPair)
+            .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
+        Self::require_nexg_se(state, &session.executor).await?;
+        if !allow_destructive {
+            return Err(ServiceError::ConfirmationRequired);
+        }
+        if !spec.effect_verified {
+            return Err(ServiceError::Unavailable("effect_verified".into()));
+        }
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetWirelessPair,
+                    params: CommandParams::WirelessPair { part_type, mode },
+                },
+                timeout: None,
+            }],
+            allow_destructive: true,
+        };
+        Self::execute_write(&session.executor, &plan).await?;
+        if spec.response_opcode == 0 {
+            tokio::time::sleep(MIXER_WRITE_SETTLE).await;
+        }
+        Ok(())
+    }
+
     async fn require_active_guitar(
         state: &mut DeviceState,
         executor: &Executor,

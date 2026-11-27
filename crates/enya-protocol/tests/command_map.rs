@@ -1363,6 +1363,19 @@ fn lamp_write_is_four_bytes() {
 }
 
 #[test]
+fn wireless_pair_encodes_two_bytes() {
+    let frame = encode(
+        CommandId::SetWirelessPair,
+        CommandParams::WirelessPair {
+            part_type: 1,
+            mode: 0,
+        },
+    );
+    assert_eq!(frame.opcode, 0x0024);
+    assert_eq!(frame.payload, vec![1, 0]);
+}
+
+#[test]
 fn set_dist_matches_its_proof_fixture() {
     let map = map();
     let spec = map.spec(CommandId::SetDist).unwrap();
@@ -1402,6 +1415,7 @@ fn other_stage3_writes_wait_for_their_proofs() {
         CommandId::SetGlobalSettings,
         CommandId::SetLamp,
         CommandId::SetTools,
+        CommandId::SetWirelessPair,
     ] {
         let spec = map
             .spec(id)

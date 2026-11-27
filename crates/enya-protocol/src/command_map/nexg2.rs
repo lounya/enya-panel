@@ -33,10 +33,15 @@ impl Nexg2CommandMap {
             // get_version is the only command with request opcode 0x0000 (T4/Q.java:88)
             let zero_request = spec.request_opcode == 0 && spec.id != CommandId::GetVersion;
             // A zero response opcode means the firmware stays silent: allowed only
-            // for the write-only tone mode and a mixer write that the prologue
-            // records as silent.
+            // for the write-only tone mode, a mixer write that the prologue
+            // records as silent, and the unproven wireless pairing write.
             let zero_response = spec.response_opcode == 0
-                && !matches!(spec.id, CommandId::SetToneMode | CommandId::SetSoundConsole);
+                && !matches!(
+                    spec.id,
+                    CommandId::SetToneMode
+                        | CommandId::SetSoundConsole
+                        | CommandId::SetWirelessPair
+                );
             if zero_request || zero_response {
                 return Err(CommandMapError::ZeroOpcode(spec.id));
             }
@@ -363,9 +368,9 @@ impl Nexg2CommandMap {
                 write_param(&mut payload, spec, "drum_volume", &[*drum_volume])?;
                 write_param(&mut payload, spec, "board_key", &[*board_key])?;
             }
-            CommandParams::WirelessPair { .. } => {
-                // the wireless pairing write lands in Task 21
-                return Err(EncodeError::UnsupportedCommand);
+            CommandParams::WirelessPair { part_type, mode } => {
+                write_param(&mut payload, spec, "part_type", &[*part_type])?;
+                write_param(&mut payload, spec, "mode", &[*mode])?;
             }
         }
         Ok(vec![Frame {
