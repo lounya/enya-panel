@@ -11,7 +11,7 @@ use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::frame::{FrameCodec, RawFrame};
 use enya_protocol::plan::PlanError;
-use enya_service::{Service, ServiceConfig, ServiceError, ServiceStatus};
+use enya_service::{Service, ServiceConfig, ServiceError, ServiceStatus, is_stage3_id};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
@@ -657,6 +657,30 @@ async fn capabilities_expose_the_stage2_manifest() {
             "missing {path}"
         );
     }
+}
+
+#[tokio::test]
+async fn capabilities_hide_every_stage3_leaf_for_non_se() {
+    let (service, _transport) = stage3_service_with_name("NEXG2").await;
+    let caps = service.capabilities().await.unwrap();
+    assert!(
+        caps.capabilities
+            .iter()
+            .all(|view| !is_stage3_id(&view.capability.id.0))
+    );
+}
+
+#[tokio::test]
+async fn capabilities_return_stage2_on_failed_version() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.clear_version_for_test().await;
+    transport.drop_response_once(0x0000);
+    let caps = service.capabilities().await.unwrap();
+    assert!(
+        caps.capabilities
+            .iter()
+            .all(|view| !is_stage3_id(&view.capability.id.0))
+    );
 }
 
 #[tokio::test]

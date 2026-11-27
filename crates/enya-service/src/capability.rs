@@ -360,7 +360,33 @@ fields = [
         let map = Nexg2CommandMap::from_toml(config.command_map_toml).unwrap();
         let profiles = ProfileStore::from_toml(config.profiles_toml).unwrap();
         let profile = profiles.get(&ProfileId("nexg2/0".into())).unwrap();
-        for view in build_capability_views(profile, &map) {
+        let views = build_capability_views(profile, &map);
+        let tone = views
+            .iter()
+            .find(|view| view.capability.id.0 == "tone")
+            .expect("tone group");
+        assert!(
+            matches!(tone.capability.binding, CapabilityBinding::Group { .. }),
+            "tone is not a group"
+        );
+        let mut reachable: BTreeSet<&str> = BTreeSet::new();
+        let mut stack = vec!["tone"];
+        while let Some(id) = stack.pop() {
+            let Some(view) = views.iter().find(|view| view.capability.id.0 == id) else {
+                continue;
+            };
+            if let CapabilityBinding::Group { children } = &view.capability.binding {
+                for child in children {
+                    reachable.insert(child.0.as_str());
+                    stack.push(child.0.as_str());
+                }
+            }
+        }
+        assert!(
+            reachable.contains("tone.effects.dist.gain"),
+            "tone is missing tone.effects.dist.gain"
+        );
+        for view in views {
             for path in &view.required_state_paths {
                 let command = command_for_state_path(&path.0)
                     .unwrap_or_else(|| panic!("no read command for {}", path.0));
