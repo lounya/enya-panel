@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PanelStore } from "./store.svelte";
+
+vi.mock("./daemon", () => ({
+  setCapability: vi.fn(async () => ({
+    type: "value",
+    data: { value: { type: "integer", data: 5 } },
+  })),
+}));
 
 describe("panel store snapshots", () => {
   it("merges tone into state without dropping mixer", () => {
@@ -57,5 +64,49 @@ describe("panel store snapshots", () => {
     store.applyTools({ bpm: 80 } as never);
     expect((store.state as any).tools.bpm).toBe(80);
     expect((store.state as any).tone.dist.gain).toBe(30);
+  });
+});
+
+describe("panel store write routing", () => {
+  it("refreshes only the tone snapshot after a tone write", async () => {
+    const store = new PanelStore();
+    const tone = vi.spyOn(store, "refreshTone").mockResolvedValue(undefined);
+    const tools = vi.spyOn(store, "refreshTools").mockResolvedValue(undefined);
+    const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
+
+    const sent = await store.setCapability(
+      "tone.effects.dist.gain",
+      { type: "integer", data: 5 },
+      false,
+    );
+
+    expect(sent).toBe(true);
+    expect(tone).toHaveBeenCalledTimes(1);
+    expect(tools).not.toHaveBeenCalled();
+    expect(state).not.toHaveBeenCalled();
+  });
+
+  it("refreshes only the tools snapshot after a tools write", async () => {
+    const store = new PanelStore();
+    const tone = vi.spyOn(store, "refreshTone").mockResolvedValue(undefined);
+    const tools = vi.spyOn(store, "refreshTools").mockResolvedValue(undefined);
+    const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
+
+    await store.setCapability("tools.loop_volume", { type: "integer", data: 5 }, false);
+
+    expect(tools).toHaveBeenCalledTimes(1);
+    expect(tone).not.toHaveBeenCalled();
+    expect(state).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the full state after a mixer write", async () => {
+    const store = new PanelStore();
+    const tone = vi.spyOn(store, "refreshTone").mockResolvedValue(undefined);
+    const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
+
+    await store.setCapability("mixer.channels.line_out", { type: "integer", data: 5 }, false);
+
+    expect(state).toHaveBeenCalledTimes(1);
+    expect(tone).not.toHaveBeenCalled();
   });
 });

@@ -58,6 +58,30 @@ describe("capability availability", () => {
   });
 });
 
+function toneView(id: string): CapabilityView {
+  return {
+    capability: {
+      id: id,
+      kind: { kind: "slider", min: 0, max: 100, step: 1, unit: null },
+      label_key: "test",
+      binding: { kind: "readout", state_path: "tone.dist.gain" },
+      visible_when: "always",
+      read_only: false,
+      safety: "state_changing",
+    },
+    required_state_paths: ["tone.dist.gain"],
+    actions: { set: null, select: null, rename: null },
+  } as unknown as CapabilityView;
+}
+
+describe("tone control availability", () => {
+  it("disables a tone control when its state path is missing", () => {
+    const view = toneView("tone.effects.dist.gain");
+    const result = capabilityAvailability(view, true, { tone: null }, []);
+    expect(result).toEqual({ available: false, reason: "state_missing" });
+  });
+});
+
 describe("grouping", () => {
   const groupView = (id: string, children: string[]): CapabilityView => ({
     capability: {

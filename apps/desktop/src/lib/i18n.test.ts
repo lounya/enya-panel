@@ -25,9 +25,12 @@ const toneToolsLabels = [
   "capability.tone.dist.switch", "capability.tone.dist.level", "capability.tone.dist.gain", "capability.tone.dist.tone", "capability.tone.dist.mix",
   "capability.tone.octave.switch", "capability.tone.octave.dry", "capability.tone.octave.wet",
   "capability.tone.fx.switch", "capability.tone.fx.type", "capability.tone.fx.pre_delay", "capability.tone.fx.level", "capability.tone.fx.rate", "capability.tone.fx.depth", "capability.tone.fx.range", "capability.tone.fx.mix",
+  "capability.tone.fx.type.0", "capability.tone.fx.type.1", "capability.tone.fx.type.2", "capability.tone.fx.type.3",
   "capability.tone.dry.switch", "capability.tone.dry.level",
   "capability.tone.delay.switch", "capability.tone.delay.type", "capability.tone.delay.time", "capability.tone.delay.feedback", "capability.tone.delay.level",
+  "capability.tone.delay.type.0", "capability.tone.delay.type.1",
   "capability.tone.reverb.switch", "capability.tone.reverb.type", "capability.tone.reverb.decay", "capability.tone.reverb.pre_delay", "capability.tone.reverb.lp", "capability.tone.reverb.hp", "capability.tone.reverb.level",
+  "capability.tone.reverb.type.0", "capability.tone.reverb.type.1",
   "capability.tools", "capability.tools.drum", "capability.tools.loop",
   "capability.tools.drum_follow", "capability.tools.drum_switch", "capability.tools.drum_style", "capability.tools.drum_volume",
   "capability.tools.bpm", "capability.tools.loop_volume",
@@ -39,7 +42,7 @@ const reasonIds = [
 
 const required = [
   "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets",
-  "tone_title", "tone_missing", "tools_title", "tools_missing",
+  "tone_title", "tone_missing", "tone_preset_bank", "tone_preset_slot", "tone_preset_name", "tone_apply_notice", "tone_eq_curve", "tools_title", "tools_missing",
   ...capabilityIds.map((id) => `capability.${id}`),
   ...toneToolsLabels,
   ...reasonIds.map((id) => `reason.${id}`),

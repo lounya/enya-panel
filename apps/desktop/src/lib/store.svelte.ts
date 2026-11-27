@@ -240,7 +240,13 @@ export class PanelStore {
       this.fail(response);
       return false;
     }
-    await this.refreshState();
+    if (id.startsWith("tone.")) {
+      await this.refreshTone();
+    } else if (id.startsWith("tools.")) {
+      await this.refreshTools();
+    } else {
+      await this.refreshState();
+    }
     return true;
   }
 
