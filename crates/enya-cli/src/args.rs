@@ -39,6 +39,9 @@ pub enum Command {
         name: Option<String>,
     },
     State,
+    Tone,
+    Tools,
+    CloneEq,
     Presets,
     Capabilities,
     Set {

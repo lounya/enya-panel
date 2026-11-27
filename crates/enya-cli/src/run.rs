@@ -11,8 +11,9 @@ use tokio::time::Instant;
 use crate::Exit;
 use crate::args::{Cli, Command, DaemonCommand, PresetCommand};
 use crate::render::{
-    format_capability_value, render_capabilities, render_info, render_not_running, render_presets,
-    render_scan, render_started, render_state, render_status, render_stopped, render_value,
+    format_capability_value, render_capabilities, render_clone_eq, render_info, render_not_running,
+    render_presets, render_scan, render_started, render_state, render_status, render_stopped,
+    render_tone, render_tools, render_value,
 };
 
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -85,6 +86,45 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
             match response {
                 ApiResponse::State { state, missing } => {
                     println!("{}", render_state(&state, &missing, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        Command::Tone => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            ensure_session(&client, DeviceSelector::Auto).await?;
+            let response = client.call(ApiRequest::Tone).await.map_err(client_exit)?;
+            match response {
+                ApiResponse::Tone { tone, missing } => {
+                    println!("{}", render_tone(&tone, &missing, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        Command::Tools => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            ensure_session(&client, DeviceSelector::Auto).await?;
+            let response = client.call(ApiRequest::Tools).await.map_err(client_exit)?;
+            match response {
+                ApiResponse::Tools { tools, missing } => {
+                    println!("{}", render_tools(&tools, &missing, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        Command::CloneEq => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            ensure_session(&client, DeviceSelector::Auto).await?;
+            let response = client
+                .call(ApiRequest::CloneEq)
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::CloneEq { clone_eq, missing } => {
+                    println!("{}", render_clone_eq(&clone_eq, &missing, json));
                     Ok(())
                 }
                 _ => Err(Exit::new(1, "unexpected response")),

@@ -9,12 +9,13 @@ use enya_client::wire::{read_message, write_message};
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ApiValue,
     CapabilityActions, CapabilityValue, CapabilityView, ClientMessage, DeviceInfo, DeviceSummary,
-    ServerMessage,
+    ServerMessage, StateIssue, StateIssueReason,
 };
 use enya_core::{
-    Capability, CapabilityBinding, CapabilityId, CapabilityKind, DeviceIdentity, DeviceState,
-    GlobalSettings, MixerChannels, ParamPath, ProfileId, SafetyLevel, SoundConsoleState, StatePath,
-    ToneNameState, ToneSetState, VersionInfo, VisibleWhen, WirelessPairState,
+    Capability, CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, DeviceIdentity,
+    DeviceState, DistState, EqState, GlobalSettings, MixerChannels, ParamPath, ProfileId,
+    SafetyLevel, SoundConsoleState, StatePath, ToneNameState, ToneSetState, ToneState, ToolsState,
+    VersionInfo, VisibleWhen, WirelessPairState,
 };
 use tempfile::TempDir;
 use tokio::net::{UnixListener, UnixStream};
@@ -56,6 +57,54 @@ fn device_info() -> DeviceInfo {
             master_volume: 40,
             ..GlobalSettings::default()
         },
+    }
+}
+
+fn tone_state() -> ToneState {
+    ToneState {
+        guitar_eq: Some(EqState {
+            switch: 1,
+            kind: 0,
+            bands: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            level: 60,
+        }),
+        dist: Some(DistState {
+            switch: 1,
+            level: 20,
+            gain: 30,
+            tone: 40,
+            mix: 50,
+        }),
+        ..ToneState::default()
+    }
+}
+
+fn tools_state() -> ToolsState {
+    ToolsState {
+        drum_follow: 1,
+        drum_switch: 1,
+        drum_style: 0,
+        bpm: 80,
+        loop_volume: 12,
+        drum_volume: 14,
+        ft_status: 0,
+    }
+}
+
+fn clone_eq_state() -> CloneEqState {
+    let mut freqs = [0u16; 20];
+    let mut gains = [0u16; 20];
+    for (index, freq) in freqs.iter_mut().enumerate() {
+        *freq = 20 + index as u16 * 100;
+    }
+    for (index, gain) in gains.iter_mut().enumerate() {
+        *gain = index as u16;
+    }
+    CloneEqState {
+        switch: 1,
+        kind: 0,
+        freqs,
+        gains,
     }
 }
 
@@ -231,11 +280,20 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                 },
                 missing: Vec::new(),
             },
-            // stage 3 render lands in Task 7
-            ApiRequest::Tone | ApiRequest::Tools | ApiRequest::CloneEq => ApiResponse::Error {
-                code: ApiErrorCode::Internal,
-                message: "stage 3 route lands in Task 7".into(),
-                details: None,
+            ApiRequest::Tone => ApiResponse::Tone {
+                tone: tone_state(),
+                missing: vec![StateIssue {
+                    paths: vec![StatePath("tone.fx".into())],
+                    reason: StateIssueReason::Timeout,
+                }],
+            },
+            ApiRequest::Tools => ApiResponse::Tools {
+                tools: tools_state(),
+                missing: Vec::new(),
+            },
+            ApiRequest::CloneEq => ApiResponse::CloneEq {
+                clone_eq: clone_eq_state(),
+                missing: Vec::new(),
             },
             ApiRequest::Presets => ApiResponse::Presets {
                 names: vec![ToneNameState {
@@ -350,6 +408,13 @@ fn parses_set_and_preset_commands() {
     ])
     .unwrap();
     assert!(matches!(rename.command, CliCommand::Preset { .. }));
+}
+
+#[test]
+fn parses_stage3_commands() {
+    assert!(Cli::try_parse_from(["enya", "tone"]).is_ok());
+    assert!(Cli::try_parse_from(["enya", "tools"]).is_ok());
+    assert!(Cli::try_parse_from(["enya", "clone-eq"]).is_ok());
 }
 
 #[test]
@@ -623,6 +688,87 @@ async fn preset_rename_without_confirmation_exits_1() {
         )),
         "the CLI must forward allow_destructive: false when the flag is absent"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tone_prints_plain_fields_and_missing() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&["--socket-path", daemon.socket.to_str().unwrap(), "tone"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("tone.guitar_eq.switch 1"), "{stdout}");
+    assert!(stdout.contains("tone.guitar_eq.level 60"), "{stdout}");
+    assert!(stdout.contains("tone.dist.gain 30"), "{stdout}");
+    assert!(stdout.contains("missing: tone.fx (Timeout)"), "{stdout}");
+    assert!(
+        daemon.requests().contains(&ApiRequest::Tone),
+        "the CLI must request the tone snapshot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tools_prints_the_ui_bpm() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&["--socket-path", daemon.socket.to_str().unwrap(), "tools"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("tools.bpm 80 (120 BPM)"), "{stdout}");
+    assert!(stdout.contains("tools.drum_style 0"), "{stdout}");
+    assert!(
+        daemon.requests().contains(&ApiRequest::Tools),
+        "the CLI must request the tools snapshot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clone_eq_prints_twenty_pairs() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&["--socket-path", daemon.socket.to_str().unwrap(), "clone-eq"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("clone_eq.switch 1"), "{stdout}");
+    assert!(stdout.contains("20: 0"), "{stdout}");
+    assert!(stdout.contains("1920: 19"), "{stdout}");
+    let pairs = stdout
+        .lines()
+        .filter(|line| !line.starts_with("clone_eq.") && !line.starts_with("missing:"))
+        .count();
+    assert_eq!(pairs, 20, "{stdout}");
+    assert!(
+        daemon.requests().contains(&ApiRequest::CloneEq),
+        "the CLI must request the clone eq snapshot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tone_tools_and_clone_eq_json() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let socket = daemon.socket.to_str().unwrap();
+
+    let output = enya(&["--json", "--socket-path", socket, "tone"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["type"], "tone");
+    assert_eq!(parsed["data"]["tone"]["guitar_eq"]["level"], 60);
+    assert_eq!(parsed["data"]["missing"][0]["paths"][0], "tone.fx");
+    assert_eq!(parsed["data"]["missing"][0]["reason"], "timeout");
+
+    let output = enya(&["--json", "--socket-path", socket, "tools"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["type"], "tools");
+    assert_eq!(parsed["data"]["tools"]["bpm"], 80);
+    assert_eq!(parsed["data"]["tools"]["ft_status"], 0);
+
+    let output = enya(&["--json", "--socket-path", socket, "clone-eq"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(parsed["type"], "clone_eq");
+    assert_eq!(parsed["data"]["clone_eq"]["freqs"][19], 1920);
+    assert_eq!(parsed["data"]["clone_eq"]["gains"][19], 19);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

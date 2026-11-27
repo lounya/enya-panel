@@ -3,7 +3,10 @@ use std::path::Path;
 use enya_client::{
     ApiResponse, ApiValue, CapabilityValue, CapabilityView, DeviceInfo, DeviceSummary, StateIssue,
 };
-use enya_core::{CapabilityKind, DeviceState, ProfileId, SoundConsoleState, ToneNameState};
+use enya_core::{
+    CapabilityKind, CloneEqState, DeviceState, EqState, LampState, ProfileId, SoundConsoleState,
+    ToneNameState, ToneState, ToolsState,
+};
 use serde_json::json;
 
 pub fn render_scan(devices: &[DeviceSummary], json: bool) -> String {
@@ -114,12 +117,235 @@ pub fn render_value(value: &ApiValue, json: bool) -> String {
             pair.fs_status, pair.mic_status,
         ),
         ApiValue::Capability(value) => format!("value: {}", format_capability_value(value)),
-        // stage 3 render lands in Task 7
-        ApiValue::Tone(value) => format!("{value:?}"),
-        ApiValue::Tools(value) => format!("{value:?}"),
-        ApiValue::CloneEq(value) => format!("{value:?}"),
-        ApiValue::Lamp(value) => format!("{value:?}"),
+        ApiValue::Tone(tone) => tone_lines(tone).join("\n"),
+        ApiValue::Tools(tools) => tools_lines(tools).join("\n"),
+        ApiValue::CloneEq(clone_eq) => clone_eq_lines(clone_eq).join("\n"),
+        ApiValue::Lamp(lamp) => lamp_lines(lamp).join("\n"),
     }
+}
+
+pub fn render_tone(tone: &ToneState, missing: &[StateIssue], json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::Tone {
+            tone: *tone,
+            missing: missing.to_vec(),
+        })
+        .expect("serialize tone");
+    }
+    let mut lines = tone_lines(tone);
+    lines.extend(missing_lines(missing));
+    lines.join("\n")
+}
+
+pub fn render_tools(tools: &ToolsState, missing: &[StateIssue], json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::Tools {
+            tools: *tools,
+            missing: missing.to_vec(),
+        })
+        .expect("serialize tools");
+    }
+    let mut lines = tools_lines(tools);
+    lines.extend(missing_lines(missing));
+    lines.join("\n")
+}
+
+pub fn render_clone_eq(clone_eq: &CloneEqState, missing: &[StateIssue], json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::CloneEq {
+            clone_eq: *clone_eq,
+            missing: missing.to_vec(),
+        })
+        .expect("serialize clone eq");
+    }
+    let mut lines = clone_eq_lines(clone_eq);
+    lines.extend(missing_lines(missing));
+    lines.join("\n")
+}
+
+fn tone_lines(tone: &ToneState) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(value) = &tone.guitar_eq {
+        push_eq_lines(&mut lines, "tone.guitar_eq", value);
+    }
+    if let Some(value) = &tone.voice_eq {
+        push_eq_lines(&mut lines, "tone.voice_eq", value);
+    }
+    if let Some(value) = &tone.bt_eq {
+        push_eq_lines(&mut lines, "tone.bt_eq", value);
+    }
+    if let Some(value) = &tone.voice_reverb {
+        lines.push(format!("tone.voice_reverb.switch {}", value.switch));
+        lines.push(format!("tone.voice_reverb.type {}", value.kind));
+        lines.push(format!("tone.voice_reverb.level {}", value.level));
+    }
+    if let Some(value) = &tone.comp {
+        lines.push(format!("tone.comp.switch {}", value.switch));
+        lines.push(format!("tone.comp.attack {}", value.attack));
+        lines.push(format!("tone.comp.release {}", value.release));
+        lines.push(format!("tone.comp.level {}", value.level));
+        lines.push(format!("tone.comp.ratio {}", value.ratio));
+        lines.push(format!("tone.comp.threshold {}", value.threshold));
+    }
+    if let Some(value) = &tone.dist {
+        lines.push(format!("tone.dist.switch {}", value.switch));
+        lines.push(format!("tone.dist.level {}", value.level));
+        lines.push(format!("tone.dist.gain {}", value.gain));
+        lines.push(format!("tone.dist.tone {}", value.tone));
+        lines.push(format!("tone.dist.mix {}", value.mix));
+    }
+    if let Some(value) = &tone.octave {
+        lines.push(format!("tone.octave.switch {}", value.switch));
+        lines.push(format!("tone.octave.dry {}", value.dry));
+        lines.push(format!("tone.octave.wet {}", value.wet));
+    }
+    if let Some(value) = &tone.fx {
+        lines.push(format!("tone.fx.switch {}", value.switch));
+        lines.push(format!("tone.fx.type {}", value.kind));
+        lines.push(format!("tone.fx.pre_delay {}", value.pre_delay));
+        lines.push(format!("tone.fx.level {}", value.level));
+        lines.push(format!("tone.fx.rate {}", value.rate));
+        lines.push(format!("tone.fx.depth {}", value.depth));
+        lines.push(format!("tone.fx.range {}", value.range));
+        lines.push(format!("tone.fx.mix {}", value.mix));
+    }
+    if let Some(value) = &tone.dry {
+        lines.push(format!("tone.dry.switch {}", value.switch));
+        lines.push(format!("tone.dry.level {}", value.level));
+    }
+    if let Some(value) = &tone.delay {
+        lines.push(format!("tone.delay.switch {}", value.switch));
+        lines.push(format!("tone.delay.type {}", value.kind));
+        lines.push(format!("tone.delay.time {}", value.time));
+        lines.push(format!("tone.delay.feedback {}", value.feedback));
+        lines.push(format!("tone.delay.level {}", value.level));
+    }
+    if let Some(value) = &tone.reverb {
+        lines.push(format!("tone.reverb.switch {}", value.switch));
+        lines.push(format!("tone.reverb.type {}", value.kind));
+        lines.push(format!("tone.reverb.decay {}", value.decay));
+        lines.push(format!("tone.reverb.pre_delay {}", value.pre_delay));
+        lines.push(format!("tone.reverb.lp {}", value.lp));
+        lines.push(format!("tone.reverb.hp {}", value.hp));
+        lines.push(format!("tone.reverb.level {}", value.level));
+    }
+    lines
+}
+
+fn push_eq_lines(lines: &mut Vec<String>, root: &str, eq: &EqState) {
+    lines.push(format!("{root}.switch {}", eq.switch));
+    lines.push(format!("{root}.type {}", eq.kind));
+    lines.push(format!("{root}.bands [{}]", join_u16(&eq.bands)));
+    lines.push(format!("{root}.level {}", eq.level));
+}
+
+fn join_u16(values: &[u16]) -> String {
+    values
+        .iter()
+        .map(u16::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn tools_lines(tools: &ToolsState) -> Vec<String> {
+    vec![
+        format!("tools.drum_follow {}", tools.drum_follow),
+        format!("tools.drum_switch {}", tools.drum_switch),
+        format!("tools.drum_style {}", tools.drum_style),
+        format!("tools.bpm {} ({} BPM)", tools.bpm, ui_bpm(tools.bpm)),
+        format!("tools.loop_volume {}", tools.loop_volume),
+        format!("tools.drum_volume {}", tools.drum_volume),
+        format!("tools.ft_status {}", tools.ft_status),
+    ]
+}
+
+fn ui_bpm(wire: u8) -> u16 {
+    u16::from(wire) + 40
+}
+
+fn clone_eq_lines(clone_eq: &CloneEqState) -> Vec<String> {
+    let mut lines = vec![
+        format!("clone_eq.switch {}", clone_eq.switch),
+        format!("clone_eq.type {}", clone_eq.kind),
+    ];
+    for (freq, gain) in clone_eq.freqs.iter().zip(clone_eq.gains.iter()) {
+        lines.push(format!("{freq}: {gain}"));
+    }
+    lines
+}
+
+fn lamp_lines(lamp: &LampState) -> Vec<String> {
+    vec![
+        format!("lamp.mode {}", lamp.mode),
+        format!("lamp.red {}", lamp.red),
+        format!("lamp.green {}", lamp.green),
+        format!("lamp.blue {}", lamp.blue),
+    ]
+}
+
+fn tone_block_names(tone: &ToneState) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if tone.guitar_eq.is_some() {
+        names.push("guitar_eq");
+    }
+    if tone.voice_eq.is_some() {
+        names.push("voice_eq");
+    }
+    if tone.bt_eq.is_some() {
+        names.push("bt_eq");
+    }
+    if tone.voice_reverb.is_some() {
+        names.push("voice_reverb");
+    }
+    if tone.comp.is_some() {
+        names.push("comp");
+    }
+    if tone.dist.is_some() {
+        names.push("dist");
+    }
+    if tone.octave.is_some() {
+        names.push("octave");
+    }
+    if tone.fx.is_some() {
+        names.push("fx");
+    }
+    if tone.dry.is_some() {
+        names.push("dry");
+    }
+    if tone.delay.is_some() {
+        names.push("delay");
+    }
+    if tone.reverb.is_some() {
+        names.push("reverb");
+    }
+    names
+}
+
+fn compact(root: &str, lines: &[String]) -> String {
+    let prefix = format!("{root}.");
+    lines
+        .iter()
+        .map(|line| line.strip_prefix(&prefix).unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn missing_lines(missing: &[StateIssue]) -> Vec<String> {
+    if missing.is_empty() {
+        return vec!["missing: none".to_string()];
+    }
+    missing
+        .iter()
+        .map(|issue| {
+            let paths = issue
+                .paths
+                .iter()
+                .map(|path| path.0.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("missing: {paths} ({:?})", issue.reason)
+        })
+        .collect()
 }
 
 pub fn render_state(state: &DeviceState, missing: &[StateIssue], json: bool) -> String {
@@ -174,19 +400,29 @@ pub fn render_state(state: &DeviceState, missing: &[StateIssue], json: bool) -> 
             pair.fs_status, pair.mic_status,
         ));
     }
-    if missing.is_empty() {
-        lines.push("missing: none".to_string());
-    } else {
-        for issue in missing {
-            let paths = issue
-                .paths
-                .iter()
-                .map(|path| path.0.as_str())
-                .collect::<Vec<_>>()
-                .join(",");
-            lines.push(format!("missing: {paths} ({:?})", issue.reason));
+    if let Some(tone) = &state.tone {
+        let blocks = tone_block_names(tone);
+        if blocks.is_empty() {
+            lines.push("tone: none".to_string());
+        } else {
+            lines.push(format!("tone: {}", blocks.join(",")));
         }
     }
+    if let Some(tools) = &state.tools {
+        lines.push(format!("tools: {}", compact("tools", &tools_lines(tools))));
+    }
+    if let Some(lamp) = &state.lamp {
+        lines.push(format!("lamp: {}", compact("lamp", &lamp_lines(lamp))));
+    }
+    if let Some(clone_eq) = &state.clone_eq {
+        lines.push(format!(
+            "clone_eq: switch {} type {} bands {}",
+            clone_eq.switch,
+            clone_eq.kind,
+            clone_eq.freqs.len(),
+        ));
+    }
+    lines.extend(missing_lines(missing));
     lines.join("\n")
 }
 
@@ -352,7 +588,11 @@ pub fn render_stopped(stopped: bool, json: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use enya_core::{DeviceIdentity, GlobalSettings, VersionInfo};
+    use enya_client::StateIssueReason;
+    use enya_core::{
+        CloneEqState, DeviceIdentity, DistState, EqState, GlobalSettings, LampState, StatePath,
+        ToneState, ToolsState, VersionInfo,
+    };
 
     fn summary() -> DeviceSummary {
         DeviceSummary {
@@ -426,5 +666,189 @@ mod tests {
             supported: false,
         };
         assert_eq!(render_scan(&[device], false), "abc - rssi -");
+    }
+
+    fn eq() -> EqState {
+        EqState {
+            switch: 1,
+            kind: 0,
+            bands: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            level: 60,
+        }
+    }
+
+    fn tone() -> ToneState {
+        ToneState {
+            guitar_eq: Some(eq()),
+            dist: Some(DistState {
+                switch: 1,
+                level: 20,
+                gain: 30,
+                tone: 40,
+                mix: 50,
+            }),
+            ..ToneState::default()
+        }
+    }
+
+    fn tools() -> ToolsState {
+        ToolsState {
+            drum_follow: 1,
+            drum_switch: 1,
+            drum_style: 0,
+            bpm: 80,
+            loop_volume: 12,
+            drum_volume: 14,
+            ft_status: 0,
+        }
+    }
+
+    fn clone_eq() -> CloneEqState {
+        let mut freqs = [0u16; 20];
+        let mut gains = [0u16; 20];
+        for (index, freq) in freqs.iter_mut().enumerate() {
+            *freq = 20 + index as u16 * 100;
+        }
+        for (index, gain) in gains.iter_mut().enumerate() {
+            *gain = index as u16;
+        }
+        CloneEqState {
+            switch: 1,
+            kind: 0,
+            freqs,
+            gains,
+        }
+    }
+
+    #[test]
+    fn tone_plain_prints_one_line_per_field() {
+        let rendered = render_tone(&tone(), &[], false);
+        let lines: Vec<&str> = rendered.lines().collect();
+        assert!(lines.contains(&"tone.guitar_eq.switch 1"), "{rendered}");
+        assert!(lines.contains(&"tone.guitar_eq.level 60"), "{rendered}");
+        assert!(
+            lines.contains(&"tone.guitar_eq.bands [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"),
+            "{rendered}"
+        );
+        assert!(lines.contains(&"tone.dist.gain 30"), "{rendered}");
+        assert!(lines.contains(&"missing: none"), "{rendered}");
+        assert!(
+            !rendered.contains("voice_eq"),
+            "an absent block must not be rendered: {rendered}"
+        );
+    }
+
+    #[test]
+    fn tone_plain_reports_missing_blocks() {
+        let missing = vec![StateIssue {
+            paths: vec![StatePath("tone.fx".into())],
+            reason: StateIssueReason::Timeout,
+        }];
+        let rendered = render_tone(&tone(), &missing, false);
+        assert!(
+            rendered.contains("missing: tone.fx (Timeout)"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn tone_json_is_one_envelope() {
+        let rendered = render_tone(&tone(), &[], true);
+        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(parsed["type"], "tone");
+        assert_eq!(parsed["data"]["tone"]["dist"]["gain"], 30);
+        assert_eq!(parsed["data"]["missing"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn tools_plain_shows_the_ui_bpm() {
+        let rendered = render_tools(&tools(), &[], false);
+        assert!(rendered.contains("tools.bpm 80 (120 BPM)"), "{rendered}");
+        assert!(rendered.contains("tools.drum_style 0"), "{rendered}");
+        assert!(rendered.contains("tools.ft_status 0"), "{rendered}");
+    }
+
+    #[test]
+    fn tools_json_is_one_envelope() {
+        let rendered = render_tools(&tools(), &[], true);
+        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(parsed["type"], "tools");
+        assert_eq!(parsed["data"]["tools"]["bpm"], 80);
+    }
+
+    #[test]
+    fn clone_eq_plain_prints_twenty_pairs() {
+        let rendered = render_clone_eq(&clone_eq(), &[], false);
+        let pairs: Vec<&str> = rendered
+            .lines()
+            .filter(|line| !line.starts_with("clone_eq.") && !line.starts_with("missing:"))
+            .collect();
+        assert_eq!(pairs.len(), 20, "{rendered}");
+        assert_eq!(pairs[0], "20: 0");
+        assert_eq!(pairs[19], "1920: 19");
+    }
+
+    #[test]
+    fn clone_eq_json_is_one_envelope() {
+        let rendered = render_clone_eq(&clone_eq(), &[], true);
+        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(parsed["type"], "clone_eq");
+        assert_eq!(parsed["data"]["clone_eq"]["freqs"][0], 20);
+    }
+
+    #[test]
+    fn state_plain_shows_new_roots_without_duplicating_blocks() {
+        let state = DeviceState {
+            tone: Some(tone()),
+            tools: Some(tools()),
+            lamp: Some(LampState {
+                mode: 1,
+                red: 2,
+                green: 3,
+                blue: 4,
+            }),
+            clone_eq: Some(clone_eq()),
+            ..DeviceState::default()
+        };
+        let rendered = render_state(&state, &[], false);
+        assert!(rendered.contains("tone: guitar_eq,dist"), "{rendered}");
+        assert!(
+            rendered.contains(
+                "tools: drum_follow 1 drum_switch 1 drum_style 0 bpm 80 (120 BPM) loop_volume 12 drum_volume 14 ft_status 0"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("lamp: mode 1 red 2 green 3 blue 4"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("clone_eq: switch 1 type 0 bands 20"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("tone.guitar_eq.switch"),
+            "state must stay compact: {rendered}"
+        );
+    }
+
+    #[test]
+    fn value_tone_plain_uses_block_lines() {
+        let rendered = render_value(&ApiValue::Tone(tone()), false);
+        assert!(rendered.contains("tone.dist.gain 30"), "{rendered}");
+    }
+
+    #[test]
+    fn value_lamp_plain_prints_the_colour() {
+        let rendered = render_value(
+            &ApiValue::Lamp(LampState {
+                mode: 1,
+                red: 2,
+                green: 3,
+                blue: 4,
+            }),
+            false,
+        );
+        assert!(rendered.contains("lamp.red 2"), "{rendered}");
     }
 }
