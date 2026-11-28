@@ -1082,8 +1082,8 @@ request = [0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -1094,6 +1094,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "01000031"
+response = "01000031"
 
 [[commands]]
 id = "set_voice_eq"
@@ -1106,8 +1110,8 @@ request = [
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -1128,6 +1132,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "01000008000c000d000c000a0009000a00080009000a003c"
+response = "01000008000c000d000c000a0009000a00080009000a003c"
 
 [[commands]]
 id = "set_bt_eq"
@@ -1140,8 +1148,8 @@ request = [
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -1162,6 +1170,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "0100000d000c000c000c000c000c000c000c000c000c003c"
+response = "0100000d000c000c000c000c000c000c000c000c000c003c"
 
 # Stage 3 global, lamp and tools writes. The global write is five bytes plus a
 # zero battery byte; the read-back keeps the real battery. The tools write is
@@ -1175,8 +1187,8 @@ request = [0, 0, 0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -1190,6 +1202,10 @@ params = [
 [commands.response]
 kind = "none"
 
+[commands.fixture]
+request = "093c1e000100"
+response = "093c1e000104"
+
 [[commands]]
 id = "set_lamp"
 request_opcode = 0x0022
@@ -1198,8 +1214,8 @@ request = [0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -1211,6 +1227,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "00fe4c6c"
+response = "00fe4c6c"
 
 # Pairing is unproven on the NEXG SE: the write stays silent (response_opcode = 0)
 # until a proof shows an echo. No fixture while verified = false.
