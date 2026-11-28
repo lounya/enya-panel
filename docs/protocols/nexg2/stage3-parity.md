@@ -1,0 +1,90 @@
+# Stage 3 parity matrix
+
+Target: Enya NEXG SE, advertised as `NEXG2 System`, profile `nexg2/0`,
+firmware `V0.0.5`, boot `V1.0.0`, app `V1.0.4`.
+
+Every adjustable setting except OTA and cloud is in scope. A write is enabled
+only when its spec is `effect_verified = true` and the connected device reports
+`device_name = ENYA_NEXG_SE`.
+
+## Proven controls
+
+| Feature | Read | Write | Proof | Capability ids | Screen |
+|---|---|---|---|---|---|
+| Master volume | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.master_volume` | Settings |
+| Screen light | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.screen_light` | Settings |
+| Auto close | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.auto_close_time` | Settings |
+| Language | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.language` | Settings |
+| Tuner sound | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.tuner_sound` | Settings |
+| Lamp mode | `0x1022` | `0x0022` | `settings-tools-proof.md` | `lamp.mode` | Settings |
+| Lamp RGB | `0x1022` | `0x0022` | `settings-tools-proof.md` | `lamp.red`, `lamp.green`, `lamp.blue` | Settings |
+| Guitar EQ switch | `0x1011` | `0x0011` | `tone-write-proof.md` | `tone.eq.guitar.switch` | Tone |
+| Guitar EQ bands | `0x1011` | `0x0011` | `tone-write-proof.md` | `tone.eq.guitar.band0..band9` | Tone |
+| Guitar EQ level | `0x1011` | `0x0011` | `tone-write-proof.md` | `tone.eq.guitar.level` | Tone |
+| Voice EQ switch | `0x1026` | `0x0026` | `settings-tools-proof.md` | `tone.eq.voice.switch` | Tone |
+| Voice EQ bands | `0x1026` | `0x0026` | `settings-tools-proof.md` | `tone.eq.voice.band0..band9` | Tone |
+| Voice EQ level | `0x1026` | `0x0026` | `settings-tools-proof.md` | `tone.eq.voice.level` | Tone |
+| BT EQ switch | `0x1027` | `0x0027` | `settings-tools-proof.md` | `tone.eq.bluetooth.switch` | Tone |
+| BT EQ bands | `0x1027` | `0x0027` | `settings-tools-proof.md` | `tone.eq.bluetooth.band0..band9` | Tone |
+| BT EQ level | `0x1027` | `0x0027` | `settings-tools-proof.md` | `tone.eq.bluetooth.level` | Tone |
+| Voice reverb switch | `0x1025` | `0x0025` | `settings-tools-proof.md` | `tone.eq.voice_reverb.switch` | Tone |
+| Voice reverb level | `0x1025` | `0x0025` | `settings-tools-proof.md` | `tone.eq.voice_reverb.level` | Tone |
+| Comp switch and fields | `0x1012` | `0x0012` | `tone-write-proof.md` | `tone.effects.comp.*` | Tone |
+| Dist switch and fields | `0x1013` | `0x0013` | `distortion-proof.md` | `tone.effects.dist.*` | Tone |
+| Octave switch and fields | `0x1014` | `0x0014` | `tone-write-proof.md` | `tone.effects.octave.*` | Tone |
+| FX switch and fields | `0x1015` | `0x0015` | `tone-write-proof.md` | `tone.effects.fx.*` | Tone |
+| Dry switch and level | `0x1016` | `0x0016` | `tone-write-proof.md` | `tone.effects.dry.*` | Tone |
+| Delay switch and fields | `0x1017` | `0x0017` | `tone-write-proof.md` | `tone.effects.delay.*` | Tone |
+| Reverb switch and fields | `0x1018` | `0x0018` | `tone-write-proof.md` | `tone.effects.reverb.*` | Tone |
+| Clone EQ gains | `0x101A` | `0x001A` | `clone-eq-proof.md` | `tone.eq.clone.gain0..gain19` | Tone clone tab |
+
+## Read-only controls
+
+| Feature | Read | Evidence | Capability ids | Screen |
+|---|---|---|---|---|
+| Battery | `0x1021` | hardware read | `global.battery` | Device, Settings |
+| Guitar EQ type | `0x1011` | `app-labels.md` | `tone.eq.guitar.type` | Tone |
+| Voice EQ type | `0x1026` | `app-labels.md` | `tone.eq.voice.type` | Tone |
+| BT EQ type | `0x1027` | `app-labels.md` | `tone.eq.bluetooth.type` | Tone |
+| Voice reverb type | `0x1025` | `app-labels.md` | `tone.eq.voice_reverb.type` | Tone |
+| Clone frequencies | `0x101A` | `clone-eq-proof.md` | `tone.eq.clone.freq0..freq19` | Tone clone tab |
+| Wireless footswitch and mic status | `0x1024` | stage 2 | `device.wireless_fs`, `device.wireless_mic` | Settings |
+
+The EQ and voice-reverb `type` fields stay read-only because the official app
+has no control that changes them, and the write path preserves the current
+type when another field changes.
+
+## Enums
+
+| Feature | Values | Evidence |
+|---|---|---|
+| FX type | `0` Chorus, `1` Tremolo, `2` Wah, `3` Vibrato | `app-labels.md` |
+| Delay type | `0` Pure, `1` Reverse | `app-labels.md` |
+| Reverb type | `0` Hall, `1` Church | `app-labels.md` |
+| Lamp mode | `0` Close, `1` DANSE, `2` JIANBIAN, `3` HUXI, `4` JIANBIAN_HUXI | task brief |
+| Global language | `0` English, `1` Chinese | design |
+| Global tuner sound | `0..2`, labels still placeholders | pending |
+| Drum style | `0..43`, labels still placeholders | pending |
+
+## Unverified or excluded
+
+| Feature | Command | Reason |
+|---|---|---|
+| Tools writes | `0x0028` | Firmware accepts the frame but does not apply loop volume, BPM, drum switch or drum follow. See `settings-tools-proof.md`. |
+| Wireless pairing | `0x0024` | Unproven; the guarded method rejects until a proof. The control stays hidden in v1. |
+| Factory reset | `0x0002` | Excluded from v1 until a full backup and restore exists. |
+| Drum pad keys | `0x0028` with `board_key` 1/2/4/8 | Deferred until a pad proof and a button capability kind exist. |
+| Tuner-sound labels | none | Placeholder `Sound 1..3`; real resource strings pending. |
+| Drum-style labels | none | Placeholder `Style 1..44`; the 44 names from the app resource list are pending. |
+
+## Payload notes
+
+- FX types 1 and 2 use the 8-byte form. The device echoes 10 bytes, but accepts
+  and applies the 8-byte payload. Task 16 is not needed.
+- FX type changes send zeros in the new type's value slots. The hardware does
+  not preserve per-type values, so the Task 12 zeroing path stands.
+- Global writes send five bytes plus a zero battery byte. The read-back keeps
+  the real battery.
+- Tools BPM is a wire value: UI = wire + 40, range 0..220 wire.
+- Clone EQ is 82 bytes: switch, type, 20 big-endian u16 frequencies, 20
+  big-endian u16 gains.
