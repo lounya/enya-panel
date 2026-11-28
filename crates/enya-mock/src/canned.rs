@@ -279,13 +279,24 @@ impl CannedTransport {
     }
 
     pub fn drop_nth_response(&self, request_opcode: u16, n: usize) {
-        let mut inner = self.inner.lock().unwrap();
-        let target = response_target(&inner, request_opcode, n);
-        inner.drop_responses.push((request_opcode, target));
+        self.inner
+            .lock()
+            .unwrap()
+            .drop_responses
+            .push((request_opcode, n));
     }
 
     pub fn drop_response_once(&self, request_opcode: u16) {
-        self.drop_nth_response(request_opcode, 1);
+        let mut inner = self.inner.lock().unwrap();
+        // The next response, not ordinal 1: callers register this after
+        // connect's resync already read the opcode.
+        let next = inner
+            .response_counts
+            .get(&request_opcode)
+            .copied()
+            .unwrap_or(0)
+            + 1;
+        inner.drop_responses.push((request_opcode, next));
     }
 
     pub fn response_count(&self, request_opcode: u16) -> usize {
@@ -299,17 +310,19 @@ impl CannedTransport {
     }
 
     pub fn disconnect_after_nth_response(&self, request_opcode: u16, n: usize) {
-        let mut inner = self.inner.lock().unwrap();
-        let target = response_target(&inner, request_opcode, n);
-        inner
+        self.inner
+            .lock()
+            .unwrap()
             .disconnect_after_responses
-            .push((request_opcode, target));
+            .push((request_opcode, n));
     }
 
     pub fn disconnect_on_nth_response(&self, request_opcode: u16, n: usize) {
-        let mut inner = self.inner.lock().unwrap();
-        let target = response_target(&inner, request_opcode, n);
-        inner.disconnect_on_responses.push((request_opcode, target));
+        self.inner
+            .lock()
+            .unwrap()
+            .disconnect_on_responses
+            .push((request_opcode, n));
     }
 
     pub fn disconnect_on_next_response(&self) {
@@ -817,13 +830,6 @@ fn take_frames(buffer: &mut Vec<u8>) -> Vec<(u16, Vec<u8>)> {
     frames
 }
 
-fn response_target(inner: &Inner, opcode: u16, n: usize) -> usize {
-    // n is the response ordinal counted from the start; n = 1 means the next
-    // response even when earlier ones already happened.
-    let current = inner.response_counts.get(&opcode).copied().unwrap_or(0);
-    n.max(current + 1)
-}
-
 fn response_for(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
     let count = inner.response_counts.entry(opcode).or_insert(0);
     *count += 1;
@@ -1169,5 +1175,29 @@ mod tests {
         let (read_back, _) = response_for(&mut inner, 0x1031, &[]).unwrap();
         let mut read_back = read_back;
         assert_eq!(take_frames(&mut read_back), vec![(0x2031, written)]);
+    }
+
+    #[test]
+    fn nth_response_hooks_stay_absolute_and_drop_once_takes_the_next() {
+        let transport = CannedTransport::nexg_se();
+        for _ in 0..5 {
+            let mut inner = transport.inner.lock().unwrap();
+            assert!(response_for(&mut inner, 0x1031, &[]).is_some());
+        }
+
+        transport.drop_nth_response(0x1031, 2);
+        let mut inner = transport.inner.lock().unwrap();
+        assert!(
+            response_for(&mut inner, 0x1031, &[]).is_some(),
+            "an already-passed ordinal must not retarget the next response"
+        );
+        drop(inner);
+
+        transport.drop_response_once(0x1031);
+        let mut inner = transport.inner.lock().unwrap();
+        assert!(
+            response_for(&mut inner, 0x1031, &[]).is_none(),
+            "drop_response_once must drop the next response"
+        );
     }
 }
