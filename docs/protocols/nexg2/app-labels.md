@@ -28,3 +28,33 @@ The manifest carries the same values as string enum options, so a write sends th
 - `NEXG2EqChildLandView` sets the EQ type from the device payload. The view has no type selector, so the app never writes a different type.
 - The voice-reverb bean is set from the device payload the same way. The app has no control that changes it.
 - The write path preserves the current type when any other field in the block changes, so leaving these leaves read-only does not block EQ or voice-reverb edits.
+
+## Tuner sound
+
+| Wire value | Label | Resource string | Source |
+|---|---|---|---|
+| `0` | Silent | `nexg2_global_tuner_set_jy` | `NEXG2TunerLandSetView`, `tvTuner3` |
+| `1` | Beep | `nexg2_global_tuner_set_fm` | `NEXG2TunerLandSetView`, `tvTuner1` |
+| `2` | Vocal | `nexg2_global_tuner_set_rs` | `NEXG2TunerLandSetView`, `tvTuner2` |
+
+The layout order is Beep, Vocal, Silent; the click handlers map them to 1, 2, 0.
+Do not map by layout order.
+
+## Lamp mode
+
+| Wire value | Label | Resource string | Source |
+|---|---|---|---|
+| `0` | Close | none | `NEXGLampMode.CLOSE`, `nameRes = -1` |
+| `1` | Monochrome mode | `mute_guitar_lamp_mode_danse` | `NEXGLampMode.DANSE` |
+| `2` | Gradient mode | `mute_guitar_lamp_mode_jianbian` | `NEXGLampMode.JIANBIAN` |
+| `3` | Breathing mode | `mute_guitar_lamp_mode_huxi` | `NEXGLampMode.HUXI` |
+| `4` | Breathe with Gradient mode | `mute_guitar_lamp_mode_jianbianhuxi` | `NEXGLampMode.JIANBIAN_HUXI` |
+
+## Auto power off
+
+| Wire value | Meaning | Source |
+|---|---|---|
+| `0` | Off | `Nexg2AutoCloseLandView.n0()` sets 0 when the switch is off |
+| `30` | 30 minutes | `n0()` maps option 1 to 30 |
+| `60` | 60 minutes | `n0()` maps option 2 to 60 |
+| `120` | 120 minutes | `n0()` maps option 3 to 120 |
