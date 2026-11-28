@@ -463,10 +463,13 @@ safety = "state_changing"
 visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
-kind = "slider"
-min = 0
-max = 60
-step = 1
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.global.auto_close_time.0" },
+  { value = "30", label_key = "capability.global.auto_close_time.30" },
+  { value = "60", label_key = "capability.global.auto_close_time.60" },
+  { value = "120", label_key = "capability.global.auto_close_time.120" },
+]
 
 [capability_sets.nexg2_stage2.capabilities.binding]
 kind = "scalar"

@@ -2313,7 +2313,7 @@ fn global_field(global: &GlobalSettings, param: &str) -> Result<CapabilityValue,
     let value = match param {
         "master_volume" => CapabilityValue::Integer(i64::from(global.master_volume)),
         "screen_light" => CapabilityValue::Integer(i64::from(global.screen_light)),
-        "auto_close_time" => CapabilityValue::Integer(i64::from(global.auto_close_time)),
+        "auto_close_time" => CapabilityValue::Text(global.auto_close_time.to_string()),
         "language" => CapabilityValue::Text(global.language.to_string()),
         "tuner_sound" => CapabilityValue::Text(global.tuner_sound.to_string()),
         other => return Err(unknown_setting_field(other)),

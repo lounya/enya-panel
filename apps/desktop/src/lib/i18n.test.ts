@@ -41,6 +41,8 @@ const settingsLabels = [
   "nav_settings", "settings_title", "settings_missing", "settings_wireless", "settings_device_info",
   "capability.global", "capability.global.master_volume", "capability.global.screen_light",
   "capability.global.auto_close_time", "capability.global.language", "capability.global.tuner_sound",
+  "capability.global.auto_close_time.0", "capability.global.auto_close_time.30",
+  "capability.global.auto_close_time.60", "capability.global.auto_close_time.120",
   "capability.global.language.0", "capability.global.language.1",
   "capability.global.tuner_sound.0", "capability.global.tuner_sound.1", "capability.global.tuner_sound.2",
   "capability.lamp", "capability.lamp.mode", "capability.lamp.red", "capability.lamp.green", "capability.lamp.blue",
@@ -52,7 +54,7 @@ const reasonIds = [
 ];
 
 const required = [
-  "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets",
+  "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets", "enum.value",
   "tone_title", "tone_missing", "tone_preset_bank", "tone_preset_slot", "tone_preset_name", "tone_apply_notice", "tone_eq_curve", "tools_title", "tools_missing",
   ...capabilityIds.map((id) => `capability.${id}`),
   ...toneToolsLabels,
@@ -69,5 +71,8 @@ describe("i18n catalogs", () => {
   });
   it("falls back to the capability id for a missing key", () => {
     expect(labelFor("device.unknown")).toBe("device.unknown");
+  });
+  it("renders message parameters", () => {
+    expect(labelFor("enum.value", { value: "45" })).toBe("Value 45");
   });
 });

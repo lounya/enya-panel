@@ -2173,6 +2173,45 @@ async fn global_enum_is_written_as_a_number() {
 }
 
 #[tokio::test]
+async fn global_auto_close_enum_is_written_as_text() {
+    let (service, _transport) = connected_service_with_dist().await;
+    let value = service
+        .set_capability(
+            &cap("global.auto_close_time"),
+            CapabilityValue::Text("120".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Text("120".into()));
+    let global = service.test_snapshot().await.state.global.unwrap();
+    assert_eq!(global.auto_close_time, 120);
+    // mock baseline, hardware baseline is master 9 / battery 3
+    assert_eq!(global.master_volume, 8);
+    assert_eq!(global.battery, 2);
+
+    let zero = service
+        .set_capability(
+            &cap("global.auto_close_time"),
+            CapabilityValue::Text("0".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(zero, CapabilityValue::Text("0".into()));
+
+    let error = service
+        .set_capability(
+            &cap("global.auto_close_time"),
+            CapabilityValue::Text("45".into()),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::InvalidArgument);
+}
+
+#[tokio::test]
 async fn global_write_read_back_mismatch_reports_effect_not_applied() {
     let (service, transport) = connected_service_with_dist().await;
     transport.ignore_write_once(0x0021);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { CapabilityView } from "../lib/api/CapabilityView";
   import { capabilityAvailability } from "../lib/availability";
-  import { formatControlValue } from "../lib/control_value";
+  import { formatControlValue, missingEnumValue } from "../lib/control_value";
   import { labelFor } from "../lib/i18n";
   import { getPath } from "../lib/state_paths";
   import type { PanelStore } from "../lib/store.svelte";
@@ -105,6 +105,7 @@
   {:else if view.capability.kind.kind === "enum"}
     {@const kind = view.capability.kind}
     {@const id = `control-${view.capability.id}`}
+    {@const extra = missingEnumValue(kind.options, current)}
     <div class="control-head">
       <label for={id}>{label}</label>
     </div>
@@ -117,6 +118,11 @@
       {#each kind.options as option (option.value)}
         <option value={option.value}>{labelFor(option.label_key)}</option>
       {/each}
+      {#if extra !== null}
+        <option value={extra} disabled>
+          {labelFor("enum.value", { value: extra })}
+        </option>
+      {/if}
     </select>
   {/if}
 

@@ -5,9 +5,13 @@ export type PanelLocale = "en" | "ru";
 
 const localeStorageKey = "enya-panel.locale";
 
-export function labelFor(id: string): string {
+export function labelFor(id: string, params?: Record<string, string>): string {
   if (Object.hasOwn(m, id)) {
-    return (m as Record<string, () => string>)[id]?.() ?? id;
+    const messages = m as unknown as Record<
+      string,
+      (params?: Record<string, string>) => string
+    >;
+    return messages[id]?.(params) ?? id;
   }
   return id;
 }
