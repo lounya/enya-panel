@@ -74,7 +74,7 @@ type when another field changes.
 | Global language | `0` English, `1` Chinese | design |
 | Global tuner sound | `0` Silent, `1` Beep, `2` Vocal | `app-labels.md` |
 | Auto power off | `0` Off, `30`, `60`, `120` minutes | `app-labels.md`, `settings-tools-proof.md` |
-| Drum style | `0..43`, labels pending | not applicable on NEXG SE |
+| Drum style | `0..43` | not needed; tools unsupported on NEXG SE |
 
 ## Unverified or excluded
 

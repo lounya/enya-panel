@@ -2190,6 +2190,18 @@ async fn global_auto_close_enum_is_written_as_text() {
     assert_eq!(global.master_volume, 8);
     assert_eq!(global.battery, 2);
 
+    let sixty = service
+        .set_capability(
+            &cap("global.auto_close_time"),
+            CapabilityValue::Text("60".into()),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(sixty, CapabilityValue::Text("60".into()));
+    let after_sixty = service.test_snapshot().await.state.global.unwrap();
+    assert_eq!(after_sixty.auto_close_time, 60);
+
     let zero = service
         .set_capability(
             &cap("global.auto_close_time"),

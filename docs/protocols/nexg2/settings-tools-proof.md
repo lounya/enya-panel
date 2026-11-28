@@ -227,15 +227,16 @@ remains unverified and is not supported by the NEXG SE hardware.
 ## Stage 3 tails: auto power off and master volume
 
 Date: 2026-11-28. Model: Enya NEXG SE, firmware `V0.0.5`. Baseline and every
-read-back below is the full `enya get settings.global --json` payload.
+read-back below is the decoded global payload; the baseline envelope is the
+full `enya get settings.global --json` output.
 
 Baseline:
 
 ```json
-{"master_volume":9,"screen_light":60,"auto_close_time":30,"language":0,"tuner_sound":1,"battery":3}
+{"type":"value","data":{"value":{"type":"global_settings","data":{"master_volume":9,"screen_light":60,"auto_close_time":30,"language":0,"tuner_sound":1,"battery":3}}}}
 ```
 
-| Step | Written | Command result | Full read-back (master / screen / auto / lang / tuner / battery) |
+| Step | Written | Command result | Decoded read-back (master / screen / auto / lang / tuner / battery) |
 |---|---|---|---|
 | baseline | - | - | 9 / 60 / 30 / 0 / 1 / 3 |
 | auto-close off | 0 | `value: 0` | 9 / 60 / 0 / 0 / 1 / 3 |
@@ -247,6 +248,11 @@ Baseline:
 | master 16 | 16 | `value: 16` | 16 / 60 / 30 / 0 / 1 / 3 |
 | master 17 | 17 | `EffectNotApplied`: expected 17, actual 16 | 16 / 60 / 30 / 0 / 1 / 3 |
 | master restore | 9 | `value: 9` | 9 / 60 / 30 / 0 / 1 / 3 |
+| auto-close 60 | 60 | `value: 60` | 11 / 60 / 60 / 0 / 1 / 2 |
+| auto-close restore | 30 | `value: 30` | 11 / 60 / 30 / 0 / 1 / 2 |
+
+The `60` rows were re-run after the power-cycle persistence test, hence
+master `11` and battery `2`.
 
 The accepted master volume maximum is `16`, not `100`. `100` and `17` both
 clamp to `16`. The manifest max is lowered to `16`, and
@@ -254,4 +260,4 @@ clamp to `16`. The manifest max is lowered to `16`, and
 does not claim a percentage of an assumed `0..100` scale.
 
 Auto power off accepts `0`, `30`, `60` and `120`; no value was rejected or
-clamped. The other fields and battery stayed unchanged after every write.
+clamped. Within each run, the other fields and battery stayed unchanged.
