@@ -30,6 +30,7 @@ use std::time::Duration;
 pub struct PlanStep {
     pub command: Command,
     pub timeout: Option<Duration>,
+    pub requires_fresh_state: bool,
 }
 
 #[derive(Debug, Clone, Default)]

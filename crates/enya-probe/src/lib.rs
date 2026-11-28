@@ -244,6 +244,7 @@ fn step(id: CommandId, params: CommandParams) -> PlanStep {
     PlanStep {
         command: Command { id, params },
         timeout: None,
+        requires_fresh_state: false,
     }
 }
 

@@ -144,6 +144,16 @@ fn spawn_link(
     )
 }
 
+async fn wait_for_writes(transport: &MockTransport, count: usize) {
+    for _ in 0..200 {
+        if transport.writes().len() >= count {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("write did not reach the transport");
+}
+
 fn active_state_command() -> Command {
     Command {
         id: CommandId::GetActiveState,
@@ -191,6 +201,7 @@ async fn plan_succeeds_on_matching_response() {
         steps: vec![PlanStep {
             command: active_state_command(),
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };
@@ -224,6 +235,7 @@ async fn reconnects_after_a_disconnect_and_retries_the_step() {
         steps: vec![PlanStep {
             command: active_state_command(),
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };
@@ -254,6 +266,7 @@ async fn retries_an_idempotent_step_after_a_mid_write_disconnect() {
         steps: vec![PlanStep {
             command: active_state_command(),
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };
@@ -446,7 +459,7 @@ async fn partial_write_requires_reconnect() {
         .write(frame.clone(), matcher.clone(), Duration::from_millis(50))
         .await
         .unwrap_err();
-    assert!(matches!(error, LinkError::NeedsReconnect));
+    assert!(matches!(error, LinkError::PartialWrite));
     let error = link
         .write(frame.clone(), matcher.clone(), Duration::from_millis(50))
         .await
@@ -465,6 +478,110 @@ async fn partial_write_requires_reconnect() {
     let writes = transport.writes();
     assert_eq!(writes.len(), 2);
     assert_eq!(writes[1].bytes[0], 0xAA);
+}
+
+#[tokio::test(start_paused = true)]
+async fn partial_write_does_not_replay_a_non_idempotent_write() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    transport.set_write_outcome(WriteOutcome::Partial { written: 1 });
+
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+            quarantine_limit: 3,
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: Command {
+                id: CommandId::SetActiveState,
+                params: CommandParams::ActiveState(true),
+            },
+            timeout: None,
+            requires_fresh_state: false,
+        }],
+        allow_destructive: true,
+    };
+    let error = executor.execute(&plan).await.unwrap_err();
+    assert!(matches!(error, PlanError::Link(LinkError::PartialWrite)));
+    assert_eq!(transport.writes().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn gap_does_not_replay_a_non_idempotent_write() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    let executor = Arc::new(Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+            quarantine_limit: 3,
+        },
+    ));
+    let write = tokio::spawn({
+        let executor = executor.clone();
+        async move {
+            executor
+                .execute(&CommandPlan {
+                    steps: vec![PlanStep {
+                        command: Command {
+                            id: CommandId::SetActiveState,
+                            params: CommandParams::ActiveState(true),
+                        },
+                        timeout: None,
+                        requires_fresh_state: false,
+                    }],
+                    allow_destructive: true,
+                })
+                .await
+        }
+    });
+    wait_for_writes(&transport, 1).await;
+    for _ in 0..65 {
+        transport.push_notification(vec![0xAA, 0x55]);
+    }
+    let error = write.await.unwrap().unwrap_err();
+    assert!(matches!(error, PlanError::Link(LinkError::Gap)));
+    assert_eq!(transport.writes().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn fresh_state_step_returns_needs_reconnect_without_reconnect() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map.clone(), config());
+    transport.emit_disconnected();
+    tokio::task::yield_now().await;
+
+    let executor = Executor::new(
+        link,
+        map,
+        ExecutorConfig {
+            default_timeout: Duration::from_millis(50),
+            retry: RetryPolicy::None,
+            quarantine_limit: 3,
+        },
+    );
+    let plan = CommandPlan {
+        steps: vec![PlanStep {
+            command: active_state_command(),
+            timeout: None,
+            requires_fresh_state: true,
+        }],
+        allow_destructive: false,
+    };
+    let error = executor.execute(&plan).await.unwrap_err();
+    assert!(matches!(error, PlanError::Link(LinkError::NeedsReconnect)));
+    assert_eq!(transport.connect_count(), 0);
+    assert!(transport.writes().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -547,6 +664,7 @@ async fn destructive_step_requires_permission() {
                 params: CommandParams::ActiveState(true),
             },
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };
@@ -580,6 +698,7 @@ async fn retry_waits_out_quarantine_and_sends_two_writes() {
         steps: vec![PlanStep {
             command: sound_console_command(),
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };
@@ -640,6 +759,7 @@ async fn non_idempotent_command_rejects_retry() {
                 params: CommandParams::ActiveState(true),
             },
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: true,
     };
@@ -674,6 +794,7 @@ async fn write_only_step_completes_without_a_response() {
                 params: CommandParams::ToneMode { mode: 5 },
             },
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };
@@ -698,6 +819,7 @@ async fn write_only_step_surfaces_the_worker_write_timeout() {
                 params: CommandParams::ToneMode { mode: 5 },
             },
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };
@@ -742,6 +864,7 @@ async fn quarantine_limit_returns_a_link_error() {
                 params: CommandParams::None,
             },
             timeout: None,
+            requires_fresh_state: false,
         }],
         allow_destructive: false,
     };

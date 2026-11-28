@@ -45,6 +45,10 @@ pub enum LinkError {
     Quarantined { until: Instant },
     #[error("reconnect required after a partial write")]
     NeedsReconnect,
+    #[error("notification lost; frame may have been sent")]
+    Gap,
+    #[error("partial write; frame may have been sent")]
+    PartialWrite,
     #[error("response timed out")]
     ResponseTimeout,
     #[error("disconnected")]
@@ -273,7 +277,11 @@ impl LinkTask {
                 },
                 event = self.transport_events.recv() => match event {
                     Ok(event) => self.on_ble_event(event),
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        self.codec.reset();
+                        self.fail_pending(LinkError::Gap);
+                        self.dirty = true;
+                    }
                     Err(broadcast::error::RecvError::Closed) => {
                         self.fail_pending(LinkError::Disconnected);
                         self.dirty = true;
@@ -448,7 +456,7 @@ impl LinkTask {
                 }
             }
             Ok(WriteOutcome::Partial { .. }) => {
-                self.fail_dirty(LinkError::NeedsReconnect);
+                self.fail_dirty(LinkError::PartialWrite);
             }
             Err(error) => {
                 self.fail_dirty(LinkError::Transport(error));

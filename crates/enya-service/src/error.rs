@@ -56,6 +56,8 @@ impl ServiceError {
                 LinkError::Transport(_)
                 | LinkError::Disconnected
                 | LinkError::NeedsReconnect
+                | LinkError::Gap
+                | LinkError::PartialWrite
                 | LinkError::Quarantined { .. },
             ) => ApiErrorCode::Transport,
             Self::Link(_) => ApiErrorCode::Internal,
@@ -64,6 +66,8 @@ impl ServiceError {
                 LinkError::Transport(_)
                 | LinkError::Disconnected
                 | LinkError::NeedsReconnect
+                | LinkError::Gap
+                | LinkError::PartialWrite
                 | LinkError::Quarantined { .. },
             )) => ApiErrorCode::Transport,
             Self::Plan(PlanError::UnsupportedCommand(_)) => ApiErrorCode::Unsupported,
@@ -104,6 +108,26 @@ mod tests {
         );
         assert_eq!(
             ServiceError::Plan(PlanError::Link(LinkError::Quarantined { until })).code(),
+            ApiErrorCode::Transport
+        );
+    }
+
+    #[test]
+    fn gap_and_partial_write_map_to_transport() {
+        assert_eq!(
+            ServiceError::Link(LinkError::Gap).code(),
+            ApiErrorCode::Transport
+        );
+        assert_eq!(
+            ServiceError::Link(LinkError::PartialWrite).code(),
+            ApiErrorCode::Transport
+        );
+        assert_eq!(
+            ServiceError::Plan(PlanError::Link(LinkError::Gap)).code(),
+            ApiErrorCode::Transport
+        );
+        assert_eq!(
+            ServiceError::Plan(PlanError::Link(LinkError::PartialWrite)).code(),
             ApiErrorCode::Transport
         );
     }

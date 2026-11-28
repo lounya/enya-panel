@@ -101,6 +101,9 @@ impl Executor {
                     return Ok(());
                 }
                 Ok(None) => return Ok(()),
+                Err(error) if step.requires_fresh_state && is_state_dependent_failure(&error) => {
+                    return Err(PlanError::Link(error));
+                }
                 Err(LinkError::Quarantined { until }) => {
                     if quarantined >= self.config.quarantine_limit {
                         return Err(PlanError::Link(LinkError::Quarantined { until }));
@@ -125,6 +128,17 @@ impl Executor {
                         return Err(PlanError::Link(error));
                     }
                 }
+                Err(error @ (LinkError::Gap | LinkError::PartialWrite)) if !recovered => {
+                    recovered = true;
+                    if let Err(reconnect_error) = self.link.reconnect().await {
+                        return Err(PlanError::Link(reconnect_error));
+                    }
+                    // Both mean a frame may have reached the device; never
+                    // replay a non-idempotent command.
+                    if !spec.idempotent {
+                        return Err(PlanError::Link(error));
+                    }
+                }
                 Err(error @ LinkError::Transport(_)) => {
                     if let Err(reconnect_error) = self.link.reconnect().await {
                         return Err(PlanError::Link(reconnect_error));
@@ -136,5 +150,33 @@ impl Executor {
                 Err(error) => return Err(PlanError::Link(error)),
             }
         }
+    }
+}
+
+pub(crate) fn is_state_dependent_failure(error: &LinkError) -> bool {
+    matches!(
+        error,
+        LinkError::NeedsReconnect
+            | LinkError::Disconnected
+            | LinkError::Gap
+            | LinkError::PartialWrite
+            | LinkError::Quarantined { .. }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_dependent_failures_are_classified() {
+        assert!(is_state_dependent_failure(&LinkError::NeedsReconnect));
+        assert!(is_state_dependent_failure(&LinkError::Disconnected));
+        assert!(is_state_dependent_failure(&LinkError::Gap));
+        assert!(is_state_dependent_failure(&LinkError::PartialWrite));
+        assert!(is_state_dependent_failure(&LinkError::Quarantined {
+            until: tokio::time::Instant::now(),
+        }));
+        assert!(!is_state_dependent_failure(&LinkError::Busy));
     }
 }

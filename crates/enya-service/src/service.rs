@@ -372,6 +372,7 @@ impl Service {
             steps: vec![PlanStep {
                 command: Command { id, params },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive: false,
         };
@@ -615,6 +616,7 @@ impl Service {
                         params: CommandParams::ToneMode { mode: mode_value },
                     },
                     timeout: None,
+                    requires_fresh_state: false,
                 }],
                 allow_destructive: false,
             };
@@ -635,6 +637,7 @@ impl Service {
                     },
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive: false,
         };
@@ -706,6 +709,7 @@ impl Service {
                     },
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive: true,
         };
@@ -760,6 +764,7 @@ impl Service {
                     params: CommandParams::WirelessPair { part_type, mode },
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive: true,
         };
@@ -1016,6 +1021,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive,
         };
@@ -1083,6 +1089,7 @@ impl Service {
                     },
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive,
         };
@@ -1253,6 +1260,7 @@ impl Service {
             steps: vec![PlanStep {
                 command,
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive,
         };
@@ -1676,6 +1684,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive,
         };
@@ -1742,6 +1751,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive,
         };
@@ -1807,6 +1817,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive,
         };
@@ -1873,6 +1884,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive,
         };
@@ -2012,6 +2024,7 @@ impl Service {
             steps: vec![PlanStep {
                 command,
                 timeout: None,
+                requires_fresh_state: false,
             }],
             allow_destructive: false,
         }
@@ -2033,6 +2046,7 @@ impl Service {
                         params: CommandParams::None,
                     },
                     timeout: None,
+                    requires_fresh_state: false,
                 })
                 .collect(),
             allow_destructive: false,
