@@ -16,9 +16,9 @@ carried by the same verified payload.
 
 | Feature | Read | Write | Proof | Capability ids | Screen |
 |---|---|---|---|---|---|
-| Master volume | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.master_volume` | Settings |
+| Master volume (`0..16`, integer readout) | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.master_volume` | Settings |
 | Screen light | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.screen_light` | Settings |
-| Auto close | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.auto_close_time` | Settings |
+| Auto power off (`0/30/60/120`) | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.auto_close_time` | Settings |
 | Language | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.language` | Settings |
 | Tuner sound | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.tuner_sound` | Settings |
 | Lamp mode | `0x1022` | `0x0022` | `settings-tools-proof.md` | `lamp.mode` | Settings |
@@ -70,9 +70,10 @@ type when another field changes.
 | FX type | `0` Chorus, `1` Tremolo, `2` Wah, `3` Vibrato | `app-labels.md` |
 | Delay type | `0` Pure, `1` Reverse | `app-labels.md` |
 | Reverb type | `0` Hall, `1` Church | `app-labels.md` |
-| Lamp mode | `0` Close, `1` DANSE, `2` JIANBIAN, `3` HUXI, `4` JIANBIAN_HUXI | task brief |
+| Lamp mode | `0` Close, `1` Monochrome mode, `2` Gradient mode, `3` Breathing mode, `4` Breathe with Gradient mode | `app-labels.md` |
 | Global language | `0` English, `1` Chinese | design |
-| Global tuner sound | `0..2`, labels still placeholders | pending |
+| Global tuner sound | `0` Silent, `1` Beep, `2` Vocal | `app-labels.md` |
+| Auto power off | `0` Off, `30`, `60`, `120` minutes | `app-labels.md`, `settings-tools-proof.md` |
 | Drum style | `0..43`, labels pending | not applicable on NEXG SE |
 
 ## Unverified or excluded
@@ -80,10 +81,10 @@ type when another field changes.
 | Feature | Command | Reason |
 |---|---|---|
 | Tools writes | `0x0028` | Not supported on the NEXG SE: the model has no drum machine or onboard looper. The official app sends the same 7-byte frame after `0x0023` `0200`, and modes `0`, `2` and `5` do not change the result. The Tools screen is hidden; `enya tools` stays for diagnostics. See `settings-tools-proof.md`. |
-| Wireless pairing | `0x0024` | Unproven; the guarded method rejects until a proof. The control stays hidden in v1. |
+| Wireless pairing | `0x0024` | Not testable on this unit: no FS/mic is paired (`fs_status = 0`, `mic_status = 0`). The command stays `verified = false`, `effect_verified = false` and the control stays hidden. Revisit when an FS/mic is available. |
 | Factory reset | `0x0002` | Excluded from v1 until a full backup and restore exists. |
+| `set_active_state` | `0x0004` / `0x2004` | `effect_verified = true`, `verified = false` because the raw write-ack `0x2004` shape is not captured. Not exposed in the UI or API: activation is a prerequisite, and deactivation is destructive without a recovery plan. Revisit when the write-ack is isolated and a recovery plan exists. |
 | Drum pad keys | `0x0028` with `board_key` 1/2/4/8 | Not supported on the NEXG SE for the same reason as tools writes. |
-| Tuner-sound labels | none | Placeholder `Sound 1..3`; real resource strings pending. |
 | Drum-style labels | none | Not applicable on the NEXG SE; the 44 names are only needed if tools support returns. |
 
 ## Payload notes
