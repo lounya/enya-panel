@@ -116,4 +116,4 @@ Gains: `12,12,12,11,11,11,10,13,13,14,13,12,12,10,13,11,10,9,11,11`.
 
 ## Commands to mark verified
 
-After this proof, the read side of `0x1011..0x1018`, `0x101A`, `0x1022`, `0x1025..0x1028` can set `verified = true` in `commands.toml`. Writes stay `effect_verified = false` until their own proof.
+After this proof, the read side of `0x1011..0x1018`, `0x101A`, `0x1022`, `0x1025..0x1028` can set `verified = true` in `commands.toml`. At the time of the read proof the writes stayed `effect_verified = false`; later proof files mark the writes they exercised. `set_tools` and `set_wireless_pair` stay unverified.

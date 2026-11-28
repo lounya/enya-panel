@@ -129,8 +129,8 @@ Read-back `0x1016` matched the baseline.
 ## Result
 
 `set_guitar_eq`, `set_comp`, `set_octave` and `set_dry` are `verified = true`
-and `effect_verified = true`. The remaining tone writes stay unverified until
-their own proof runs.
+and `effect_verified = true`. The remaining tone writes (FX, delay, reverb)
+were proven separately in the sections below.
 
 ## FX
 

@@ -9,6 +9,11 @@ only when its spec is `effect_verified = true` and the connected device reports
 
 ## Proven controls
 
+The proof is command-level: each write command was verified on hardware by
+changing one field, reading the full payload back and restoring the baseline.
+Rows that share a write command share that proof; the untouched fields are
+carried by the same verified payload.
+
 | Feature | Read | Write | Proof | Capability ids | Screen |
 |---|---|---|---|---|---|
 | Master volume | `0x1021` | `0x0021` | `settings-tools-proof.md` | `global.master_volume` | Settings |
