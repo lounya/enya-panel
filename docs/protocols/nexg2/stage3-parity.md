@@ -43,6 +43,10 @@ carried by the same verified payload.
 | Reverb switch and fields | `0x1018` | `0x0018` | `tone-write-proof.md` | `tone.effects.reverb.*` | Tone |
 | Clone EQ gains | `0x101A` | `0x001A` | `clone-eq-proof.md` | `tone.eq.clone.gain0..gain19` | Tone clone tab |
 
+Persistence: all seven effect blocks (`comp`, `dist`, `octave`, `fx`, `dry`,
+`delay`, `reverb`) survived one power cycle on 2026-11-28. See
+`persistence-proof.md`.
+
 ## Read-only controls
 
 | Feature | Read | Evidence | Capability ids | Screen |
