@@ -908,8 +908,8 @@ request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -923,6 +923,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "00000032003c000e004b"
+response = "00000032003c000e004b"
 
 [[commands]]
 id = "set_dry"
@@ -957,8 +961,8 @@ request = [0, 0, 0, 0, 0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -972,6 +976,10 @@ params = [
 [commands.response]
 kind = "none"
 
+[commands.fixture]
+request = "000001f50028001e"
+response = "000001f50028001e"
+
 [[commands]]
 id = "set_reverb"
 request_opcode = 0x0018
@@ -980,8 +988,8 @@ request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -996,6 +1004,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "0101003d0014005a001e003c"
+response = "0101003d0014005a001e003c"
 
 [[commands]]
 id = "set_clone_eq"
