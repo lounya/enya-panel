@@ -1,4 +1,4 @@
-use crate::capability::{build_capability_views, is_stage3_id};
+use crate::capability::{build_capability_views, is_stage3_id, is_tools_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
 use crate::get::command_for;
@@ -344,6 +344,8 @@ impl Service {
             .is_some_and(|version| version.device_name == STAGE3_DEVICE_NAME);
         if !stage3_device {
             capabilities.retain(|view| !is_stage3_id(&view.capability.id.0));
+        } else {
+            capabilities.retain(|view| !is_tools_id(&view.capability.id.0));
         }
         Ok(CapabilitiesInfo {
             profile_id: session.profile.profile_id.clone(),

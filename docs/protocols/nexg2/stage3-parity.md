@@ -69,18 +69,18 @@ type when another field changes.
 | Lamp mode | `0` Close, `1` DANSE, `2` JIANBIAN, `3` HUXI, `4` JIANBIAN_HUXI | task brief |
 | Global language | `0` English, `1` Chinese | design |
 | Global tuner sound | `0..2`, labels still placeholders | pending |
-| Drum style | `0..43`, labels still placeholders | pending |
+| Drum style | `0..43`, labels pending | not applicable on NEXG SE |
 
 ## Unverified or excluded
 
 | Feature | Command | Reason |
 |---|---|---|
-| Tools writes | `0x0028` | Firmware accepts the frame but does not apply loop volume, BPM, drum switch or drum follow. See `settings-tools-proof.md`. |
+| Tools writes | `0x0028` | Not supported on the NEXG SE: the model has no drum machine or onboard looper. The official app sends the same 7-byte frame after `0x0023` `0200`, and modes `0`, `2` and `5` do not change the result. The Tools screen is hidden; `enya tools` stays for diagnostics. See `settings-tools-proof.md`. |
 | Wireless pairing | `0x0024` | Unproven; the guarded method rejects until a proof. The control stays hidden in v1. |
 | Factory reset | `0x0002` | Excluded from v1 until a full backup and restore exists. |
-| Drum pad keys | `0x0028` with `board_key` 1/2/4/8 | Deferred until a pad proof and a button capability kind exist. |
+| Drum pad keys | `0x0028` with `board_key` 1/2/4/8 | Not supported on the NEXG SE for the same reason as tools writes. |
 | Tuner-sound labels | none | Placeholder `Sound 1..3`; real resource strings pending. |
-| Drum-style labels | none | Placeholder `Style 1..44`; the 44 names from the app resource list are pending. |
+| Drum-style labels | none | Not applicable on the NEXG SE; the 44 names are only needed if tools support returns. |
 
 ## Payload notes
 

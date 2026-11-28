@@ -186,12 +186,30 @@ tx: aa5500021028c5
 rx: aa55000a2028010100500c0e000041
 ```
 
-The firmware accepts the frame without an error but does not apply it. The
-write may need a different opcode, a different mode, or a `board_key` value
-that is not documented yet. `set_tools` stays `verified = false` and
-`effect_verified = false`; the tools controls stay disabled until a later
-proof finds the accepted write form. The BPM endpoints cannot be proven while
-the write is ignored.
+The firmware accepts the frame without an error but does not apply it. A later
+session decompiled Enya Music 4.3.1 and confirmed the app sends exactly this
+frame: `NEXG2ToolsLandView.d()` builds the same 7-byte payload with board key
+`00`, and the tools tab first sends `0x0023` with payload `0200`. The app's
+frame builder `E.a` produces the same `AA55 + length + 0028 + payload +
+checksum` frame.
+
+Repeating the write after `0x0023` modes `0200`, `0500` and `0000` changed
+nothing. `0x2023` always answered `0000`, and `0x1028` stayed at the baseline:
+
+```
+tx: aa55000400230200d6
+rx: aa55000420230000b8
+tx: aa5500090028010100500d0e0061
+rx: aa55000a2028010100500c0e000041
+```
+
+The NEXG SE has no drum machine and no onboard looper. The official model
+comparison lists `Drum Machine = N` and `Onboard Looper = N` for the SE and
+`Y` for the NEXG 2/2N, and the official SE manual has no drum or looper
+section. The tools block is a shared-firmware read stub; the writes are
+ignored by design. `set_tools` stays `verified = false` and
+`effect_verified = false`, the Tools screen is hidden for the SE, and the CLI
+keeps `enya tools` for diagnostics.
 
 ## Tooling note
 
@@ -203,4 +221,4 @@ exchanges were unaffected.
 
 `set_global_settings`, `set_lamp`, `set_voice_reverb`, `set_voice_eq` and
 `set_bt_eq` are `verified = true` and `effect_verified = true`. `set_tools`
-remains unverified.
+remains unverified and is not supported by the NEXG SE hardware.

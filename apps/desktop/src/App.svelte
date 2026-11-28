@@ -19,6 +19,17 @@
 
   const battery = $derived(getPath(store.state, "global.battery"));
   const activeState = $derived(store.state?.active_state ?? null);
+  const hasTools = $derived(
+    store.capabilities.some(
+      (view) => view.capability.id === "tools" || view.capability.id.startsWith("tools."),
+    ),
+  );
+
+  $effect(() => {
+    if (screen === "tools" && !hasTools) {
+      screen = "device";
+    }
+  });
 
   onMount(() => {
     void store.refreshStatus().then(() => {
@@ -105,14 +116,16 @@
           <SlidersHorizontal size={16} />
           {m.nav_mixer()}
         </button>
-        <button
-          class:active={screen === "tools"}
-          disabled={!store.connected}
-          onclick={() => (screen = "tools")}
-        >
-          <Wrench size={16} />
-          {m.nav_tools()}
-        </button>
+        {#if hasTools}
+          <button
+            class:active={screen === "tools"}
+            disabled={!store.connected}
+            onclick={() => (screen = "tools")}
+          >
+            <Wrench size={16} />
+            {m.nav_tools()}
+          </button>
+        {/if}
         <button
           class:active={screen === "settings"}
           disabled={!store.connected}

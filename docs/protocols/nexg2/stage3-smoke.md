@@ -27,15 +27,15 @@ moved back to 10 and `enya tone` reported
 
 ## Tools
 
-The Tools screen renders Drum follow, Drum switch, Drum style, Drum volume,
-BPM and Loop volume, and every one of them reports `enabled=false` through
-AT-SPI. This matches `set_tools` staying unverified: the firmware ignores the
-`0x0028` write, so the controls are disabled and no write can be issued from
-the UI. `enya tools` stayed at `drum_follow 1`, `drum_switch 1`,
-`drum_style 0`, `bpm 80 (120 BPM)`, `loop_volume 12`, `drum_volume 14`.
+At smoke time the Tools screen rendered Drum follow, Drum switch, Drum style,
+Drum volume, BPM and Loop volume, and every one of them reported
+`enabled=false` through AT-SPI. The later decompile and mode experiments showed
+the NEXG SE has no drum machine or onboard looper and ignores every `0x0028`
+write, so the Tools screen is now hidden for the SE. `enya tools` stayed at
+`drum_follow 1`, `drum_switch 1`, `drum_style 0`, `bpm 80 (120 BPM)`,
+`loop_volume 12`, `drum_volume 14` and remains available for diagnostics.
 
 ## Result
 
 The Settings and Tone write paths work end to end through the desktop app, and
-the read-back matches the hardware. The Tools screen is read-only until a
-working tools write is found.
+the read-back matches the hardware. Tools are not part of the SE feature set.

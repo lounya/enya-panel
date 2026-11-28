@@ -36,6 +36,12 @@ pub fn is_stage3_id(id: &str) -> bool {
     })
 }
 
+// The NEXG SE firmware keeps the tools block readable but ignores every 0x0028
+// write; the official app sends the same frame and the model has no drum machine.
+pub fn is_tools_id(id: &str) -> bool {
+    id == "tools" || id.starts_with("tools.")
+}
+
 pub fn build_capability_views(
     profile: &DeviceProfile,
     command_map: &Nexg2CommandMap,

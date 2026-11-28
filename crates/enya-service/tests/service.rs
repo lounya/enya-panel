@@ -11,7 +11,9 @@ use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::frame::{FrameCodec, RawFrame};
 use enya_protocol::plan::PlanError;
-use enya_service::{Service, ServiceConfig, ServiceError, ServiceStatus, is_stage3_id};
+use enya_service::{
+    Service, ServiceConfig, ServiceError, ServiceStatus, is_stage3_id, is_tools_id,
+};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
@@ -665,6 +667,24 @@ async fn capabilities_hide_every_stage3_leaf_for_non_se() {
         caps.capabilities
             .iter()
             .all(|view| !is_stage3_id(&view.capability.id.0))
+    );
+}
+
+#[tokio::test]
+async fn capabilities_hide_tools_on_the_nexg_se() {
+    let (service, _transport) = stage3_service().await;
+    let caps = service.capabilities().await.unwrap();
+    assert!(
+        caps.capabilities
+            .iter()
+            .all(|view| !is_tools_id(&view.capability.id.0)),
+        "the NEXG SE has no drum machine, so tools must stay hidden"
+    );
+    assert!(
+        caps.capabilities
+            .iter()
+            .any(|view| view.capability.id.0 == "global.master_volume"),
+        "the other stage 3 controls must stay visible"
     );
 }
 
