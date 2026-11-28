@@ -3,7 +3,7 @@ use enya_ble_api::{
     BleError, BleEvent, BleTransport, CharacteristicId, CharacteristicInfo,
     CharacteristicProperties, DeviceId, ScanEvent, ScanFilter, WriteMode, WriteOutcome,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -47,6 +47,13 @@ const DEFAULT_CLONE_EQ: [u8; 82] = [
 const DEFAULT_LAMP: [u8; 4] = [0, 255, 76, 108];
 const DEFAULT_TOOLS: [u8; 8] = [1, 1, 0, 80, 12, 14, 0, 0];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResponseDisconnect {
+    None,
+    After,
+    Instead,
+}
+
 struct Inner {
     buffer: Vec<u8>,
     writes: Vec<WriteRecord>,
@@ -72,7 +79,32 @@ struct Inner {
     active_reads: usize,
     active_after_reads: Option<(usize, u8)>,
     reset_active_reads_on_next: bool,
-    drop_responses: Vec<u16>,
+    drop_responses: Vec<(u16, usize)>,
+    response_counts: HashMap<u16, usize>,
+    disconnect_after_responses: Vec<(u16, usize)>,
+    disconnect_on_responses: Vec<(u16, usize)>,
+    disconnect_on_next: bool,
+    disconnect_after_writes: Vec<u16>,
+    write_counts: HashMap<u16, usize>,
+    disconnect_emits_disconnected: bool,
+    hang_disconnect: bool,
+    fail_disconnect_on_call: Option<usize>,
+    disconnect_calls: usize,
+    delay_connect: Option<Duration>,
+    delay_discover: Option<Duration>,
+    delay_subscribe: Option<Duration>,
+    omitted_characteristics: Vec<uuid::Uuid>,
+    characteristic_properties: HashMap<uuid::Uuid, CharacteristicProperties>,
+    empty_discover_times: usize,
+    fail_connect_once: bool,
+    fail_discover_once: bool,
+    fail_subscribe_once: bool,
+    fail_write_on_call: Option<(BleError, usize)>,
+    write_calls: usize,
+    queued_console_modes: Vec<Vec<u8>>,
+    tone_set_after_reads: Option<(usize, Vec<u8>)>,
+    tone_set_reads: usize,
+    response_disconnect: ResponseDisconnect,
     ignore_tone_set_writes: bool,
     ignore_tone_name_writes: bool,
     ignore_mixer_writes: bool,
@@ -83,7 +115,7 @@ struct Inner {
     silent_mixer_writes: bool,
     delay_mixer_echo: Option<Duration>,
     delay_mixer_read: Option<Duration>,
-    fail_next_write: bool,
+    fail_next_write: Option<BleError>,
 }
 
 impl Inner {
@@ -114,6 +146,31 @@ impl Inner {
             active_after_reads: None,
             reset_active_reads_on_next: false,
             drop_responses: Vec::new(),
+            response_counts: HashMap::new(),
+            disconnect_after_responses: Vec::new(),
+            disconnect_on_responses: Vec::new(),
+            disconnect_on_next: false,
+            disconnect_after_writes: Vec::new(),
+            write_counts: HashMap::new(),
+            disconnect_emits_disconnected: false,
+            hang_disconnect: false,
+            fail_disconnect_on_call: None,
+            disconnect_calls: 0,
+            delay_connect: None,
+            delay_discover: None,
+            delay_subscribe: None,
+            omitted_characteristics: Vec::new(),
+            characteristic_properties: HashMap::new(),
+            empty_discover_times: 0,
+            fail_connect_once: false,
+            fail_discover_once: false,
+            fail_subscribe_once: false,
+            fail_write_on_call: None,
+            write_calls: 0,
+            queued_console_modes: Vec::new(),
+            tone_set_after_reads: None,
+            tone_set_reads: 0,
+            response_disconnect: ResponseDisconnect::None,
             ignore_tone_set_writes: false,
             ignore_tone_name_writes: false,
             ignore_mixer_writes: false,
@@ -124,7 +181,7 @@ impl Inner {
             silent_mixer_writes: false,
             delay_mixer_echo: None,
             delay_mixer_read: None,
-            fail_next_write: false,
+            fail_next_write: None,
         }
     }
 }
@@ -221,16 +278,142 @@ impl CannedTransport {
         self.events.receiver_count()
     }
 
+    pub fn drop_nth_response(&self, request_opcode: u16, n: usize) {
+        let mut inner = self.inner.lock().unwrap();
+        let target = response_target(&inner, request_opcode, n);
+        inner.drop_responses.push((request_opcode, target));
+    }
+
     pub fn drop_response_once(&self, request_opcode: u16) {
+        self.drop_nth_response(request_opcode, 1);
+    }
+
+    pub fn response_count(&self, request_opcode: u16) -> usize {
         self.inner
             .lock()
             .unwrap()
-            .drop_responses
+            .response_counts
+            .get(&request_opcode)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn disconnect_after_nth_response(&self, request_opcode: u16, n: usize) {
+        let mut inner = self.inner.lock().unwrap();
+        let target = response_target(&inner, request_opcode, n);
+        inner
+            .disconnect_after_responses
+            .push((request_opcode, target));
+    }
+
+    pub fn disconnect_on_nth_response(&self, request_opcode: u16, n: usize) {
+        let mut inner = self.inner.lock().unwrap();
+        let target = response_target(&inner, request_opcode, n);
+        inner.disconnect_on_responses.push((request_opcode, target));
+    }
+
+    pub fn disconnect_on_next_response(&self) {
+        self.inner.lock().unwrap().disconnect_on_next = true;
+    }
+
+    pub fn disconnect_after_write(&self, request_opcode: u16) {
+        self.inner
+            .lock()
+            .unwrap()
+            .disconnect_after_writes
             .push(request_opcode);
+    }
+
+    pub fn disconnect_emits_disconnected(&self) {
+        self.inner.lock().unwrap().disconnect_emits_disconnected = true;
+    }
+
+    pub fn hang_disconnect(&self) {
+        self.inner.lock().unwrap().hang_disconnect = true;
+    }
+
+    pub fn fail_disconnect_on_call(&self, n: usize) {
+        self.inner.lock().unwrap().fail_disconnect_on_call = Some(n);
+    }
+
+    pub fn delay_connect(&self, delay: Duration) {
+        self.inner.lock().unwrap().delay_connect = Some(delay);
+    }
+
+    pub fn delay_discover(&self, delay: Duration) {
+        self.inner.lock().unwrap().delay_discover = Some(delay);
+    }
+
+    pub fn delay_subscribe(&self, delay: Duration) {
+        self.inner.lock().unwrap().delay_subscribe = Some(delay);
+    }
+
+    pub fn omit_characteristic(&self, uuid: &str) {
+        self.inner
+            .lock()
+            .unwrap()
+            .omitted_characteristics
+            .push(uuid::Uuid::parse_str(uuid).expect("valid uuid"));
+    }
+
+    pub fn set_characteristic_properties(&self, uuid: &str, properties: CharacteristicProperties) {
+        self.inner
+            .lock()
+            .unwrap()
+            .characteristic_properties
+            .insert(uuid::Uuid::parse_str(uuid).expect("valid uuid"), properties);
+    }
+
+    pub fn empty_discover_times(&self, times: usize) {
+        self.inner.lock().unwrap().empty_discover_times = times;
+    }
+
+    pub fn fail_connect_once(&self) {
+        self.inner.lock().unwrap().fail_connect_once = true;
+    }
+
+    pub fn fail_discover_once(&self) {
+        self.inner.lock().unwrap().fail_discover_once = true;
+    }
+
+    pub fn fail_subscribe_once(&self) {
+        self.inner.lock().unwrap().fail_subscribe_once = true;
+    }
+
+    pub fn push_notification(&self, bytes: Vec<u8>) {
+        let _ = self.events.send(BleEvent::Notification {
+            device: DeviceId("mock".into()),
+            characteristic: self.notify,
+            bytes,
+        });
+    }
+
+    pub fn emit_disconnected(&self) {
+        let _ = self.events.send(BleEvent::Disconnected {
+            device: DeviceId("mock".into()),
+        });
     }
 
     pub fn set_mixer_payload(&self, payload: Vec<u8>) {
         self.inner.lock().unwrap().mixer_payload = payload;
+    }
+
+    pub fn set_console_mode_payload(&self, payload: Vec<u8>) {
+        self.inner.lock().unwrap().console_mode_payload = payload;
+    }
+
+    pub fn queue_console_mode_payload(&self, payload: Vec<u8>) {
+        self.inner
+            .lock()
+            .unwrap()
+            .queued_console_modes
+            .push(payload);
+    }
+
+    pub fn set_tone_set_payload_after_reads(&self, reads: usize, payload: Vec<u8>) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.tone_set_reads = 0;
+        inner.tone_set_after_reads = Some((reads, payload));
     }
 
     pub fn set_tone_payload(&self, opcode: u16, payload: Vec<u8>) {
@@ -324,7 +507,17 @@ impl CannedTransport {
     }
 
     pub fn fail_next_write(&self) {
-        self.inner.lock().unwrap().fail_next_write = true;
+        self.fail_next_write_with(BleError::Transport("write failed".into()));
+    }
+
+    pub fn fail_next_write_with(&self, error: BleError) {
+        self.inner.lock().unwrap().fail_next_write = Some(error);
+    }
+
+    pub fn fail_write_with_on_call(&self, error: BleError, n: usize) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.write_calls = 0;
+        inner.fail_write_on_call = Some((error, n));
     }
 }
 
@@ -345,8 +538,16 @@ impl BleTransport for CannedTransport {
         Ok(())
     }
 
-    async fn connect(&self, _id: &DeviceId) -> Result<(), BleError> {
+    async fn connect(&self, id: &DeviceId) -> Result<(), BleError> {
+        let delay = self.inner.lock().unwrap().delay_connect;
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
         let mut inner = self.inner.lock().unwrap();
+        if inner.fail_connect_once {
+            inner.fail_connect_once = false;
+            return Err(BleError::DeviceNotFound(id.clone()));
+        }
         if inner.fail_connect {
             return Err(BleError::Transport("connect failed".into()));
         }
@@ -357,14 +558,42 @@ impl BleTransport for CannedTransport {
     }
 
     async fn disconnect(&self, _id: &DeviceId) -> Result<(), BleError> {
-        if self.inner.lock().unwrap().fail_disconnect {
+        if self.inner.lock().unwrap().hang_disconnect {
+            std::future::pending::<()>().await;
+        }
+        let (fail_on_call, emit) = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.disconnect_calls += 1;
+            let fail_on_call = inner.fail_disconnect_on_call == Some(inner.disconnect_calls);
+            if fail_on_call {
+                inner.fail_disconnect_on_call = None;
+            }
+            (fail_on_call, inner.disconnect_emits_disconnected)
+        };
+        if fail_on_call || self.inner.lock().unwrap().fail_disconnect {
             return Err(BleError::Transport("disconnect failed".into()));
+        }
+        if emit {
+            self.emit_disconnected();
         }
         Ok(())
     }
 
-    async fn discover(&self, _id: &DeviceId) -> Result<Vec<CharacteristicInfo>, BleError> {
-        Ok(vec![
+    async fn discover(&self, id: &DeviceId) -> Result<Vec<CharacteristicInfo>, BleError> {
+        let delay = self.inner.lock().unwrap().delay_discover;
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if inner.fail_discover_once {
+            inner.fail_discover_once = false;
+            return Err(BleError::DeviceNotFound(id.clone()));
+        }
+        if inner.empty_discover_times > 0 {
+            inner.empty_discover_times -= 1;
+            return Ok(Vec::new());
+        }
+        let mut characteristics = vec![
             CharacteristicInfo {
                 id: self.write,
                 properties: CharacteristicProperties {
@@ -381,14 +610,30 @@ impl BleTransport for CannedTransport {
                     notify: true,
                 },
             },
-        ])
+        ];
+        characteristics.retain(|info| !inner.omitted_characteristics.contains(&info.id.0));
+        for info in &mut characteristics {
+            if let Some(properties) = inner.characteristic_properties.get(&info.id.0) {
+                info.properties = *properties;
+            }
+        }
+        Ok(characteristics)
     }
 
     async fn subscribe(
         &self,
-        _id: &DeviceId,
+        id: &DeviceId,
         _characteristic: CharacteristicId,
     ) -> Result<(), BleError> {
+        let delay = self.inner.lock().unwrap().delay_subscribe;
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if inner.fail_subscribe_once {
+            inner.fail_subscribe_once = false;
+            return Err(BleError::DeviceNotFound(id.clone()));
+        }
         Ok(())
     }
 
@@ -399,11 +644,19 @@ impl BleTransport for CannedTransport {
         bytes: &[u8],
         mode: WriteMode,
     ) -> Result<WriteOutcome, BleError> {
-        let responses = {
+        let (responses, disconnects, disconnect_after_write) = {
             let mut inner = self.inner.lock().unwrap();
-            if inner.fail_next_write {
-                inner.fail_next_write = false;
-                return Err(BleError::Transport("write failed".into()));
+            inner.write_calls += 1;
+            if let Some(error) = inner.fail_next_write.take() {
+                return Err(error);
+            }
+            let fail_on_call = inner
+                .fail_write_on_call
+                .as_ref()
+                .is_some_and(|(_, n)| *n == inner.write_calls);
+            if fail_on_call {
+                let (error, _) = inner.fail_write_on_call.take().expect("checked above");
+                return Err(error);
             }
             inner.writes.push(WriteRecord {
                 device: id.clone(),
@@ -413,17 +666,36 @@ impl BleTransport for CannedTransport {
             });
             inner.buffer.extend_from_slice(bytes);
             let mut responses = Vec::new();
+            let mut disconnects = 0usize;
+            let mut disconnect_after_write = false;
             for (opcode, payload) in take_frames(&mut inner.buffer) {
-                let Some((response, delay)) = response_for(&mut inner, opcode, &payload) else {
-                    continue;
-                };
-                inner.in_flight += 1;
-                inner.max_in_flight = inner.max_in_flight.max(inner.in_flight);
-                responses.push((response, delay));
+                *inner.write_counts.entry(opcode).or_insert(0) += 1;
+                if let Some(index) = inner
+                    .disconnect_after_writes
+                    .iter()
+                    .position(|target| *target == opcode)
+                {
+                    inner.disconnect_after_writes.remove(index);
+                    disconnect_after_write = true;
+                }
+                let response = response_for(&mut inner, opcode, &payload);
+                let disconnect = inner.response_disconnect;
+                inner.response_disconnect = ResponseDisconnect::None;
+                match response {
+                    Some((response, delay)) => {
+                        inner.in_flight += 1;
+                        inner.max_in_flight = inner.max_in_flight.max(inner.in_flight);
+                        responses.push((response, delay, disconnect == ResponseDisconnect::After));
+                    }
+                    None if disconnect == ResponseDisconnect::Instead => {
+                        disconnects += 1;
+                    }
+                    None => {}
+                }
             }
-            responses
+            (responses, disconnects, disconnect_after_write)
         };
-        for (response, delay) in responses {
+        for (response, delay, disconnect_after) in responses {
             let inner = Arc::clone(&self.inner);
             let events = self.events.clone();
             let device = id.clone();
@@ -431,12 +703,32 @@ impl BleTransport for CannedTransport {
             tokio::spawn(async move {
                 tokio::time::sleep(delay.max(MIN_RESPONSE_DELAY)).await;
                 let _ = events.send(BleEvent::Notification {
-                    device,
+                    device: device.clone(),
                     characteristic: notify,
                     bytes: response,
                 });
                 let mut inner = inner.lock().unwrap();
                 inner.in_flight = inner.in_flight.saturating_sub(1);
+                drop(inner);
+                if disconnect_after {
+                    let _ = events.send(BleEvent::Disconnected { device });
+                }
+            });
+        }
+        for _ in 0..disconnects {
+            let events = self.events.clone();
+            let device = id.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(MIN_RESPONSE_DELAY).await;
+                let _ = events.send(BleEvent::Disconnected { device });
+            });
+        }
+        if disconnect_after_write {
+            let events = self.events.clone();
+            let device = id.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(MIN_RESPONSE_DELAY).await;
+                let _ = events.send(BleEvent::Disconnected { device });
             });
         }
         Ok(WriteOutcome::Complete)
@@ -525,15 +817,49 @@ fn take_frames(buffer: &mut Vec<u8>) -> Vec<(u16, Vec<u8>)> {
     frames
 }
 
+fn response_target(inner: &Inner, opcode: u16, n: usize) -> usize {
+    // n is the response ordinal counted from the start; n = 1 means the next
+    // response even when earlier ones already happened.
+    let current = inner.response_counts.get(&opcode).copied().unwrap_or(0);
+    n.max(current + 1)
+}
+
 fn response_for(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
+    let count = inner.response_counts.entry(opcode).or_insert(0);
+    *count += 1;
+    let count = *count;
+    inner.response_disconnect = ResponseDisconnect::None;
     let response = build_response(inner, opcode, payload);
     if let Some(index) = inner
         .drop_responses
         .iter()
-        .position(|dropped| *dropped == opcode)
+        .position(|(dropped, nth)| *dropped == opcode && *nth == count)
     {
         inner.drop_responses.remove(index);
         return None;
+    }
+    response.as_ref()?;
+    if inner.disconnect_on_next {
+        inner.disconnect_on_next = false;
+        inner.response_disconnect = ResponseDisconnect::Instead;
+        return None;
+    }
+    if let Some(index) = inner
+        .disconnect_on_responses
+        .iter()
+        .position(|(target, nth)| *target == opcode && *nth == count)
+    {
+        inner.disconnect_on_responses.remove(index);
+        inner.response_disconnect = ResponseDisconnect::Instead;
+        return None;
+    }
+    if let Some(index) = inner
+        .disconnect_after_responses
+        .iter()
+        .position(|(target, nth)| *target == opcode && *nth == count)
+    {
+        inner.disconnect_after_responses.remove(index);
+        inner.response_disconnect = ResponseDisconnect::After;
     }
     response
 }
@@ -583,10 +909,14 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
             let delay = inner.delay_mixer_read.unwrap_or(delay);
             Some((build_frame(0x2020, &payload), delay))
         }
-        0x1019 => Some((
-            build_frame(0x2019, &inner.console_mode_payload.clone()),
-            delay,
-        )),
+        0x1019 => {
+            let payload = if let Some(queued) = inner.queued_console_modes.pop() {
+                queued
+            } else {
+                inner.console_mode_payload.clone()
+            };
+            Some((build_frame(0x2019, &payload), delay))
+        }
         0x0019 => {
             if !inner.ignore_console_mode_writes && payload.len() >= 4 {
                 inner.console_mode_payload = payload[..4].to_vec();
@@ -630,7 +960,20 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
         }
         0x1024 => Some((build_frame(0x2024, &[0x02, 0x00]), delay)),
         0x1029 => Some((build_frame(0x2029, &[0x01]), delay)),
-        0x1031 => Some((build_frame(0x2031, &inner.tone_set_payload.clone()), delay)),
+        0x1031 => {
+            inner.tone_set_reads += 1;
+            let reads = inner.tone_set_reads;
+            let payload = inner.tone_set_payload.clone();
+            let replace = match &inner.tone_set_after_reads {
+                Some((after, next)) if *after == reads => Some(next.clone()),
+                _ => None,
+            };
+            if let Some(next) = replace {
+                inner.tone_set_payload = next;
+                inner.tone_set_after_reads = None;
+            }
+            Some((build_frame(0x2031, &payload), delay))
+        }
         0x1032 => Some((
             build_frame(0x2032, &tone_name_payload(inner, payload)),
             delay,
@@ -796,4 +1139,35 @@ fn fixed_text(text: &str, len: usize) -> Vec<u8> {
     let count = bytes.len().min(len);
     out[..count].copy_from_slice(&bytes[..count]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tone_set_after_reads_updates_the_stored_payload_once() {
+        let mut inner = Inner::new("NEXG SE");
+        let second = vec![0, 1, 3, 4, 5];
+        inner.tone_set_after_reads = Some((1, second.clone()));
+        inner.tone_set_reads = 0;
+
+        let (first, _) = response_for(&mut inner, 0x1031, &[]).unwrap();
+        let mut first = first;
+        assert_eq!(
+            take_frames(&mut first),
+            vec![(0x2031, DEFAULT_TONE_SET.to_vec())]
+        );
+
+        let (re_read, _) = response_for(&mut inner, 0x1031, &[]).unwrap();
+        let mut re_read = re_read;
+        assert_eq!(take_frames(&mut re_read), vec![(0x2031, second)]);
+        assert!(inner.tone_set_after_reads.is_none());
+
+        let written = vec![3, 2, 1, 0, 4];
+        let _ = response_for(&mut inner, 0x0031, &written).unwrap();
+        let (read_back, _) = response_for(&mut inner, 0x1031, &[]).unwrap();
+        let mut read_back = read_back;
+        assert_eq!(take_frames(&mut read_back), vec![(0x2031, written)]);
+    }
 }

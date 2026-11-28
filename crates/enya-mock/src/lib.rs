@@ -11,6 +11,7 @@ use enya_ble_api::{
 };
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,11 +36,18 @@ struct Inner {
     scripted_response: Option<Vec<u8>>,
     faults: VecDeque<NotificationFault>,
     reorder_pending: Option<Vec<u8>>,
+    connected: bool,
+    connect_count: usize,
+    disconnect_emits_disconnected: bool,
+    omitted_characteristics: Vec<uuid::Uuid>,
+    empty_discover_times: usize,
+    delay_connect: Option<Duration>,
 }
 
 pub struct MockTransport {
     inner: Arc<Mutex<Inner>>,
-    events: broadcast::Sender<BleEvent>,
+    events: Mutex<Option<broadcast::Sender<BleEvent>>>,
+    event_capacity: usize,
     notify_characteristic: CharacteristicId,
 }
 
@@ -51,7 +59,11 @@ impl Default for MockTransport {
 
 impl MockTransport {
     pub fn new() -> Self {
-        let (events, _) = broadcast::channel(64);
+        Self::with_event_capacity(64)
+    }
+
+    pub fn with_event_capacity(capacity: usize) -> Self {
+        let (events, _) = broadcast::channel(capacity);
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 writes: Vec::new(),
@@ -60,12 +72,64 @@ impl MockTransport {
                 scripted_response: None,
                 faults: VecDeque::new(),
                 reorder_pending: None,
+                connected: false,
+                connect_count: 0,
+                disconnect_emits_disconnected: false,
+                omitted_characteristics: Vec::new(),
+                empty_discover_times: 0,
+                delay_connect: None,
             })),
-            events,
+            events: Mutex::new(Some(events)),
+            event_capacity: capacity,
             notify_characteristic: CharacteristicId(
                 uuid::Uuid::parse_str("0000ab0d-0000-1000-8000-00805f9b34fb").unwrap(),
             ),
         }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.inner.lock().unwrap().connected
+    }
+
+    pub fn connect_count(&self) -> usize {
+        self.inner.lock().unwrap().connect_count
+    }
+
+    pub fn notify_characteristic(&self) -> CharacteristicId {
+        self.notify_characteristic
+    }
+
+    pub fn event_receiver_count(&self) -> usize {
+        self.events
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, broadcast::Sender::receiver_count)
+    }
+
+    pub fn close_events(&self) {
+        let sender = self.events.lock().unwrap().take();
+        drop(sender);
+    }
+
+    pub fn delay_connect(&self, delay: Duration) {
+        self.inner.lock().unwrap().delay_connect = Some(delay);
+    }
+
+    pub fn omit_characteristic(&self, uuid: &str) {
+        self.inner
+            .lock()
+            .unwrap()
+            .omitted_characteristics
+            .push(uuid::Uuid::parse_str(uuid).expect("valid uuid"));
+    }
+
+    pub fn empty_discover_times(&self, times: usize) {
+        self.inner.lock().unwrap().empty_discover_times = times;
+    }
+
+    pub fn disconnect_emits_disconnected(&self) {
+        self.inner.lock().unwrap().disconnect_emits_disconnected = true;
     }
 
     pub fn writes(&self) -> Vec<WriteRecord> {
@@ -84,8 +148,14 @@ impl MockTransport {
         self.inner.lock().unwrap().scripted_response = Some(bytes);
     }
 
+    fn sender(&self) -> Option<broadcast::Sender<BleEvent>> {
+        self.events.lock().unwrap().clone()
+    }
+
     pub fn push_scan(&self, event: ScanEvent) {
-        let _ = self.events.send(BleEvent::Scan(event));
+        if let Some(sender) = self.sender() {
+            let _ = sender.send(BleEvent::Scan(event));
+        }
     }
 
     pub fn drop_next_notification(&self) {
@@ -139,17 +209,21 @@ impl MockTransport {
     }
 
     pub fn emit_disconnected(&self) {
-        let _ = self.events.send(BleEvent::Disconnected {
-            device: DeviceId("mock".into()),
-        });
+        if let Some(sender) = self.sender() {
+            let _ = sender.send(BleEvent::Disconnected {
+                device: DeviceId("mock".into()),
+            });
+        }
     }
 
     fn emit(&self, bytes: Vec<u8>) {
-        let _ = self.events.send(BleEvent::Notification {
-            device: DeviceId("mock".into()),
-            characteristic: self.notify_characteristic,
-            bytes,
-        });
+        if let Some(sender) = self.sender() {
+            let _ = sender.send(BleEvent::Notification {
+                device: DeviceId("mock".into()),
+                characteristic: self.notify_characteristic,
+                bytes,
+            });
+        }
     }
 }
 
@@ -164,22 +238,67 @@ impl BleTransport for MockTransport {
     }
 
     async fn connect(&self, _id: &DeviceId) -> Result<(), BleError> {
+        let delay = {
+            let inner = self.inner.lock().unwrap();
+            if inner.connected {
+                return Err(BleError::Transport("already connected".into()));
+            }
+            inner.delay_connect
+        };
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        inner.connected = true;
+        inner.connect_count += 1;
         Ok(())
     }
 
-    async fn disconnect(&self, _id: &DeviceId) -> Result<(), BleError> {
+    async fn disconnect(&self, id: &DeviceId) -> Result<(), BleError> {
+        let emit = {
+            let mut inner = self.inner.lock().unwrap();
+            if !inner.connected {
+                return Err(BleError::NotConnected(id.clone()));
+            }
+            let emit = inner.disconnect_emits_disconnected;
+            inner.connected = false;
+            emit
+        };
+        if emit {
+            self.emit_disconnected();
+        }
         Ok(())
     }
 
     async fn discover(&self, _id: &DeviceId) -> Result<Vec<CharacteristicInfo>, BleError> {
-        Ok(vec![CharacteristicInfo {
-            id: self.notify_characteristic,
-            properties: CharacteristicProperties {
-                write: false,
-                write_without_response: false,
-                notify: true,
+        let omitted = {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.empty_discover_times > 0 {
+                inner.empty_discover_times -= 1;
+                return Ok(Vec::new());
+            }
+            inner.omitted_characteristics.clone()
+        };
+        let mut characteristics = vec![
+            CharacteristicInfo {
+                id: CharacteristicId(uuid::Uuid::parse_str(WRITE_UUID).unwrap()),
+                properties: CharacteristicProperties {
+                    write: true,
+                    write_without_response: false,
+                    notify: false,
+                },
             },
-        }])
+            CharacteristicInfo {
+                id: self.notify_characteristic,
+                properties: CharacteristicProperties {
+                    write: false,
+                    write_without_response: false,
+                    notify: true,
+                },
+            },
+        ];
+        characteristics.retain(|info| !omitted.contains(&info.id.0));
+        Ok(characteristics)
     }
 
     async fn subscribe(
@@ -215,13 +334,18 @@ impl BleTransport for MockTransport {
             return Err(BleError::WriteTimeout);
         }
         if let Some(response) = response {
-            self.emit(response);
+            self.push_notification(response);
         }
         Ok(outcome)
     }
 
     fn events(&self) -> broadcast::Receiver<BleEvent> {
-        self.events.subscribe()
+        let mut events = self.events.lock().unwrap();
+        if events.is_none() {
+            let (sender, _) = broadcast::channel(self.event_capacity);
+            *events = Some(sender);
+        }
+        events.as_ref().expect("channel just created").subscribe()
     }
 }
 
@@ -239,6 +363,64 @@ mod tests {
 
     fn nil_characteristic() -> CharacteristicId {
         CharacteristicId(uuid::Uuid::nil())
+    }
+
+    fn write_characteristic() -> CharacteristicId {
+        CharacteristicId(uuid::Uuid::parse_str("0000ab0c-0000-1000-8000-00805f9b34fb").unwrap())
+    }
+
+    #[tokio::test]
+    async fn second_connect_without_disconnect_fails() {
+        let transport = MockTransport::new();
+        transport.connect(&mock_id()).await.unwrap();
+        let error = transport.connect(&mock_id()).await.unwrap_err();
+        assert!(matches!(error, BleError::Transport(_)));
+        assert!(transport.is_connected());
+        transport.disconnect(&mock_id()).await.unwrap();
+        assert!(!transport.is_connected());
+        transport.connect(&mock_id()).await.unwrap();
+        assert_eq!(transport.connect_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn discover_returns_write_and_notify() {
+        let transport = MockTransport::new();
+        let discovered = transport.discover(&mock_id()).await.unwrap();
+        assert_eq!(discovered.len(), 2);
+        assert!(
+            discovered
+                .iter()
+                .any(|info| info.id == write_characteristic()
+                    && info.properties.write
+                    && !info.properties.notify)
+        );
+        assert!(
+            discovered
+                .iter()
+                .any(|info| info.id == transport.notify_characteristic() && info.properties.notify)
+        );
+    }
+
+    #[tokio::test]
+    async fn scripted_response_goes_through_notification_faults() {
+        let transport = MockTransport::new();
+        let mut events = transport.events();
+        transport.drop_next_notification();
+        transport.respond_to_next_write(vec![0xAA, 0x55]);
+        transport
+            .write_chunk(
+                &mock_id(),
+                nil_characteristic(),
+                &[0x01],
+                WriteMode::WithResponse,
+            )
+            .await
+            .unwrap();
+        assert!(
+            timeout(Duration::from_millis(20), events.recv())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
