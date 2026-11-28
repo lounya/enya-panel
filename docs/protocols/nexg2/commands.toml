@@ -1022,8 +1022,8 @@ request = [
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -1073,6 +1073,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "0000001f002c003f0058007d00b400fa016301f402c603e8057807d00af00fa015e01f402c243e8055f0000d000c000c000b000b000b000a000d000d000e000d000c000c000a000d000b000a0009000b000b"
+response = "0000001f002c003f0058007d00b400fa016301f402c603e8057807d00af00fa015e01f402c243e8055f0000d000c000c000b000b000b000a000d000d000e000d000c000c000a000d000b000a0009000b000b"
 
 [[commands]]
 id = "set_voice_reverb"

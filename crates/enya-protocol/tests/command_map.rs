@@ -1400,11 +1400,7 @@ fn set_dist_matches_its_proof_fixture() {
 #[test]
 fn other_stage3_writes_wait_for_their_proofs() {
     let map = map();
-    for id in [
-        CommandId::SetCloneEq,
-        CommandId::SetTools,
-        CommandId::SetWirelessPair,
-    ] {
+    for id in [CommandId::SetTools, CommandId::SetWirelessPair] {
         let spec = map
             .spec(id)
             .unwrap_or_else(|| panic!("missing spec for {id:?}"));
