@@ -203,13 +203,14 @@ tx: aa5500090028010100500d0e0061
 rx: aa55000a2028010100500c0e000041
 ```
 
-The NEXG SE has no drum machine and no onboard looper. The official model
-comparison lists `Drum Machine = N` and `Onboard Looper = N` for the SE and
-`Y` for the NEXG 2/2N, and the official SE manual has no drum or looper
-section. The tools block is a shared-firmware read stub; the writes are
-ignored by design. `set_tools` stays `verified = false` and
-`effect_verified = false`, the Tools screen is hidden for the SE, and the CLI
-keeps `enya tools` for diagnostics.
+The NEXG SE has no drum machine and no onboard looper. The published NEXG SE
+feature table lists `Drum Machine = N` and `Onboard Looper = N`, while the
+NEXG 2/2N table lists `Y`, and the SE manual has no drum or looper section.
+The SE firmware package still ships `NexgSE_Drum_data.bin`; the shared image
+may carry the sample bank even though the model exposes no drum controls. The
+tools block is a shared-firmware read stub; the writes are ignored by design.
+`set_tools` stays `verified = false` and `effect_verified = false`, the Tools
+screen is hidden for the SE, and the CLI keeps `enya tools` for diagnostics.
 
 ## Tooling note
 
