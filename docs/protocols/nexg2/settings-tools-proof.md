@@ -223,3 +223,35 @@ exchanges were unaffected.
 `set_global_settings`, `set_lamp`, `set_voice_reverb`, `set_voice_eq` and
 `set_bt_eq` are `verified = true` and `effect_verified = true`. `set_tools`
 remains unverified and is not supported by the NEXG SE hardware.
+
+## Stage 3 tails: auto power off and master volume
+
+Date: 2026-11-28. Model: Enya NEXG SE, firmware `V0.0.5`. Baseline and every
+read-back below is the full `enya get settings.global --json` payload.
+
+Baseline:
+
+```json
+{"master_volume":9,"screen_light":60,"auto_close_time":30,"language":0,"tuner_sound":1,"battery":3}
+```
+
+| Step | Written | Command result | Full read-back (master / screen / auto / lang / tuner / battery) |
+|---|---|---|---|
+| baseline | - | - | 9 / 60 / 30 / 0 / 1 / 3 |
+| auto-close off | 0 | `value: 0` | 9 / 60 / 0 / 0 / 1 / 3 |
+| auto-close restore | 30 | `value: 30` | 9 / 60 / 30 / 0 / 1 / 3 |
+| auto-close 120 | 120 | `value: 120` | 9 / 60 / 120 / 0 / 1 / 3 |
+| auto-close restore | 30 | `value: 30` | 9 / 60 / 30 / 0 / 1 / 3 |
+| master 0 | 0 | `value: 0` | 0 / 60 / 30 / 0 / 1 / 3 |
+| master 100 | 100 | `EffectNotApplied`: expected 100, actual 16 | 16 / 60 / 30 / 0 / 1 / 3 |
+| master 16 | 16 | `value: 16` | 16 / 60 / 30 / 0 / 1 / 3 |
+| master 17 | 17 | `EffectNotApplied`: expected 17, actual 16 | 16 / 60 / 30 / 0 / 1 / 3 |
+| master restore | 9 | `value: 9` | 9 / 60 / 30 / 0 / 1 / 3 |
+
+The accepted master volume maximum is `16`, not `100`. `100` and `17` both
+clamp to `16`. The manifest max is lowered to `16`, and
+`settings.master_volume` changes from `percent` to `integer` so the readout
+does not claim a percentage of an assumed `0..100` scale.
+
+Auto power off accepts `0`, `30`, `60` and `120`; no value was rejected or
+clamped. The other fields and battery stayed unchanged after every write.

@@ -331,7 +331,7 @@ visible_when = "always"
 
 [capability_sets.nexg2_stage2.capabilities.kind]
 kind = "readout"
-format = "percent"
+format = "integer"
 
 [capability_sets.nexg2_stage2.capabilities.binding]
 kind = "readout"
@@ -421,7 +421,7 @@ visible_when = "always"
 [capability_sets.nexg2_stage2.capabilities.kind]
 kind = "slider"
 min = 0
-max = 100
+max = 16
 step = 1
 
 [capability_sets.nexg2_stage2.capabilities.binding]
