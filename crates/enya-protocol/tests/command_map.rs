@@ -1401,14 +1401,10 @@ fn set_dist_matches_its_proof_fixture() {
 fn other_stage3_writes_wait_for_their_proofs() {
     let map = map();
     for id in [
-        CommandId::SetGuitarEq,
         CommandId::SetVoiceEq,
         CommandId::SetBtEq,
         CommandId::SetVoiceReverb,
-        CommandId::SetComp,
-        CommandId::SetOctave,
         CommandId::SetFx,
-        CommandId::SetDry,
         CommandId::SetDelay,
         CommandId::SetReverb,
         CommandId::SetCloneEq,

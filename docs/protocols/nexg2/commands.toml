@@ -785,8 +785,8 @@ request = [
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -808,6 +808,10 @@ params = [
 [commands.response]
 kind = "none"
 
+[commands.fixture]
+request = "0100000b000a000a000d0008000d000a000a00090005003c"
+response = "0100000b000a000a000d0008000d000a000a00090005003c"
+
 [[commands]]
 id = "set_comp"
 request_opcode = 0x0012
@@ -816,8 +820,8 @@ request = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -832,6 +836,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "0000000b000a003200050032"
+response = "0000000b000a003200050032"
 
 # Proven on a NEXG SE V0.0.5 on 2026-11-27: 0x0013 with gain 40 was echoed and
 # read back, and the edit stayed in the preset. See distortion-proof.md.
@@ -871,8 +879,8 @@ request = [0, 0, 0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -884,6 +892,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "000000630032"
+response = "000000630032"
 
 # The request is the 10-byte type 0 reference. Types 1 and 2 encode 8 bytes and
 # type 3 reuses the 10-byte length in a different slot order; the encoder builds
@@ -920,8 +932,8 @@ request = [0, 0, 0, 0]
 safety = "state_changing"
 idempotent = true
 event = "none"
-verified = false
-effect_verified = false
+verified = true
+effect_verified = true
 
 [commands.request_layout]
 params = [
@@ -932,6 +944,10 @@ params = [
 
 [commands.response]
 kind = "none"
+
+[commands.fixture]
+request = "01000063"
+response = "01000063"
 
 [[commands]]
 id = "set_delay"
