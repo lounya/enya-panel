@@ -5,7 +5,8 @@
 # Write specs 0x0031/0x0032 were verified on hardware by read-back; see
 # write-proof.md. The stage 3 write specs below are test data: they keep
 # verified = false so no fixture is required, except set_dist which has the
-# hardware proof.
+# hardware proof. effect_verified = true on those specs is test wiring for the
+# read-modify-write path, not a hardware claim.
 
 [[commands]]
 id = "get_version"
