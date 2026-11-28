@@ -99,6 +99,26 @@ describe("panel store write routing", () => {
     expect(state).not.toHaveBeenCalled();
   });
 
+  it("refreshes only the clone snapshot after a clone EQ write", async () => {
+    const store = new PanelStore();
+    const tone = vi.spyOn(store, "refreshTone").mockResolvedValue(undefined);
+    const clone = vi.spyOn(store, "refreshCloneEq").mockResolvedValue(undefined);
+    const tools = vi.spyOn(store, "refreshTools").mockResolvedValue(undefined);
+    const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
+
+    const sent = await store.setCapability(
+      "tone.eq.clone.gain0",
+      { type: "integer", data: 13 },
+      false,
+    );
+
+    expect(sent).toBe(true);
+    expect(clone).toHaveBeenCalledTimes(1);
+    expect(tone).not.toHaveBeenCalled();
+    expect(tools).not.toHaveBeenCalled();
+    expect(state).not.toHaveBeenCalled();
+  });
+
   it("refreshes only the tools snapshot after a tools write", async () => {
     const store = new PanelStore();
     const tone = vi.spyOn(store, "refreshTone").mockResolvedValue(undefined);

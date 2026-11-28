@@ -240,7 +240,9 @@ export class PanelStore {
       this.fail(response);
       return false;
     }
-    if (id.startsWith("tone.")) {
+    if (id.startsWith("tone.eq.clone")) {
+      await this.refreshCloneEq();
+    } else if (id.startsWith("tone.")) {
       await this.refreshTone();
     } else if (id.startsWith("tools.")) {
       await this.refreshTools();

@@ -6,11 +6,7 @@
   import { getPath } from "../lib/state_paths";
   import type { PanelStore } from "../lib/store.svelte";
 
-  let {
-    view,
-    store,
-    displayOffset = 0,
-  }: { view: CapabilityView; store: PanelStore; displayOffset?: number } = $props();
+  let { view, store }: { view: CapabilityView; store: PanelStore } = $props();
 
   let draft = $state<number | null>(null);
 
@@ -28,7 +24,7 @@
   }
 
   function shown(value: number | null, unit?: string): string {
-    return formatControlValue(value === null ? null : value + displayOffset, unit);
+    return formatControlValue(value, unit);
   }
 
   function preview(event: Event): void {
