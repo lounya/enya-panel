@@ -947,7 +947,6 @@ async fn needs_resync_is_emitted_once_per_dirty_transition() {
     let map = test_map();
     let (link, mut events) = spawn_link(transport.clone(), map, config());
     transport.emit_disconnected();
-    transport.emit_disconnected();
     assert!(matches!(
         events.recv().await.unwrap(),
         LinkEvent::Disconnected
@@ -956,6 +955,10 @@ async fn needs_resync_is_emitted_once_per_dirty_transition() {
         events.recv().await.unwrap(),
         LinkEvent::NeedsResync
     ));
+    // on_ble_event drains the transport queue after Disconnected, so the
+    // second event must arrive after the first drain has finished.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    transport.emit_disconnected();
     assert!(matches!(
         events.recv().await.unwrap(),
         LinkEvent::Disconnected

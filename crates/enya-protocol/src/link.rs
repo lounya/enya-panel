@@ -670,9 +670,7 @@ impl LinkTask {
                 self.fail_pending(LinkError::Disconnected);
                 let _ = self.events_tx.send(LinkEvent::Disconnected);
                 self.mark_dirty();
-                // No drain here: a buffered Disconnected still has to reach
-                // the consumer, and reconnect drains the buffer before it
-                // reconnects anyway.
+                self.drain_transport_events();
             }
             BleEvent::Scan(_) => {}
         }
