@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import LibraryPanel from "../components/LibraryPanel.svelte";
   import type { PresetGridSpec } from "../lib/api/PresetGridSpec";
   import { actionAvailability } from "../lib/availability";
   import { labelFor } from "../lib/i18n";
@@ -15,6 +16,7 @@
   let renaming = $state(false);
   let renameTarget = $state<number | null>(null);
   let draftName = $state("");
+  let pulling = $state(false);
 
   const grid = $derived(store.capabilities.find((view) => view.capability.id === "preset.grid"));
 
@@ -40,6 +42,12 @@
   );
 
   const selected = $derived(selectedForBank());
+
+  const pullTarget = $derived(picked ?? selected);
+  const target = $derived(
+    pullTarget === null || !grid ? null : { bank, preset: pullTarget },
+  );
+  const pullName = $derived(pullTarget === null ? "" : nameFor(pullTarget));
 
   onMount(() => {
     void store.refreshState();
@@ -83,14 +91,24 @@
     await store.selectPreset(bank, picked);
   }
 
+  async function pullPreset(): Promise<void> {
+    if (pullTarget === null || !selectAvailability?.available) {
+      return;
+    }
+    const pulled = await store.pullPreset(bank, pullTarget);
+    if (pulled) {
+      pulling = false;
+    }
+  }
+
   function openRename(): void {
-    const target = picked ?? selected;
-    if (target === null || !renameAvailability?.available) {
+    const chosen = picked ?? selected;
+    if (chosen === null || !renameAvailability?.available) {
       return;
     }
     store.clearError();
-    renameTarget = target;
-    draftName = nameFor(target);
+    renameTarget = chosen;
+    draftName = nameFor(chosen);
     renaming = true;
   }
 
@@ -162,6 +180,12 @@
       >
         {m.preset_rename()}
       </button>
+      <button
+        onclick={() => (pulling = true)}
+        disabled={pullTarget === null || !selectAvailability?.available || !store.connected || !store.hardwareVerified || store.busy}
+      >
+        {m.library_pull()}
+      </button>
     </div>
 
     {#if selectAvailability && !selectAvailability.available && selectAvailability.reason}
@@ -172,6 +196,8 @@
     {/if}
   {/if}
 </section>
+
+<LibraryPanel store={store} target={target} />
 
 {#if renaming && renameTarget !== null}
   <div class="backdrop" role="presentation">
@@ -192,6 +218,36 @@
         <button onclick={closeRename}>{m.preset_cancel()}</button>
         <button class="primary" disabled={!validPresetName(draftName) || store.busy} onclick={saveRename}>
           {m.preset_save()}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if pulling && pullTarget !== null}
+  <div class="backdrop" role="presentation">
+    <div class="modal" role="dialog" aria-modal="true" aria-label={m.library_pull()}>
+      <h3>{m.library_pull()}</h3>
+      <p class="muted">
+        {pullTarget === selected
+          ? m.library_pull_confirm_active({
+              name: pullName,
+              bank: String(bank),
+              preset: String(pullTarget),
+            })
+          : m.library_pull_confirm({
+              name: pullName,
+              bank: String(bank),
+              preset: String(pullTarget),
+            })}
+      </p>
+      {#if store.errorText}
+        <p class="reason">{store.errorText}</p>
+      {/if}
+      <div class="actions">
+        <button onclick={() => (pulling = false)}>{m.library_cancel()}</button>
+        <button class="primary" disabled={store.busy} onclick={pullPreset}>
+          {m.library_pull()}
         </button>
       </div>
     </div>
