@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 
 const MAX_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 const BUSY_RETRIES: u8 = 2;
@@ -679,97 +680,150 @@ impl Service {
     pub async fn preset_select(&self, bank: u8, preset: u8) -> Result<ToneSetState, ServiceError> {
         validate_preset_index(bank, preset)?;
         let mut slot = self.session.lock().await;
-        let result: Result<ToneSetState, ServiceError> = async {
-            let SessionSlot { session, state, .. } = &mut *slot;
-            let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
-            if !session.profile.hardware_verified {
-                return Err(ServiceError::Unavailable("hardware_verified".into()));
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match self.preset_select_once(&mut slot, bank, preset).await {
+                Ok(actual) => return Ok(actual),
+                Err(error) => match fresh_state_retry(&error) {
+                    Some(delay) if attempt == 1 => tokio::time::sleep(delay).await,
+                    _ => return Err(self.normalize_session_error(&mut slot, error).await),
+                },
             }
-            let spec = self
-                .command_map
-                .spec(CommandId::SetToneSet)
-                .ok_or_else(|| ServiceError::Unavailable("preset.grid.select".into()))?;
-            preset_select_available(spec.tone_mode, spec.effect_verified)?;
-            if self.command_map.spec(CommandId::GetActiveState).is_none() {
-                return Err(ServiceError::Unavailable("active_state".into()));
-            }
-            let mode = spec.tone_mode;
-            let needs_mode = matches!(mode, ToneMode::Single { .. } | ToneMode::PerBank { .. });
-            if needs_mode && self.command_map.spec(CommandId::SetToneMode).is_none() {
-                return Err(ServiceError::Unavailable("tone_mode".into()));
-            }
+        }
+    }
 
-            Self::require_active_guitar(state, &session.executor).await?;
-            let current = Self::read_tone_set(&session.executor).await?;
-            let mut expected = current;
-            expected.bank = bank;
-            expected.presets[usize::from(bank)] = preset;
+    async fn preset_select_once(
+        &self,
+        slot: &mut SessionSlot,
+        bank: u8,
+        preset: u8,
+    ) -> Result<ToneSetState, ServiceError> {
+        self.prepare_session(slot).await?;
+        let (executor, hardware_verified) = {
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+            (session.executor.clone(), session.profile.hardware_verified)
+        };
+        if !hardware_verified {
+            return Err(ServiceError::Unavailable("hardware_verified".into()));
+        }
+        let spec = self
+            .command_map
+            .spec(CommandId::SetToneSet)
+            .ok_or_else(|| ServiceError::Unavailable("preset.grid.select".into()))?;
+        preset_select_available(spec.tone_mode, spec.effect_verified)?;
+        if self.command_map.spec(CommandId::GetActiveState).is_none() {
+            return Err(ServiceError::Unavailable("active_state".into()));
+        }
+        let mode = spec.tone_mode;
+        let needs_mode = matches!(mode, ToneMode::Single { .. } | ToneMode::PerBank { .. });
+        if needs_mode && self.command_map.spec(CommandId::SetToneMode).is_none() {
+            return Err(ServiceError::Unavailable("tone_mode".into()));
+        }
 
-            if needs_mode {
-                Self::require_active_guitar(state, &session.executor).await?;
-                let mode_value = match mode {
-                    ToneMode::Single { mode } => mode,
-                    ToneMode::PerBank { modes } => modes[usize::from(bank)],
-                    _ => unreachable!("needs_mode only covers single and per-bank"),
-                };
-                let plan = CommandPlan {
-                    steps: vec![PlanStep {
-                        command: Command {
-                            id: CommandId::SetToneMode,
-                            params: CommandParams::ToneMode { mode: mode_value },
-                        },
-                        timeout: None,
-                        requires_fresh_state: false,
-                    }],
-                    allow_destructive: false,
-                };
-                Self::execute_write(&session.executor, &plan).await?;
-                if spec.mode_settle_ms > 0 {
-                    tokio::time::sleep(Duration::from_millis(spec.mode_settle_ms)).await;
-                }
-            }
-
-            Self::require_active_guitar(state, &session.executor).await?;
+        Self::require_active_guitar(&mut slot.state, &executor).await?;
+        if needs_mode {
+            Self::require_active_guitar(&mut slot.state, &executor).await?;
+            let mode_value = match mode {
+                ToneMode::Single { mode } => mode,
+                ToneMode::PerBank { modes } => modes[usize::from(bank)],
+                _ => unreachable!("needs_mode only covers single and per-bank"),
+            };
             let plan = CommandPlan {
                 steps: vec![PlanStep {
                     command: Command {
-                        id: CommandId::SetToneSet,
-                        params: CommandParams::ToneSet {
-                            bank: expected.bank,
-                            presets: expected.presets,
-                        },
+                        id: CommandId::SetToneMode,
+                        params: CommandParams::ToneMode { mode: mode_value },
                     },
                     timeout: None,
                     requires_fresh_state: false,
                 }],
                 allow_destructive: false,
             };
-            if let Err(error) = Self::execute_write(&session.executor, &plan).await {
-                state.tone_set = None;
+            if let Err(error) = Self::execute_write(&executor, &plan).await {
+                clear_preset_chain(&mut slot.state);
                 return Err(error);
             }
-            let actual = match Self::read_tone_set(&session.executor).await {
-                Ok(actual) => actual,
-                Err(error) => {
-                    state.tone_set = None;
-                    return Err(error);
-                }
-            };
-            state.tone_set = Some(actual.clone());
-            if actual != expected {
-                return Err(ServiceError::EffectNotApplied {
-                    details: ApiErrorDetails::ToneSet { expected, actual },
-                });
+            if spec.mode_settle_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(spec.mode_settle_ms)).await;
             }
-            // The tone chain follows the selected preset; tools and lamp are global.
-            state.tone = None;
-            state.clone_eq = None;
-            Ok(actual)
         }
-        .await;
-        match result {
-            Ok(actual) => Ok(actual),
-            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
+
+        // The tone set is read after the mode write: a reconnect during the
+        // write invalidates any earlier read.
+        let expected = match self.refresh_expected(slot, &executor, bank, preset).await {
+            Ok(expected) => expected,
+            Err(error) => {
+                clear_preset_chain(&mut slot.state);
+                return Err(error);
+            }
+        };
+
+        if let Err(error) = Self::require_active_guitar(&mut slot.state, &executor).await {
+            clear_preset_chain(&mut slot.state);
+            return Err(error);
+        }
+
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetToneSet,
+                    params: CommandParams::ToneSet {
+                        bank: expected.bank,
+                        presets: expected.presets,
+                    },
+                },
+                timeout: None,
+                requires_fresh_state: true,
+            }],
+            allow_destructive: false,
+        };
+        if let Err(error) = Self::execute_write(&executor, &plan).await {
+            clear_preset_chain(&mut slot.state);
+            return Err(error);
+        }
+        let actual = match Self::read_tone_set(&executor).await {
+            Ok(actual) => actual,
+            Err(error) => {
+                clear_preset_chain(&mut slot.state);
+                return Err(error);
+            }
+        };
+        if actual != expected {
+            clear_preset_chain(&mut slot.state);
+            return Err(ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneSet { expected, actual },
+            });
+        }
+        // The tone chain follows the selected preset; tools and lamp are global.
+        slot.state.tone_set = Some(actual.clone());
+        slot.state.tone = None;
+        slot.state.clone_eq = None;
+        Ok(actual)
+    }
+
+    async fn refresh_expected(
+        &self,
+        slot: &mut SessionSlot,
+        executor: &Executor,
+        bank: u8,
+        preset: u8,
+    ) -> Result<ToneSetState, ServiceError> {
+        let mut expected = Self::read_tone_set(executor).await?;
+        expected.bank = bank;
+        expected.presets[usize::from(bank)] = preset;
+        match self.drain_link_events(slot).await? {
+            Drain::Clean => Ok(expected),
+            Drain::Trigger => {
+                Self::require_active_guitar(&mut slot.state, executor).await?;
+                let mut expected = Self::read_tone_set(executor).await?;
+                expected.bank = bank;
+                expected.presets[usize::from(bank)] = preset;
+                match self.drain_link_events(slot).await? {
+                    Drain::Clean => Ok(expected),
+                    Drain::Trigger => Err(ServiceError::Unavailable("resync".into())),
+                }
+            }
         }
     }
 
@@ -989,10 +1043,31 @@ impl Service {
         allow_destructive: bool,
     ) -> Result<CapabilityValue, ServiceError> {
         let mut slot = self.session.lock().await;
-        if let Err(error) = self.prepare_session(&mut slot).await {
-            return Err(self.normalize_session_error(&mut slot, error).await);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match self
+                .set_capability_once(&mut slot, id, &value, allow_destructive)
+                .await
+            {
+                Ok(actual) => return Ok(actual),
+                Err(error) => match fresh_state_retry(&error) {
+                    Some(delay) if attempt == 1 => tokio::time::sleep(delay).await,
+                    _ => return Err(self.normalize_session_error(&mut slot, error).await),
+                },
+            }
         }
-        let result: Result<CapabilityValue, ServiceError> = async {
+    }
+
+    async fn set_capability_once(
+        &self,
+        slot: &mut SessionSlot,
+        id: &CapabilityId,
+        value: &CapabilityValue,
+        allow_destructive: bool,
+    ) -> Result<CapabilityValue, ServiceError> {
+        self.prepare_session(slot).await?;
+        let (command, actual) = {
             let SessionSlot { session, state, .. } = &mut *slot;
             let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
             if !session.profile.hardware_verified {
@@ -1031,8 +1106,9 @@ impl Service {
             {
                 return Err(ServiceError::ConfirmationRequired);
             }
-            validate_value(&capability.kind, &value)?;
-            match command {
+            validate_value(&capability.kind, value)?;
+            let value = value.clone();
+            let setter = match command {
                 CommandId::SetSoundConsole => {
                     Self::set_mixer(
                         state,
@@ -1128,13 +1204,21 @@ impl Service {
                 _ => Err(ServiceError::Unavailable(format!(
                     "unsupported set command: {command:?}"
                 ))),
+            };
+            let actual = setter?;
+            (command, actual)
+        };
+        if command == CommandId::SetSoundConsole {
+            match self.drain_link_events(slot).await? {
+                Drain::Clean => {}
+                Drain::Trigger => {
+                    // A reconnect during the read-back means the stored switch is stale.
+                    slot.state.mixer = None;
+                    return Err(ServiceError::Unavailable("resync".into()));
+                }
             }
         }
-        .await;
-        match result {
-            Ok(value) => Ok(value),
-            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
-        }
+        Ok(actual)
     }
 
     async fn set_mixer(
@@ -1170,7 +1254,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
-                requires_fresh_state: false,
+                requires_fresh_state: true,
             }],
             allow_destructive,
         };
@@ -1202,8 +1286,8 @@ impl Service {
         // The channel write cannot change the switch; keep the mode value.
         second.switch = current.switch;
         let actual = mixer_field(&second, param)?;
-        state.mixer = Some(second);
         if actual != value {
+            state.mixer = None;
             return Err(ServiceError::EffectNotApplied {
                 details: ApiErrorDetails::Capability {
                     expected: value,
@@ -1211,6 +1295,7 @@ impl Service {
                 },
             });
         }
+        state.mixer = Some(second);
         Ok(actual)
     }
 
@@ -1226,9 +1311,13 @@ impl Service {
                 "switch needs a boolean".into(),
             ));
         };
-        let current = Self::read_console_mode(executor)
-            .await
-            .map_err(read_back_error)?;
+        let current = match Self::read_console_mode(executor).await {
+            Ok(current) => current,
+            Err(error) => {
+                state.mixer = None;
+                return Err(read_back_error(error));
+            }
+        };
         let plan = CommandPlan {
             steps: vec![PlanStep {
                 command: Command {
@@ -1240,24 +1329,38 @@ impl Service {
                     },
                 },
                 timeout: None,
-                requires_fresh_state: false,
+                requires_fresh_state: true,
             }],
             allow_destructive,
         };
-        Self::execute_write(executor, &plan).await?;
+        if let Err(error) = Self::execute_write(executor, &plan).await {
+            state.mixer = None;
+            return Err(error);
+        }
         if spec.response_opcode == 0 {
             tokio::time::sleep(MIXER_WRITE_SETTLE).await;
         }
-        let first = Self::read_console_mode(executor).await?;
-        let second = Self::read_console_mode(executor).await?;
+        let first = match Self::read_console_mode(executor).await {
+            Ok(mode) => mode,
+            Err(error) => {
+                state.mixer = None;
+                return Err(read_back_error(error));
+            }
+        };
+        let second = match Self::read_console_mode(executor).await {
+            Ok(mode) => mode,
+            Err(error) => {
+                state.mixer = None;
+                return Err(read_back_error(error));
+            }
+        };
         if first != second {
+            state.mixer = None;
             return Err(ServiceError::Unavailable("ambiguous_read_back".into()));
         }
         let actual = first.switch != 0;
-        let mixer = state.mixer.get_or_insert_default();
-        mixer.switch = first.switch;
-        mixer.kind = first.kind;
         if actual != on {
+            state.mixer = None;
             return Err(ServiceError::EffectNotApplied {
                 details: ApiErrorDetails::Capability {
                     expected: value,
@@ -1265,6 +1368,9 @@ impl Service {
                 },
             });
         }
+        let mixer = state.mixer.get_or_insert_default();
+        mixer.switch = first.switch;
+        mixer.kind = first.kind;
         Ok(CapabilityValue::Boolean(actual))
     }
 
@@ -1411,7 +1517,7 @@ impl Service {
             steps: vec![PlanStep {
                 command,
                 timeout: None,
-                requires_fresh_state: false,
+                requires_fresh_state: true,
             }],
             allow_destructive,
         };
@@ -1835,7 +1941,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
-                requires_fresh_state: false,
+                requires_fresh_state: true,
             }],
             allow_destructive,
         };
@@ -1902,7 +2008,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
-                requires_fresh_state: false,
+                requires_fresh_state: true,
             }],
             allow_destructive,
         };
@@ -1968,7 +2074,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
-                requires_fresh_state: false,
+                requires_fresh_state: true,
             }],
             allow_destructive,
         };
@@ -2035,7 +2141,7 @@ impl Service {
                     params,
                 },
                 timeout: None,
-                requires_fresh_state: false,
+                requires_fresh_state: true,
             }],
             allow_destructive,
         };
@@ -2365,11 +2471,12 @@ impl Service {
         executor: &Executor,
         plan: &CommandPlan,
     ) -> Result<PlanOutcome, ServiceError> {
+        let fresh_state = plan.steps.iter().any(|step| step.requires_fresh_state);
         let mut retries = 0;
         loop {
             match executor.execute(plan).await {
                 // Busy means LinkTask rejected the step before writing; a sent frame is never replayed
-                Err(PlanError::Link(LinkError::Busy)) if retries < BUSY_RETRIES => {
+                Err(PlanError::Link(LinkError::Busy)) if !fresh_state && retries < BUSY_RETRIES => {
                     retries += 1;
                     tokio::time::sleep(BUSY_RETRY_DELAY).await;
                 }
@@ -2377,6 +2484,29 @@ impl Service {
             }
         }
     }
+}
+
+fn fresh_state_retry(error: &ServiceError) -> Option<Duration> {
+    let link_error = match error {
+        ServiceError::Link(error) => error,
+        ServiceError::Plan(PlanError::Link(error)) => error,
+        _ => return None,
+    };
+    match link_error {
+        LinkError::Busy => Some(BUSY_RETRY_DELAY),
+        LinkError::Quarantined { until } => Some(until.saturating_duration_since(Instant::now())),
+        LinkError::NeedsReconnect
+        | LinkError::Disconnected
+        | LinkError::Gap
+        | LinkError::PartialWrite => Some(Duration::ZERO),
+        _ => None,
+    }
+}
+
+fn clear_preset_chain(state: &mut DeviceState) {
+    state.tone = None;
+    state.clone_eq = None;
+    state.tone_set = None;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3359,6 +3489,8 @@ mod tests {
     use enya_core::{CapabilityKind, MixerChannels, SoundConsoleState};
     use enya_mock::CannedTransport;
     use enya_protocol::command_map::{SwitchPolicy, ToneMode};
+    use enya_protocol::frame::Frame;
+    use enya_protocol::plan::ResponseMatcher;
     use std::sync::Arc;
 
     #[test]
@@ -3498,5 +3630,100 @@ mod tests {
                 ServiceError::Link(_) | ServiceError::Plan(_)
             ));
         }
+    }
+
+    #[test]
+    fn fresh_state_retry_matches_only_the_six_retryable_errors() {
+        for error in [
+            LinkError::NeedsReconnect,
+            LinkError::Disconnected,
+            LinkError::Gap,
+            LinkError::PartialWrite,
+            LinkError::Busy,
+            LinkError::Quarantined {
+                until: Instant::now(),
+            },
+        ] {
+            assert!(
+                fresh_state_retry(&ServiceError::Link(error)).is_some(),
+                "retryable error was rejected"
+            );
+        }
+        assert!(
+            fresh_state_retry(&ServiceError::Plan(PlanError::Link(
+                LinkError::NeedsReconnect
+            )))
+            .is_some(),
+            "the Plan wrapper was rejected"
+        );
+        for error in [
+            LinkError::ResponseTimeout,
+            LinkError::Transport(BleError::Transport("x".into())),
+            LinkError::Transport(BleError::DeviceNotFound(DeviceId("x".into()))),
+            LinkError::Shutdown,
+        ] {
+            assert!(
+                fresh_state_retry(&ServiceError::Link(error)).is_none(),
+                "non-retryable error was accepted"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn execute_write_does_not_retry_busy_for_a_fresh_state_plan() {
+        let transport = Arc::new(CannedTransport::nexg_se_identity());
+        let service = Service::new(transport.clone(), ServiceConfig::embedded()).unwrap();
+        service.connect(DeviceSelector::Auto).await.unwrap();
+        let (link, executor) = {
+            let slot = service.session.lock().await;
+            let session = slot.session.as_ref().unwrap();
+            (session.link.clone(), session.executor.clone())
+        };
+        let pending = tokio::spawn({
+            let link = link.clone();
+            async move {
+                link.write(
+                    Frame {
+                        opcode: 0x1004,
+                        payload: vec![],
+                    },
+                    ResponseMatcher::Opcode(0x2004),
+                    Duration::from_secs(60),
+                )
+                .await
+            }
+        });
+        let before = transport.writes().len();
+        for _ in 0..200 {
+            if transport.writes()[before..]
+                .iter()
+                .any(|write| write.bytes.get(4..6) == Some(&[0x10, 0x04]))
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: CommandId::SetLamp,
+                    params: CommandParams::Lamp {
+                        mode: 0,
+                        red: 254,
+                        green: 0,
+                        blue: 0,
+                    },
+                },
+                timeout: None,
+                requires_fresh_state: true,
+            }],
+            allow_destructive: false,
+        };
+        let error = Service::execute_write(&executor, &plan).await.unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::Plan(PlanError::Link(LinkError::Busy))
+        ));
+        pending.abort();
     }
 }

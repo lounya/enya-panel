@@ -23,6 +23,7 @@ impl Default for ExecutorConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct Executor {
     link: LinkHandle,
     map: Arc<dyn CommandMap>,

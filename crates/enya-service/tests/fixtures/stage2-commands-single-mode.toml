@@ -241,6 +241,27 @@ fields = [
 request = ""
 response = "0200"
 
+[[commands]]
+id = "get_clone_eq"
+request_opcode = 0x101A
+response_opcode = 0x201A
+request = []
+safety = "safe"
+idempotent = true
+event = "clone_eq"
+verified = true
+effect_verified = false
+
+[commands.request_layout]
+params = []
+
+[commands.response]
+kind = "none"
+
+[commands.fixture]
+request = ""
+response = "0000001f002c003f0058007d00b400fa016301f402c603e8057807d00af00fa015e01f402c243e8055f0000c000c000c000b000b000b000a000d000d000e000d000c000c000a000d000b000a0009000b000b"
+
 # Mixer write from NEXG2SoundConsoleLandView.g(): 18 bytes, switch, type,
 # gt_in, then seven u16 BE channel levels. The mock answers with a full 18-byte
 # 0x2020 ack so the write path never races a late echo.

@@ -1301,6 +1301,10 @@ async fn set_capability_read_back_mismatch_is_effect_not_applied() {
         }
         other => panic!("unexpected error: {other:?}"),
     }
+    assert!(
+        service.test_snapshot().await.state.mixer.is_none(),
+        "a read-back mismatch must clear the mixer"
+    );
 }
 
 #[tokio::test]
@@ -2836,4 +2840,418 @@ async fn set_lamp_with_device_not_found_on_pre_read_cleans_up() {
         .unwrap_err();
     assert!(matches!(error, ServiceError::NotConnected));
     service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropped_response_invalidates_every_write_branch() {
+    enum Block {
+        Tone,
+        Global,
+        Lamp,
+        Tools,
+        CloneEq,
+        Mixer,
+    }
+    let cases = [
+        (
+            "tone.eq.guitar.band0",
+            CapabilityValue::Integer(10),
+            0x0011,
+            Block::Tone,
+        ),
+        (
+            "global.master_volume",
+            CapabilityValue::Integer(9),
+            0x0021,
+            Block::Global,
+        ),
+        (
+            "lamp.red",
+            CapabilityValue::Integer(50),
+            0x0022,
+            Block::Lamp,
+        ),
+        (
+            "tools.loop_volume",
+            CapabilityValue::Integer(50),
+            0x0028,
+            Block::Tools,
+        ),
+        (
+            "tone.eq.clone.gain0",
+            CapabilityValue::Integer(10),
+            0x001A,
+            Block::CloneEq,
+        ),
+        (
+            "mixer.line_out",
+            CapabilityValue::Integer(50),
+            0x0020,
+            Block::Mixer,
+        ),
+        (
+            "mixer.switch",
+            CapabilityValue::Boolean(true),
+            0x0019,
+            Block::Mixer,
+        ),
+    ];
+    for (id, value, opcode, block) in cases {
+        let (service, transport) = connected_service_with_dist().await;
+        transport.drop_response_once(opcode);
+        let _ = service.set_capability(&cap(id), value, false).await;
+        let snapshot = service.test_snapshot().await;
+        match block {
+            Block::Tone => assert!(
+                snapshot
+                    .state
+                    .tone
+                    .and_then(|tone| tone.guitar_eq)
+                    .is_none(),
+                "guitar_eq survived a dropped SetGuitarEq"
+            ),
+            Block::Global => assert!(snapshot.state.global.is_none()),
+            Block::Lamp => assert!(snapshot.state.lamp.is_none()),
+            Block::Tools => assert!(snapshot.state.tools.is_none()),
+            Block::CloneEq => assert!(snapshot.state.clone_eq.is_none()),
+            Block::Mixer => assert!(snapshot.state.mixer.is_none()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn preset_select_clears_tone_chain_on_write_error() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.clone_eq().await.unwrap();
+    transport.drop_response_once(0x0031);
+    let _ = service.preset_select(1, 2).await;
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.tone_set.is_none());
+}
+
+#[tokio::test]
+async fn preset_select_clears_tone_chain_on_read_back_error() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.clone_eq().await.unwrap();
+    // Response 1 is the state() read, 2 is refresh_expected, 3 is the read-back.
+    transport.drop_nth_response(0x1031, 3);
+    let _ = service.preset_select(1, 2).await;
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.tone_set.is_none());
+}
+
+#[tokio::test]
+async fn preset_select_clears_tone_chain_on_mismatch() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.clone_eq().await.unwrap();
+    transport.ignore_tone_set_writes();
+    let error = service.preset_select(1, 2).await.unwrap_err();
+    assert!(matches!(error, ServiceError::EffectNotApplied { .. }));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.tone_set.is_none());
+}
+
+#[tokio::test]
+async fn preset_select_clears_tone_chain_on_mode_error() {
+    let transport = Arc::new(CannedTransport::nexg_se_identity());
+    let config = ServiceConfig {
+        command_map_toml: include_str!("fixtures/stage2-commands-single-mode.toml"),
+        profiles_toml: VERIFIED_PROFILES,
+        default_scan_timeout: Duration::from_millis(100),
+        ..ServiceConfig::embedded()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.clone_eq().await.unwrap();
+    assert!(service.test_snapshot().await.state.tone_set.is_some());
+    service
+        .test_fail_link_error_on_opcode(0x0023, LinkError::ResponseTimeout)
+        .await;
+    let error = service.preset_select(1, 2).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Plan(PlanError::Link(LinkError::ResponseTimeout))
+    ));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.tone_set.is_none());
+}
+
+#[tokio::test]
+async fn preset_select_two_triggers_returns_resync_without_committing() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.clone_eq().await.unwrap();
+    // Response 1 is the state() read, 2 is refresh_expected, 3 is its retry, 4 is the re-read.
+    transport.disconnect_on_nth_response(0x1031, 2);
+    transport.disconnect_on_nth_response(0x1031, 4);
+    let error = service.preset_select(1, 2).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "resync"));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.tone_set.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn switch_pre_read_error_clears_the_mixer() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.state().await.unwrap();
+    assert!(service.test_snapshot().await.state.mixer.is_some());
+    transport.drop_response_once(0x1019);
+    let error = service
+        .set_capability(&cap("mixer.switch"), CapabilityValue::Boolean(true), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "state_missing"));
+    assert!(service.test_snapshot().await.state.mixer.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn switch_timeout_clears_the_mixer() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.state().await.unwrap();
+    assert!(service.test_snapshot().await.state.mixer.is_some());
+    transport.drop_response_once(0x0019);
+    let error = service
+        .set_capability(&cap("mixer.switch"), CapabilityValue::Boolean(true), false)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    assert!(service.test_snapshot().await.state.mixer.is_none());
+}
+
+#[tokio::test]
+async fn switch_mismatch_clears_the_mixer() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    assert!(service.test_snapshot().await.state.mixer.is_some());
+    transport.set_console_mode_payload(vec![0, 0, 0, 90]);
+    // The pre-read pops the last queued payload, the first read-back pops the
+    // next one and the second read-back falls back to the stored write.
+    transport.queue_console_mode_payload(vec![0, 0, 0, 80]);
+    transport.queue_console_mode_payload(vec![0, 0, 0, 90]);
+    let error = service
+        .set_capability(&cap("mixer.switch"), CapabilityValue::Boolean(true), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "ambiguous_read_back"));
+    assert!(service.test_snapshot().await.state.mixer.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_mixer_read_back_old_after_reconnect_clears_the_mixer() {
+    let (service, transport) = stage3_service().await;
+    transport.ignore_mixer_writes();
+    transport.disconnect_on_nth_response(0x1020, 2);
+    let error = service
+        .set_capability(&cap("mixer.line_out"), CapabilityValue::Integer(51), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::EffectNotApplied { .. }));
+    assert!(service.test_snapshot().await.state.mixer.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_mixer_read_back_expected_after_reconnect_clears_the_mixer() {
+    let (service, transport) = stage3_service().await;
+    transport.disconnect_on_nth_response(0x1020, 2);
+    let error = service
+        .set_capability(&cap("mixer.line_out"), CapabilityValue::Integer(50), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "resync"));
+    assert!(service.test_snapshot().await.state.mixer.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_mixer_retries_once_with_fresh_state() {
+    let (service, transport) = stage3_service().await;
+    service.test_emit_link_events(1).await;
+    service
+        .test_fail_link_error_on_opcode(0x0020, LinkError::NeedsReconnect)
+        .await;
+    let value = service
+        .set_capability(&cap("mixer.line_out"), CapabilityValue::Integer(51), false)
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(51));
+    assert!(
+        transport.response_count(0x1020) >= 2,
+        "the mixer was not re-read before the retry"
+    );
+    assert!(
+        transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x20])),
+        "the retried mixer write is missing"
+    );
+}
+
+#[tokio::test]
+async fn tone_read_modify_write_retries_with_fresh_state() {
+    let (service, transport) = stage3_service().await;
+    // The first pre-read returns a stale band1; the retry must re-read it.
+    let stale = vec![
+        1, 0, 0, 10, 0, 5, 0, 8, 0, 7, 0, 6, 0, 5, 0, 4, 0, 3, 0, 2, 0, 1, 0, 0,
+    ];
+    transport.set_tone_payload(
+        0x1011,
+        vec![
+            1, 0, 0, 10, 0, 9, 0, 8, 0, 7, 0, 6, 0, 5, 0, 4, 0, 3, 0, 2, 0, 1, 0, 0,
+        ],
+    );
+    transport.queue_tone_payload(0x1011, stale);
+    service
+        .test_fail_link_error_on_opcode(0x0011, LinkError::NeedsReconnect)
+        .await;
+    let value = service
+        .set_capability(
+            &cap("tone.eq.guitar.band0"),
+            CapabilityValue::Integer(10),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(10));
+    assert!(
+        transport.response_count(0x1011) >= 2,
+        "the tone block was not re-read before the retry"
+    );
+    let write = transport
+        .writes()
+        .into_iter()
+        .rfind(|write| write.bytes.get(4..6) == Some(&[0x00, 0x11]))
+        .expect("SetGuitarEq write");
+    assert_eq!(write.bytes[8..10], [0x00, 0x0a], "band0");
+    assert_eq!(
+        write.bytes[10..12],
+        [0x00, 0x09],
+        "band1 from the fresh pre-read"
+    );
+}
+
+#[tokio::test]
+async fn tone_read_modify_write_second_failure_returns() {
+    let (service, _transport) = stage3_service().await;
+    service
+        .test_fail_link_error_on_opcode(0x0011, LinkError::NeedsReconnect)
+        .await;
+    service
+        .test_fail_link_error_on_opcode(0x0011, LinkError::NeedsReconnect)
+        .await;
+    let error = service
+        .set_capability(
+            &cap("tone.eq.guitar.band0"),
+            CapabilityValue::Integer(10),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Plan(PlanError::Link(LinkError::NeedsReconnect))
+    ));
+    assert!(service.test_snapshot().await.state.tone.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn preset_select_mode_reconnect_rereads_active_and_tone_set() {
+    let transport = Arc::new(CannedTransport::nexg_se_identity());
+    let config = ServiceConfig {
+        command_map_toml: include_str!("fixtures/stage2-commands-single-mode.toml"),
+        profiles_toml: VERIFIED_PROFILES,
+        default_scan_timeout: Duration::from_millis(100),
+        ..ServiceConfig::embedded()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let second = vec![0, 1, 3, 4, 5];
+    transport.set_tone_set_payload_after_reads(1, second.clone());
+    transport.disconnect_after_write(0x0023);
+    let selected = service.preset_select(1, 2).await.unwrap();
+    assert_eq!(selected.bank, 1);
+    let set_tone_set = transport
+        .writes()
+        .into_iter()
+        .rfind(|write| write.bytes.get(4..6) == Some(&[0x00, 0x31]))
+        .expect("SetToneSet write");
+    assert_eq!(set_tone_set.bytes[6], 1, "bank byte");
+    assert_eq!(set_tone_set.bytes[7], 1, "preset0 from the re-read");
+    assert_eq!(set_tone_set.bytes[8], 2, "preset1 is the requested preset");
+    assert_eq!(set_tone_set.bytes[9], 4, "preset2 from the re-read");
+    assert_eq!(set_tone_set.bytes[10], 5, "preset3 from the re-read");
+}
+
+#[tokio::test(start_paused = true)]
+async fn preset_select_no_mode_reconnect_rereads_tone_set() {
+    let (service, transport) = stage3_service().await;
+    let second = vec![0, 1, 3, 4, 5];
+    transport.set_tone_set_payload_after_reads(1, second.clone());
+    transport.disconnect_on_nth_response(0x1031, 1);
+    service.preset_select(1, 2).await.unwrap();
+    let set_tone_set = transport
+        .writes()
+        .into_iter()
+        .rfind(|write| write.bytes.get(4..6) == Some(&[0x00, 0x31]))
+        .expect("SetToneSet write");
+    assert_eq!(set_tone_set.bytes[7], 1, "preset0 from the re-read");
+    assert_eq!(set_tone_set.bytes[8], 2, "preset1 is the requested preset");
+    assert_eq!(set_tone_set.bytes[9], 4, "preset2 from the re-read");
+    assert_eq!(set_tone_set.bytes[10], 5, "preset3 from the re-read");
+}
+
+#[tokio::test(start_paused = true)]
+async fn quarantine_waits_and_retries_once() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    assert!(service.test_snapshot().await.state.lamp.is_some());
+    transport.drop_response_once(0x1021);
+    let error = service
+        .get("settings.global", None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Plan(PlanError::Link(LinkError::ResponseTimeout))
+    ));
+    service
+        .test_fail_link_error_on_opcode(
+            0x0022,
+            LinkError::Quarantined {
+                until: tokio::time::Instant::now() + Duration::from_secs(1),
+            },
+        )
+        .await;
+    let error = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Plan(PlanError::Link(LinkError::Quarantined { .. }))
+    ));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.lamp.is_none());
+    assert!(
+        transport.response_count(0x1022) >= 2,
+        "the lamp was not re-read before the retry"
+    );
 }
