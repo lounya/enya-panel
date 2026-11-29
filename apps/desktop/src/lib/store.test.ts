@@ -31,6 +31,16 @@ function stateRead(bank: number, missing: unknown[] = []) {
   } as never;
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(daemon.setCapability).mockResolvedValue(writeOk as never);
@@ -410,5 +420,128 @@ describe("panel store baselines", () => {
 
     expect(sent).toBe(true);
     expect(store.baselineFor("global.screen_light")).toBe(30);
+  });
+});
+
+describe("panel store refresh guard", () => {
+  it("holds refreshing until the last read-back", async () => {
+    const store = new PanelStore();
+    const first = deferred<never>();
+    const second = deferred<never>();
+    vi.mocked(daemon.state)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const firstRead = store.refreshState();
+    const secondRead = store.refreshState();
+    expect(store.refreshing).toBe(true);
+
+    first.resolve(stateRead(0) as never);
+    await firstRead;
+    expect(store.refreshing).toBe(true);
+
+    second.resolve(stateRead(0) as never);
+    await secondRead;
+    expect(store.refreshing).toBe(false);
+  });
+
+  it("holds refreshing during a tone read-back", async () => {
+    const store = new PanelStore();
+    const read = deferred<never>();
+    vi.mocked(daemon.tone).mockReturnValue(read.promise);
+
+    const pending = store.refreshTone();
+    expect(store.refreshing).toBe(true);
+
+    read.resolve({ type: "tone", data: { tone: {}, missing: [] } } as never);
+    await pending;
+    expect(store.refreshing).toBe(false);
+  });
+
+  it("selectPreset raises refreshing during the state read", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.presetSelect).mockResolvedValue(writeOk as never);
+    const read = deferred<never>();
+    vi.mocked(daemon.state).mockReturnValue(read.promise);
+
+    const pending = store.selectPreset(1, 0);
+    await vi.waitFor(() => expect(store.refreshing).toBe(true));
+
+    read.resolve(stateRead(1) as never);
+    await pending;
+    expect(store.refreshing).toBe(false);
+  });
+
+  it("holds busy during the write and refreshing during the read-back", async () => {
+    const store = new PanelStore();
+    const write = deferred<never>();
+    vi.mocked(daemon.setCapability).mockReturnValue(write.promise);
+    const read = deferred<never>();
+    vi.mocked(daemon.state).mockReturnValue(read.promise);
+
+    const pending = store.setCapability(
+      "global.screen_light",
+      { type: "integer", data: 40 },
+      false,
+    );
+    expect(store.busy).toBe(true);
+    expect(store.refreshing).toBe(false);
+
+    write.resolve(writeOk as never);
+    await vi.waitFor(() => expect(store.refreshing).toBe(true));
+    expect(store.busy).toBe(false);
+
+    read.resolve(stateRead(0) as never);
+    await pending;
+    expect(store.busy).toBe(false);
+    expect(store.refreshing).toBe(false);
+  });
+
+  it("releases busy after a failed write", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.setCapability).mockResolvedValue({
+      type: "error",
+      data: { message: "nope" },
+    } as never);
+
+    const sent = await store.setCapability(
+      "global.screen_light",
+      { type: "integer", data: 40 },
+      false,
+    );
+
+    expect(sent).toBe(false);
+    expect(store.busy).toBe(false);
+  });
+
+  it("releases refreshing after a failed refresh", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockRejectedValue(new Error("boom"));
+
+    await store.refreshState();
+
+    expect(store.refreshing).toBe(false);
+  });
+
+  it("resetSession leaves the counter to the in-flight read", async () => {
+    const store = new PanelStore();
+    const read = deferred<never>();
+    vi.mocked(daemon.state).mockReturnValue(read.promise);
+
+    const pending = store.refreshState();
+    expect(store.refreshing).toBe(true);
+
+    // The in-flight refreshState still assigns state and calls syncPresetEpoch
+    // after resetSession; only the refreshing counter is asserted here.
+    vi.mocked(daemon.daemonStatus).mockResolvedValue({
+      type: "status",
+      data: { pid: 1, connected: false, device: null },
+    } as never);
+    await store.refreshStatus();
+    expect(store.refreshing).toBe(true);
+
+    read.resolve(stateRead(0) as never);
+    await pending;
+    expect(store.refreshing).toBe(false);
   });
 });

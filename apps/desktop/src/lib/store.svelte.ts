@@ -57,9 +57,14 @@ export class PanelStore {
   scanning = $state(false);
 
   private lastPresetKey: string | null = null;
+  private refreshingCount = $state(0);
 
   get connected(): boolean {
     return this.connection === "connected";
+  }
+
+  get refreshing(): boolean {
+    return this.refreshingCount > 0;
   }
 
   baselineFor(id: string): number | undefined {
@@ -123,53 +128,73 @@ export class PanelStore {
   }
 
   async refreshState(): Promise<void> {
-    const response = await this.call(() => daemon.state());
-    if (!response) {
-      return;
+    this.refreshingCount += 1;
+    try {
+      const response = await this.call(() => daemon.state());
+      if (!response) {
+        return;
+      }
+      if (response.type === "state") {
+        this.state = response.data.state;
+        this.missing = response.data.missing;
+        this.syncPresetEpoch(response.data.state, response.data.missing);
+        return;
+      }
+      this.fail(response);
+    } finally {
+      this.refreshingCount -= 1;
     }
-    if (response.type === "state") {
-      this.state = response.data.state;
-      this.missing = response.data.missing;
-      this.syncPresetEpoch(response.data.state, response.data.missing);
-      return;
-    }
-    this.fail(response);
   }
 
   async refreshTone(): Promise<void> {
-    const response = await this.call(() => daemon.tone());
-    if (!response) {
-      return;
+    this.refreshingCount += 1;
+    try {
+      const response = await this.call(() => daemon.tone());
+      if (!response) {
+        return;
+      }
+      if (response.type === "tone") {
+        this.applyTone(response.data.tone, response.data.missing);
+        return;
+      }
+      this.fail(response);
+    } finally {
+      this.refreshingCount -= 1;
     }
-    if (response.type === "tone") {
-      this.applyTone(response.data.tone, response.data.missing);
-      return;
-    }
-    this.fail(response);
   }
 
   async refreshTools(): Promise<void> {
-    const response = await this.call(() => daemon.tools());
-    if (!response) {
-      return;
+    this.refreshingCount += 1;
+    try {
+      const response = await this.call(() => daemon.tools());
+      if (!response) {
+        return;
+      }
+      if (response.type === "tools") {
+        this.applyTools(response.data.tools, response.data.missing);
+        return;
+      }
+      this.fail(response);
+    } finally {
+      this.refreshingCount -= 1;
     }
-    if (response.type === "tools") {
-      this.applyTools(response.data.tools, response.data.missing);
-      return;
-    }
-    this.fail(response);
   }
 
   async refreshCloneEq(): Promise<void> {
-    const response = await this.call(() => daemon.cloneEq());
-    if (!response) {
-      return;
+    this.refreshingCount += 1;
+    try {
+      const response = await this.call(() => daemon.cloneEq());
+      if (!response) {
+        return;
+      }
+      if (response.type === "clone_eq") {
+        this.applyCloneEq(response.data.clone_eq, response.data.missing);
+        return;
+      }
+      this.fail(response);
+    } finally {
+      this.refreshingCount -= 1;
     }
-    if (response.type === "clone_eq") {
-      this.applyCloneEq(response.data.clone_eq, response.data.missing);
-      return;
-    }
-    this.fail(response);
   }
 
   applyTone(tone: ToneState, missing: StateIssue[] = []): void {
@@ -260,8 +285,12 @@ export class PanelStore {
   ): Promise<boolean> {
     this.error = null;
     this.busy = true;
-    const response = await this.call(() => daemon.setCapability(id, value, allowDestructive));
-    this.busy = false;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() => daemon.setCapability(id, value, allowDestructive));
+    } finally {
+      this.busy = false;
+    }
     if (!response) {
       return false;
     }
