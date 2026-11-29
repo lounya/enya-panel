@@ -420,57 +420,93 @@ impl Service {
         if let Err(error) = self.prepare_session(&mut slot).await {
             return Err(self.normalize_session_error(&mut slot, error).await);
         }
-        // The stage 3 blocks have their own reads; a stage 2 refresh keeps them.
-        let mut state = DeviceState {
-            tone: slot.state.tone,
-            tools: slot.state.tools,
-            clone_eq: slot.state.clone_eq,
-            ..DeviceState::default()
-        };
-        let mut missing = Vec::new();
-        for id in [
-            CommandId::GetVersion,
-            CommandId::GetActiveState,
-            CommandId::GetDeviceId,
-            CommandId::GetGlobalSettings,
-            CommandId::GetSoundConsole,
-            CommandId::GetSoundConsoleMode,
-            CommandId::GetToneSet,
-            CommandId::GetResetStatus,
-            CommandId::GetWirelessPair,
-            CommandId::GetLamp,
-        ] {
-            let outcome = {
-                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                let plan = Self::read_plan(Command {
-                    id,
-                    params: CommandParams::None,
-                });
-                Self::execute_read(&session.executor, &plan).await
-            };
-            match outcome {
-                Ok(PlanOutcome::Completed { events }) => {
-                    for event in &events {
-                        state.apply(event);
-                    }
+        let previous = slot.state.clone();
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            // The first attempt keeps the previous base and the stage 3 blocks;
+            // a trigger retry starts from scratch so two connections never mix.
+            let mut state = if attempt == 1 {
+                DeviceState {
+                    mixer: None,
+                    tone_set: None,
+                    reset_status: None,
+                    wireless: None,
+                    lamp: None,
+                    ..previous.clone()
                 }
-                Err(error) => match issue_reason(&error) {
-                    Some(reason) => missing.push(state_issue(id, reason)),
-                    None => return Err(self.normalize_session_error(&mut slot, error).await),
-                },
+            } else {
+                DeviceState::default()
+            };
+            let mut missing = Vec::new();
+            let mut base_missing = false;
+            for id in [
+                CommandId::GetVersion,
+                CommandId::GetActiveState,
+                CommandId::GetDeviceId,
+                CommandId::GetGlobalSettings,
+                CommandId::GetSoundConsole,
+                CommandId::GetSoundConsoleMode,
+                CommandId::GetToneSet,
+                CommandId::GetResetStatus,
+                CommandId::GetWirelessPair,
+                CommandId::GetLamp,
+            ] {
+                let outcome = {
+                    let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                    let plan = Self::read_plan(Command {
+                        id,
+                        params: CommandParams::None,
+                    });
+                    Self::execute_read(&session.executor, &plan).await
+                };
+                match outcome {
+                    Ok(PlanOutcome::Completed { events }) => {
+                        for event in &events {
+                            state.apply(event);
+                        }
+                    }
+                    Err(error) => match issue_reason(&error) {
+                        Some(reason) => {
+                            base_missing |=
+                                is_base_command(id) && self.command_map.spec(id).is_some();
+                            missing.push(state_issue(id, reason));
+                        }
+                        None => return Err(self.normalize_session_error(&mut slot, error).await),
+                    },
+                }
+            }
+            let triggered = match self.finish_read(&mut slot).await {
+                Ok(triggered) => triggered,
+                Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
+            };
+            if !triggered {
+                if base_missing {
+                    slot.needs_resync = true;
+                }
+                slot.state = state.clone();
+                return Ok(StateSnapshot { state, missing });
+            }
+            if attempt == 2 {
+                return Err(ServiceError::Unavailable("resync".into()));
             }
         }
-        slot.state = state.clone();
-        Ok(StateSnapshot { state, missing })
     }
 
     pub async fn tone(&self) -> Result<ToneSnapshot, ServiceError> {
         let mut slot = self.session.lock().await;
-        let result: Result<ToneSnapshot, ServiceError> = async {
-            // Start from the previous block so a failed read keeps its last value.
-            let mut state = DeviceState {
-                tone: slot.state.tone,
-                ..DeviceState::default()
+        let previous = slot.state.tone;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            // A trigger retry drops the partial block; the committed base stays.
+            let mut state = if attempt == 1 {
+                DeviceState {
+                    tone: previous,
+                    ..DeviceState::default()
+                }
+            } else {
+                DeviceState::default()
             };
             let mut missing = Vec::new();
             for id in [
@@ -502,18 +538,22 @@ impl Service {
                     }
                     Err(error) => match issue_reason(&error) {
                         Some(reason) => missing.push(state_issue(id, reason)),
-                        None => return Err(error),
+                        None => return Err(self.normalize_session_error(&mut slot, error).await),
                     },
                 }
             }
-            let tone = state.tone.unwrap_or_default();
-            slot.state.tone = Some(tone);
-            Ok(ToneSnapshot { tone, missing })
-        }
-        .await;
-        match result {
-            Ok(snapshot) => Ok(snapshot),
-            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
+            let triggered = match self.finish_read(&mut slot).await {
+                Ok(triggered) => triggered,
+                Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
+            };
+            if !triggered {
+                let tone = state.tone.unwrap_or_default();
+                slot.state.tone = Some(tone);
+                return Ok(ToneSnapshot { tone, missing });
+            }
+            if attempt == 2 {
+                return Err(ServiceError::Unavailable("resync".into()));
+            }
         }
     }
 
@@ -593,25 +633,47 @@ impl Service {
 
     pub async fn presets(&self) -> Result<Vec<ToneNameState>, ServiceError> {
         let mut slot = self.session.lock().await;
-        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-        let mut names = BTreeMap::new();
-        for bank in 0..4 {
-            for preset in 0..5 {
-                let plan = Self::read_plan(Command {
-                    id: CommandId::GetToneName,
-                    params: CommandParams::ToneName { bank, preset },
-                });
-                let PlanOutcome::Completed { events } =
-                    Self::execute_read(&session.executor, &plan).await?;
-                for event in &events {
-                    if let Event::ToneName(name) = event {
-                        names.insert((name.bank, name.preset), name.name.clone());
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            // A trigger retry drops the partial map; the cache stays untouched.
+            let mut names = BTreeMap::new();
+            for bank in 0..4 {
+                for preset in 0..5 {
+                    let plan = Self::read_plan(Command {
+                        id: CommandId::GetToneName,
+                        params: CommandParams::ToneName { bank, preset },
+                    });
+                    let outcome = {
+                        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                        Self::execute_read(&session.executor, &plan).await
+                    };
+                    match outcome {
+                        Ok(PlanOutcome::Completed { events }) => {
+                            for event in &events {
+                                if let Event::ToneName(name) = event {
+                                    names.insert((name.bank, name.preset), name.name.clone());
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            return Err(self.normalize_session_error(&mut slot, error).await);
+                        }
                     }
                 }
             }
+            let triggered = match self.finish_read(&mut slot).await {
+                Ok(triggered) => triggered,
+                Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
+            };
+            if !triggered {
+                slot.preset_cache.replace(names);
+                return Ok(slot.preset_cache.to_vec());
+            }
+            if attempt == 2 {
+                return Err(ServiceError::Unavailable("resync".into()));
+            }
         }
-        slot.preset_cache.replace(names);
-        Ok(slot.preset_cache.to_vec())
     }
 
     pub async fn preset_select(&self, bank: u8, preset: u8) -> Result<ToneSetState, ServiceError> {
@@ -873,7 +935,7 @@ impl Service {
                         state.apply(event);
                     }
                 }
-                Err(_) => return Err(ServiceError::Unavailable("device_identity".into())),
+                Err(error) => return Err(identity_error(error)),
             }
         }
         match state
@@ -1087,9 +1149,9 @@ impl Service {
             state.mixer = None;
             match Self::read_mixer(executor).await {
                 Ok(mixer) => state.mixer = Some(mixer),
-                Err(_) => {
+                Err(error) => {
                     state.mixer = None;
-                    return Err(ServiceError::Unavailable("state_missing".into()));
+                    return Err(read_back_error(error));
                 }
             }
         }
@@ -1164,7 +1226,9 @@ impl Service {
                 "switch needs a boolean".into(),
             ));
         };
-        let current = Self::read_console_mode(executor).await?;
+        let current = Self::read_console_mode(executor)
+            .await
+            .map_err(read_back_error)?;
         let plan = CommandPlan {
             steps: vec![PlanStep {
                 command: Command {
@@ -1328,7 +1392,7 @@ impl Service {
         }
         let read = match Self::read_tone_block(executor, block).await {
             Ok(read) => read,
-            Err(_) => return Err(state_missing()),
+            Err(error) => return Err(read_back_error(error)),
         };
         merge_tone(state.tone.get_or_insert_default(), &read);
         Ok(())
@@ -1756,9 +1820,9 @@ impl Service {
         if state.global.is_none() {
             match Self::read_global_settings(executor).await {
                 Ok(global) => state.global = Some(global),
-                Err(_) => {
+                Err(error) => {
                     state.global = None;
-                    return Err(state_missing());
+                    return Err(read_back_error(error));
                 }
             }
         }
@@ -1823,9 +1887,9 @@ impl Service {
         if state.lamp.is_none() {
             match Self::read_lamp(executor).await {
                 Ok(lamp) => state.lamp = Some(lamp),
-                Err(_) => {
+                Err(error) => {
                     state.lamp = None;
-                    return Err(state_missing());
+                    return Err(read_back_error(error));
                 }
             }
         }
@@ -1889,9 +1953,9 @@ impl Service {
         if state.tools.is_none() {
             match Self::read_tools(executor).await {
                 Ok(tools) => state.tools = Some(tools),
-                Err(_) => {
+                Err(error) => {
                     state.tools = None;
-                    return Err(state_missing());
+                    return Err(read_back_error(error));
                 }
             }
         }
@@ -1956,9 +2020,9 @@ impl Service {
         if state.clone_eq.is_none() {
             match Self::read_clone_eq(executor).await {
                 Ok(clone_eq) => state.clone_eq = Some(clone_eq),
-                Err(_) => {
+                Err(error) => {
                     state.clone_eq = None;
-                    return Err(state_missing());
+                    return Err(read_back_error(error));
                 }
             }
         }
@@ -2138,6 +2202,13 @@ impl Service {
             Ok(Drain::Trigger)
         } else {
             Ok(Drain::Clean)
+        }
+    }
+
+    async fn finish_read(&self, slot: &mut SessionSlot) -> Result<bool, ServiceError> {
+        match self.drain_link_events(slot).await? {
+            Drain::Clean => Ok(false),
+            Drain::Trigger => Ok(true),
         }
     }
 
@@ -2401,9 +2472,38 @@ fn invalidate_tone_block(state: &mut DeviceState, block: ToneBlock) {
 }
 
 fn read_back_error(error: ServiceError) -> ServiceError {
-    match issue_reason(&error) {
-        Some(_) => state_missing(),
-        None => error,
+    match &error {
+        ServiceError::Ble(BleError::DeviceNotFound(_))
+        | ServiceError::Link(LinkError::Shutdown)
+        | ServiceError::Link(LinkError::Transport(BleError::DeviceNotFound(_)))
+        | ServiceError::Plan(PlanError::Link(LinkError::Shutdown))
+        | ServiceError::Plan(PlanError::Link(LinkError::Transport(BleError::DeviceNotFound(_))))
+        | ServiceError::Link(
+            LinkError::NeedsReconnect
+            | LinkError::Disconnected
+            | LinkError::Gap
+            | LinkError::PartialWrite
+            | LinkError::Quarantined { .. }
+            | LinkError::Busy,
+        )
+        | ServiceError::Plan(PlanError::Link(
+            LinkError::NeedsReconnect
+            | LinkError::Disconnected
+            | LinkError::Gap
+            | LinkError::PartialWrite
+            | LinkError::Quarantined { .. }
+            | LinkError::Busy,
+        )) => error,
+        _ => state_missing(),
+    }
+}
+
+fn identity_error(error: ServiceError) -> ServiceError {
+    match read_back_error(error) {
+        ServiceError::Unavailable(reason) if reason == "state_missing" => {
+            ServiceError::Unavailable("device_identity".into())
+        }
+        other => other,
     }
 }
 
@@ -3170,6 +3270,37 @@ impl Service {
             }
         }
     }
+
+    pub async fn test_fail_next_link_error(&self, error: LinkError) {
+        let slot = self.session.lock().await;
+        if let Some(session) = slot.session.as_ref() {
+            session.link.test_fail_next(error);
+        }
+    }
+
+    pub async fn test_fail_link_error_on_call(&self, n: usize, error: LinkError) {
+        let slot = self.session.lock().await;
+        if let Some(session) = slot.session.as_ref() {
+            session.link.test_fail_on_call(n, error);
+        }
+    }
+
+    pub async fn test_fail_link_error_on_opcode(&self, opcode: u16, error: LinkError) {
+        let slot = self.session.lock().await;
+        if let Some(session) = slot.session.as_ref() {
+            session.link.test_fail_on_opcode(opcode, error);
+        }
+    }
+}
+
+fn is_base_command(id: CommandId) -> bool {
+    matches!(
+        id,
+        CommandId::GetVersion
+            | CommandId::GetActiveState
+            | CommandId::GetDeviceId
+            | CommandId::GetGlobalSettings
+    )
 }
 
 fn state_issue(id: CommandId, reason: StateIssueReason) -> StateIssue {
@@ -3347,5 +3478,25 @@ mod tests {
         assert_eq!(error.code(), ApiErrorCode::Transport);
         let snapshot = service.test_snapshot().await;
         assert!(snapshot.state.mixer.is_none());
+    }
+
+    #[test]
+    fn identity_error_maps_only_non_dead_errors() {
+        assert!(matches!(
+            identity_error(ServiceError::Link(LinkError::ResponseTimeout)),
+            ServiceError::Unavailable(reason) if reason == "device_identity"
+        ));
+        for error in [
+            ServiceError::Link(LinkError::Shutdown),
+            ServiceError::Link(LinkError::Transport(BleError::DeviceNotFound(DeviceId(
+                "mock".into(),
+            )))),
+            ServiceError::Plan(PlanError::Link(LinkError::Shutdown)),
+        ] {
+            assert!(matches!(
+                identity_error(error),
+                ServiceError::Link(_) | ServiceError::Plan(_)
+            ));
+        }
     }
 }

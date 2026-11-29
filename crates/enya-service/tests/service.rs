@@ -10,6 +10,7 @@ use enya_mock::{
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::frame::{FrameCodec, RawFrame};
+use enya_protocol::link::LinkError;
 use enya_protocol::plan::PlanError;
 use enya_service::{
     Service, ServiceConfig, ServiceError, ServiceStatus, is_stage3_id, is_tools_id,
@@ -2658,4 +2659,181 @@ async fn wireless_pair_resyncs_before_the_effect_check() {
     assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "effect_verified"));
     assert!(!service.test_snapshot().await.needs_resync);
     assert!(transport.response_count(0x0000) >= 2);
+}
+
+#[tokio::test]
+async fn state_does_not_mix_two_connections() {
+    let (service, transport) = stage3_service().await;
+    service.tone().await.unwrap();
+    service.tools().await.unwrap();
+    service.clone_eq().await.unwrap();
+    transport.disconnect_on_nth_response(0x1022, 1);
+    let state = service.state().await.unwrap();
+    assert!(state.state.global.is_some());
+    assert!(state.state.mixer.is_some());
+    assert!(state.state.lamp.is_some());
+    assert!(state.state.tone.is_none());
+    assert!(state.state.tools.is_none());
+    assert!(state.state.clone_eq.is_none());
+    assert!(service.test_snapshot().await.needs_resync);
+    assert!(
+        transport.response_count(0x0000) >= 2,
+        "state was not repeated after the mid-read disconnect"
+    );
+    let value = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(254));
+    assert!(!service.test_snapshot().await.needs_resync);
+}
+
+#[tokio::test]
+async fn presets_survive_a_reconnect_and_mark_needs_resync() {
+    let (service, transport) = stage3_service().await;
+    transport.disconnect_on_nth_response(0x1032, 1);
+    let presets = service.presets().await.unwrap();
+    assert!(!presets.is_empty());
+    assert!(service.test_snapshot().await.needs_resync);
+    let value = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(254));
+    assert!(!service.test_snapshot().await.needs_resync);
+}
+
+#[tokio::test]
+async fn state_two_triggers_returns_resync_without_committing() {
+    let (service, transport) = stage3_service().await;
+    let before = service.test_snapshot().await;
+    transport.disconnect_on_nth_response(0x1020, 1);
+    transport.disconnect_on_nth_response(0x1020, 3);
+    let error = service.state().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "resync"));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.needs_resync);
+    assert_eq!(
+        snapshot.state, before.state,
+        "a partial state accumulator was committed"
+    );
+}
+
+#[tokio::test]
+async fn state_timeout_keeps_previous_version_and_marks_resync() {
+    let (service, transport) = stage3_service().await;
+    let before = service.test_snapshot().await;
+    assert!(before.state.version.is_some());
+    transport.drop_response_once(0x0000);
+    let snapshot = service.state().await.unwrap();
+    assert_eq!(snapshot.state.version, before.state.version);
+    assert!(snapshot.missing.iter().any(|issue| {
+        issue.reason == StateIssueReason::Timeout
+            && issue
+                .paths
+                .iter()
+                .any(|path| path.0.starts_with("version."))
+    }));
+    assert!(service.test_snapshot().await.needs_resync);
+}
+
+#[tokio::test]
+async fn tone_two_triggers_returns_resync_without_committing() {
+    let (service, transport) = stage3_service().await;
+    transport.disconnect_on_nth_response(0x1011, 1);
+    transport.disconnect_on_nth_response(0x1011, 3);
+    let error = service.tone().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "resync"));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.needs_resync);
+    assert!(
+        snapshot.state.tone.is_none(),
+        "a partial tone accumulator was committed"
+    );
+}
+
+#[tokio::test]
+async fn presets_two_triggers_returns_resync_without_committing() {
+    let (service, transport) = stage3_service().await;
+    transport.disconnect_on_nth_response(0x1032, 1);
+    transport.disconnect_on_nth_response(0x1032, 22);
+    let error = service.presets().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "resync"));
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.needs_resync);
+    assert!(
+        snapshot.preset_cache.is_empty(),
+        "a partial preset map was committed"
+    );
+}
+
+#[tokio::test]
+async fn set_guitar_eq_missing_tone_and_shutdown_on_pre_read_cleans_up() {
+    let (service, _transport) = stage3_service().await;
+    service.test_fail_next_link_error(LinkError::Shutdown).await;
+    let error = service
+        .set_capability(
+            &cap("tone.eq.guitar.band0"),
+            CapabilityValue::Integer(10),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test]
+async fn set_tools_shutdown_on_pre_read_cleans_up() {
+    let (service, _transport) = stage3_service().await;
+    service.test_fail_next_link_error(LinkError::Shutdown).await;
+    let error = service
+        .set_capability(
+            &cap("tools.loop_volume"),
+            CapabilityValue::Integer(50),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test]
+async fn set_mixer_shutdown_on_pre_read_cleans_up() {
+    let (service, _transport) = stage3_service().await;
+    service.test_fail_next_link_error(LinkError::Shutdown).await;
+    let error = service
+        .set_capability(&cap("mixer.line_out"), CapabilityValue::Integer(50), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test]
+async fn tone_survives_a_reconnect_and_marks_needs_resync() {
+    let (service, transport) = stage3_service().await;
+    transport.disconnect_on_nth_response(0x1011, 1);
+    let tone = service.tone().await.unwrap();
+    assert!(tone.tone.guitar_eq.is_some());
+    assert!(service.test_snapshot().await.needs_resync);
+    let value = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(254));
+    assert!(!service.test_snapshot().await.needs_resync);
+}
+
+#[tokio::test]
+async fn set_lamp_with_device_not_found_on_pre_read_cleans_up() {
+    let (service, transport) = stage3_service().await;
+    transport.fail_next_write_with(BleError::DeviceNotFound(DeviceId("mock-nexg-se".into())));
+    let error = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
 }
