@@ -58,10 +58,21 @@ impl DaemonClient {
         timeout: Duration,
     ) -> Result<ApiResponse, ApiError> {
         let client = self.connection().await?;
-        client
-            .call_with_timeout(request, timeout)
-            .await
-            .map_err(to_api_error)
+        let error = match client.call_with_timeout(request, timeout).await {
+            Ok(response) => return Ok(response),
+            Err(error) => error,
+        };
+        // A write is never retried, but a dead client must not stay cached.
+        if matches!(error, ClientError::Closed | ClientError::Io(_)) {
+            let mut guard = self.client.lock().await;
+            if guard
+                .as_ref()
+                .is_some_and(|stored| Arc::ptr_eq(stored, &client))
+            {
+                *guard = None;
+            }
+        }
+        Err(to_api_error(error))
     }
 
     // Holding the mutex across the initial connect stops two calls from opening
@@ -605,6 +616,64 @@ mod tests {
             })
         );
         assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+        server.await.unwrap();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[tokio::test]
+    async fn closed_write_with_timeout_is_not_retried_and_evicts_the_client() {
+        // The server accepts two connections. The first reads one request and
+        // drops; the second answers. The first call_with_timeout must fail, and
+        // the second must reconnect rather than reuse the cached closed client.
+        let socket = test_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let connections = connections.clone();
+            async move {
+                for attempt in 0..2 {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    handshake(&mut stream).await;
+                    let (request_id, request) = next_request(&mut stream).await;
+                    assert_eq!(request, ApiRequest::Status);
+                    connections.fetch_add(1, Ordering::SeqCst);
+                    if attempt == 0 {
+                        continue;
+                    }
+                    respond(
+                        &mut stream,
+                        request_id,
+                        ApiResponse::Status {
+                            pid: 1,
+                            connected: false,
+                            device: None,
+                        },
+                    )
+                    .await;
+                }
+            }
+        });
+
+        let daemon = DaemonClient::new(socket.clone());
+        let error = daemon
+            .call_with_timeout(ApiRequest::Status, Duration::from_secs(5))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ApiErrorCode::Unavailable);
+        assert_eq!(
+            error.details,
+            Some(ApiErrorDetails::Reason {
+                reason: "daemon_connection_lost".into(),
+            })
+        );
+
+        let response = daemon
+            .call_with_timeout(ApiRequest::Status, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert!(matches!(response, ApiResponse::Status { pid: 1, .. }));
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
 
         server.await.unwrap();
         let _ = std::fs::remove_file(&socket);

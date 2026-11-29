@@ -499,13 +499,15 @@ export class PanelStore {
       return false;
     }
     if (response.type !== "preset_pull") {
-      this.fail(response);
       // The guitar may have switched even when the library insert failed.
       await Promise.all([
         this.refreshState(),
         this.refreshTone(),
         this.refreshPresets(),
       ]);
+      // The transfer error is the primary failure; a read-back error must not
+      // replace it.
+      this.fail(response);
       return false;
     }
     this.baselines = {};
@@ -534,13 +536,15 @@ export class PanelStore {
       return false;
     }
     if (response.type !== "preset_push") {
-      this.fail(response);
       // A failed push may still have written some blocks or the tone.
       await Promise.all([
         this.refreshState(),
         this.refreshTone(),
         this.refreshPresets(),
       ]);
+      // The transfer error is the primary failure; a read-back error must not
+      // replace it.
+      this.fail(response);
       return false;
     }
     this.baselines = {};

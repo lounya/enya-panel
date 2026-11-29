@@ -1097,6 +1097,28 @@ describe("panel store library", () => {
     expect(store.errorText).toContain("partially updated");
   });
 
+  it("keeps the failed push block when a read-back also fails", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.presetPush).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "comp", reason: "mismatch" },
+        },
+      },
+    } as never);
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: { code: "unavailable", message: "state read failed", details: null },
+    } as never);
+    expect(await store.pushPreset("a", 1, 2)).toBe(false);
+    expect(store.errorText).toContain("Compressor");
+    expect(store.errorText).toContain("partially updated");
+  });
+
   it("updates one entry after a rename", async () => {
     const store = new PanelStore();
     store.library = [librarySummary("a"), librarySummary("b")] as never;
