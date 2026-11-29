@@ -108,6 +108,19 @@ async fn service_with_memory_library() -> (Arc<Service>, Arc<CannedTransport>) {
     (service, transport)
 }
 
+async fn nexg_se_service_with_memory_library() -> (Arc<Service>, Arc<CannedTransport>) {
+    let transport = Arc::new(CannedTransport::nexg_se());
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: ServiceConfig::embedded().profiles_toml,
+        default_scan_timeout: Duration::from_millis(100),
+        db_path: Some(":memory:".into()),
+        ..ServiceConfig::mock()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    (service, transport)
+}
+
 fn complete_tone() -> ToneState {
     ToneState {
         guitar_eq: Some(Default::default()),
@@ -3818,6 +3831,144 @@ async fn library_crud_round_trips_through_the_service() {
         service.library_get(&id).await.unwrap_err(),
         ServiceError::Library { reason, .. } if reason == "library.not_found"
     ));
+}
+
+#[tokio::test]
+async fn pull_copies_the_active_slot() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.set_tone_name(1, 0, "Solo");
+    let pulled = service.preset_pull(1, 0).await.unwrap();
+    assert_eq!(pulled.name, "Solo");
+    assert_eq!(pulled.source.as_ref().unwrap().bank, 1);
+    assert_eq!(pulled.source.as_ref().unwrap().preset, 0);
+    assert_eq!(pulled.captured_at.as_ref().unwrap().len(), 20);
+    assert!(pulled.tone.guitar_eq.is_some());
+    assert!(pulled.tone.comp.is_some());
+    assert!(pulled.tone.reverb.is_some());
+    assert!(
+        transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x31]))
+    );
+    assert!(
+        !transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x32]))
+    );
+    let (_, total) = service.library_list(0, 50).await.unwrap();
+    assert_eq!(total, 1);
+}
+
+#[tokio::test]
+async fn pull_leaves_the_guitar_on_the_pulled_slot() {
+    let (service, _transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.preset_pull(1, 0).await.unwrap();
+    let state = service.state().await.unwrap().state;
+    let tone_set = state.tone_set.unwrap();
+    assert_eq!(tone_set.bank, 1);
+    assert_eq!(tone_set.presets[1], 0);
+}
+
+#[tokio::test]
+async fn pull_rejects_an_incomplete_tone() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.drop_response_once(0x1012);
+    let error = service.preset_pull(1, 0).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.incomplete_tone"
+    ));
+    let (_, total) = service.library_list(0, 50).await.unwrap();
+    assert_eq!(total, 0);
+}
+
+#[tokio::test]
+async fn pull_rejects_a_preset_change_before_the_tone_read() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.set_tone_set_payload_after_reads(2, vec![1, 0, 0, 2, 0]);
+    let error = service.preset_pull(1, 0).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.preset_changed"
+    ));
+    let (_, total) = service.library_list(0, 50).await.unwrap();
+    assert_eq!(total, 0);
+}
+
+#[tokio::test]
+async fn pull_rejects_a_preset_change_after_the_tone_read() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.set_tone_set_payload_after_reads(3, vec![1, 0, 0, 2, 0]);
+    let error = service.preset_pull(1, 0).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.preset_changed"
+    ));
+    let (_, total) = service.library_list(0, 50).await.unwrap();
+    assert_eq!(total, 0);
+}
+
+#[tokio::test]
+async fn pull_falls_back_when_the_slot_name_is_not_ascii() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    // The decoder trims spaces, so a non-ASCII name is the stable invalid case.
+    transport.set_tone_name(1, 0, "Пресет");
+    let pulled = service.preset_pull(1, 0).await.unwrap();
+    assert_eq!(pulled.name, "1:0");
+}
+
+#[tokio::test]
+async fn pull_without_a_session_is_not_connected() {
+    let (service, _transport) = service_with_memory_library().await;
+    assert!(matches!(
+        service.preset_pull(1, 0).await.unwrap_err(),
+        ServiceError::NotConnected
+    ));
+}
+
+#[tokio::test]
+async fn pull_without_hardware_verification_is_unavailable() {
+    let (service, _transport) = nexg_se_service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.preset_pull(1, 0).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Unavailable(reason) if reason == "hardware_verified"
+    ));
+}
+
+#[tokio::test]
+async fn a_second_pull_fails_fast_with_transfer_in_progress() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.set_response_delay(Duration::from_millis(50));
+    let first = tokio::spawn({
+        let service = service.clone();
+        async move { service.preset_pull(1, 0).await }
+    });
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let second = service.preset_pull(1, 0).await.unwrap_err();
+    assert!(matches!(
+        second,
+        ServiceError::Library { reason, .. } if reason == "library.transfer_in_progress"
+    ));
+    first.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn the_transfer_guard_is_released_after_a_pull() {
+    let (service, _transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service.preset_pull(1, 0).await.unwrap();
+    service.preset_pull(1, 0).await.unwrap();
 }
 
 #[tokio::test]

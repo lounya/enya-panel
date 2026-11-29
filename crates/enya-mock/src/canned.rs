@@ -435,6 +435,14 @@ impl CannedTransport {
         inner.tone_set_after_reads = Some((reads, payload));
     }
 
+    pub fn set_tone_name(&self, bank: u8, preset: u8, name: &str) {
+        self.inner
+            .lock()
+            .unwrap()
+            .tone_names
+            .insert((bank, preset), name.to_string());
+    }
+
     pub fn set_tone_payload(&self, opcode: u16, payload: Vec<u8>) {
         self.inner
             .lock()

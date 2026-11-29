@@ -10,7 +10,8 @@ use enya_ble_api::{
 use enya_client::{
     ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CloneEqSnapshot, DeviceInfo,
     DeviceSelector, DeviceSummary, LibraryImportResult, LibraryPreset, LibraryPresetSummary,
-    StateIssue, StateIssueReason, StateSnapshot, ToneScreenSnapshot, ToneSnapshot, ToolsSnapshot,
+    LibrarySource, StateIssue, StateIssueReason, StateSnapshot, ToneScreenSnapshot, ToneSnapshot,
+    ToolsSnapshot,
 };
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, Command, CommandId,
@@ -57,6 +58,7 @@ pub struct Service {
     last_scan: Mutex<Vec<DeviceSummary>>,
     status: Mutex<ServiceStatus>,
     library: Mutex<LibrarySlot>,
+    transfer_in_progress: AtomicBool,
 }
 
 #[derive(Default)]
@@ -129,6 +131,26 @@ impl Drop for ConnectingGuard<'_> {
     }
 }
 
+struct TransferGuard<'a>(&'a AtomicBool);
+
+impl Drop for TransferGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl Service {
+    fn begin_transfer(&self) -> Result<TransferGuard<'_>, ServiceError> {
+        self.transfer_in_progress
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| TransferGuard(&self.transfer_in_progress))
+            .map_err(|_| ServiceError::Library {
+                reason: "library.transfer_in_progress".into(),
+                message: "another pull or push is already running".into(),
+            })
+    }
+}
+
 impl Service {
     pub fn new(
         transport: Arc<dyn BleTransport>,
@@ -179,6 +201,7 @@ impl Service {
                 device: None,
             }),
             library: Mutex::new(library),
+            transfer_in_progress: AtomicBool::new(false),
         })
     }
 
@@ -610,77 +633,76 @@ impl Service {
             Ok(slot) => slot,
             Err(_) => return Err(ServiceError::Unavailable("snapshot_timeout".into())),
         };
-        let result = tokio::time::timeout_at(deadline, async {
-            let previous = slot.state.tone;
-            let mut attempt = 0;
-            loop {
-                attempt += 1;
-                // A trigger retry drops the partial block; the committed base stays.
-                let mut state = if attempt == 1 {
-                    DeviceState {
-                        tone: previous,
-                        ..DeviceState::default()
-                    }
-                } else {
-                    DeviceState::default()
-                };
-                let mut missing = Vec::new();
-                for id in [
-                    CommandId::GetGuitarEq,
-                    CommandId::GetVoiceEq,
-                    CommandId::GetBtEq,
-                    CommandId::GetVoiceReverb,
-                    CommandId::GetComp,
-                    CommandId::GetDist,
-                    CommandId::GetOctave,
-                    CommandId::GetFx,
-                    CommandId::GetDry,
-                    CommandId::GetDelay,
-                    CommandId::GetReverb,
-                ] {
-                    let outcome = {
-                        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                        let plan = Self::read_plan(Command {
-                            id,
-                            params: CommandParams::None,
-                        });
-                        Self::execute_read(&session.executor, &plan).await
-                    };
-                    match outcome {
-                        Ok(PlanOutcome::Completed { events }) => {
-                            for event in &events {
-                                state.apply(event);
-                            }
-                        }
-                        Err(error) => match issue_reason(&error) {
-                            Some(reason) => missing.push(state_issue(id, reason)),
-                            None => {
-                                return Err(self.normalize_session_error(&mut slot, error).await);
-                            }
-                        },
-                    }
-                }
-                let triggered = match self.finish_read(&mut slot).await {
-                    Ok(triggered) => triggered,
-                    Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
-                };
-                if !triggered {
-                    let tone = state.tone.unwrap_or_default();
-                    slot.state.tone = Some(tone);
-                    return Ok(ToneSnapshot { tone, missing });
-                }
-                if attempt == 2 {
-                    return Err(ServiceError::Unavailable("resync".into()));
-                }
-            }
-        })
-        .await;
+        let result = tokio::time::timeout_at(deadline, self.tone_locked(&mut slot)).await;
         match result {
             Ok(result) => result,
             Err(_) => {
                 slot.needs_resync = true;
                 Self::invalidate_non_base(&mut slot);
                 Err(ServiceError::Unavailable("snapshot_timeout".into()))
+            }
+        }
+    }
+
+    async fn tone_locked(&self, slot: &mut SessionSlot) -> Result<ToneSnapshot, ServiceError> {
+        let previous = slot.state.tone;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            // A trigger retry drops the partial block; the committed base stays.
+            let mut state = if attempt == 1 {
+                DeviceState {
+                    tone: previous,
+                    ..DeviceState::default()
+                }
+            } else {
+                DeviceState::default()
+            };
+            let mut missing = Vec::new();
+            for id in [
+                CommandId::GetGuitarEq,
+                CommandId::GetVoiceEq,
+                CommandId::GetBtEq,
+                CommandId::GetVoiceReverb,
+                CommandId::GetComp,
+                CommandId::GetDist,
+                CommandId::GetOctave,
+                CommandId::GetFx,
+                CommandId::GetDry,
+                CommandId::GetDelay,
+                CommandId::GetReverb,
+            ] {
+                let outcome = {
+                    let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                    let plan = Self::read_plan(Command {
+                        id,
+                        params: CommandParams::None,
+                    });
+                    Self::execute_read(&session.executor, &plan).await
+                };
+                match outcome {
+                    Ok(PlanOutcome::Completed { events }) => {
+                        for event in &events {
+                            state.apply(event);
+                        }
+                    }
+                    Err(error) => match issue_reason(&error) {
+                        Some(reason) => missing.push(state_issue(id, reason)),
+                        None => return Err(self.normalize_session_error(slot, error).await),
+                    },
+                }
+            }
+            let triggered = match self.finish_read(slot).await {
+                Ok(triggered) => triggered,
+                Err(error) => return Err(self.normalize_session_error(slot, error).await),
+            };
+            if !triggered {
+                let tone = state.tone.unwrap_or_default();
+                slot.state.tone = Some(tone);
+                return Ok(ToneSnapshot { tone, missing });
+            }
+            if attempt == 2 {
+                return Err(ServiceError::Unavailable("resync".into()));
             }
         }
     }
@@ -1096,6 +1118,69 @@ impl Service {
         slot.state.tone = None;
         slot.state.clone_eq = None;
         Ok(actual)
+    }
+
+    pub async fn preset_pull(&self, bank: u8, preset: u8) -> Result<LibraryPreset, ServiceError> {
+        validate_preset_index(bank, preset)?;
+        let library = self.library()?;
+        let _transfer = self.begin_transfer()?;
+        let mut slot = self.session.lock().await;
+        let prepared: Result<(ToneState, String, Option<LibrarySource>), ServiceError> = async {
+            let selected = self.preset_select_once(&mut slot, bank, preset).await?;
+            if selected.bank != bank || selected.presets[usize::from(bank)] != preset {
+                return Err(preset_changed());
+            }
+            let before = {
+                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                Self::read_tone_set(&session.executor).await?
+            };
+            if before != selected {
+                return Err(preset_changed());
+            }
+            let snapshot = self.tone_locked(&mut slot).await?;
+            if !snapshot.missing.is_empty() {
+                return Err(incomplete_tone());
+            }
+            let after = {
+                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                Self::read_tone_set(&session.executor).await?
+            };
+            if after != selected {
+                return Err(preset_changed());
+            }
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+            let raw_name = Self::read_tone_name(&session.executor, bank, preset)
+                .await?
+                .name;
+            let name = if validate_preset_name(&raw_name).is_ok() {
+                raw_name
+            } else {
+                format!("{bank}:{preset}")
+            };
+            let source = if session.summary.id.is_empty() {
+                None
+            } else {
+                Some(LibrarySource {
+                    device_id: session.summary.id.clone(),
+                    device_name: session.summary.name.clone(),
+                    bank,
+                    preset,
+                })
+            };
+            Ok((snapshot.tone, name, source))
+        }
+        .await;
+        drop(slot);
+        let (tone, name, source) = prepared?;
+        library
+            .insert(NewLibraryPreset {
+                name,
+                tone,
+                source,
+                captured_at: Some(crate::library::now_timestamp()),
+            })
+            .await
+            .map_err(library_service_error)
     }
 
     async fn refresh_expected(
@@ -2883,6 +2968,20 @@ impl Service {
                 result => return result.map_err(Into::into),
             }
         }
+    }
+}
+
+fn preset_changed() -> ServiceError {
+    ServiceError::Library {
+        reason: "library.preset_changed".into(),
+        message: "the active preset changed during the transfer".into(),
+    }
+}
+
+fn incomplete_tone() -> ServiceError {
+    ServiceError::Library {
+        reason: "library.incomplete_tone".into(),
+        message: "the tone snapshot is incomplete".into(),
     }
 }
 
