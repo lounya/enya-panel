@@ -98,9 +98,9 @@ async fn service_with_memory_library() -> (Arc<Service>, Arc<CannedTransport>) {
     let transport = Arc::new(CannedTransport::nexg2());
     let config = ServiceConfig {
         command_map_toml: TEST_COMMANDS,
-        profiles_toml: ServiceConfig::embedded().profiles_toml,
         db_path: Some(":memory:".into()),
         executor_timeout: Duration::from_millis(100),
+        // mock() carries the verified nexg2 profile the pull/push tests need.
         ..ServiceConfig::mock()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
