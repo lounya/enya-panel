@@ -51,6 +51,42 @@ pub enum ApiRequest {
         name: String,
         allow_destructive: bool,
     },
+    LibraryList {
+        offset: u32,
+        limit: u32,
+    },
+    LibraryGet {
+        id: String,
+    },
+    LibraryRename {
+        id: String,
+        name: String,
+    },
+    LibraryCopy {
+        id: String,
+    },
+    LibraryDelete {
+        id: String,
+        allow_destructive: bool,
+    },
+    LibraryImport {
+        path: String,
+    },
+    LibraryExport {
+        path: String,
+        ids: Option<Vec<String>>,
+        overwrite: bool,
+    },
+    PresetPull {
+        bank: u8,
+        preset: u8,
+    },
+    PresetPush {
+        id: String,
+        bank: u8,
+        preset: u8,
+        allow_destructive: bool,
+    },
     Shutdown,
 }
 
@@ -107,6 +143,31 @@ pub enum ApiResponse {
         tone_set: Option<ToneSetState>,
         preset_name: Option<ToneNameState>,
         missing: Vec<StateIssue>,
+    },
+    LibraryList {
+        presets: Vec<LibraryPresetSummary>,
+        total: u32,
+    },
+    LibraryPreset {
+        preset: LibraryPreset,
+    },
+    LibraryRename {
+        preset: LibraryPresetSummary,
+    },
+    LibraryCopy {
+        preset: LibraryPresetSummary,
+    },
+    LibraryImport {
+        result: LibraryImportResult,
+    },
+    LibraryExport {
+        exported: usize,
+    },
+    PresetPull {
+        preset: LibraryPreset,
+    },
+    PresetPush {
+        result: PresetPushResult,
     },
     Value {
         value: ApiValue,
@@ -195,6 +256,48 @@ pub struct ToneSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LibrarySource {
+    pub device_id: String,
+    pub device_name: Option<String>,
+    pub bank: u8,
+    pub preset: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LibraryPresetSummary {
+    pub id: String,
+    pub name: String,
+    pub source: Option<LibrarySource>,
+    pub captured_at: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LibraryPreset {
+    pub id: String,
+    pub name: String,
+    pub tone: ToneState,
+    pub source: Option<LibrarySource>,
+    pub captured_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LibraryImportResult {
+    pub imported: usize,
+    pub renamed: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PresetPushResult {
+    pub bank: u8,
+    pub preset: u8,
+    pub name: String,
+    pub tone: ToneState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ToneScreenSnapshot {
     pub tone: ToneState,
     pub active_state: Option<u8>,
@@ -235,6 +338,7 @@ pub enum ApiErrorCode {
     Unsupported,
     ConfirmationRequired,
     EffectNotApplied,
+    Library,
     Unavailable,
     Internal,
 }
@@ -261,6 +365,10 @@ pub enum ApiErrorDetails {
         device: String,
         characteristic: Option<String>,
         property: Option<String>,
+    },
+    ToneBlock {
+        block: String,
+        reason: String,
     },
 }
 
@@ -332,10 +440,24 @@ impl ApiRequest {
             | Self::Tools
             | Self::CloneEq
             | Self::Presets
-            | Self::ToneScreen => true,
+            | Self::ToneScreen
+            | Self::LibraryList { .. }
+            | Self::LibraryGet { .. }
+            | Self::LibraryExport {
+                overwrite: true, ..
+            } => true,
             Self::SetCapability { .. }
             | Self::PresetSelect { .. }
             | Self::PresetRename { .. }
+            | Self::LibraryRename { .. }
+            | Self::LibraryCopy { .. }
+            | Self::LibraryDelete { .. }
+            | Self::LibraryImport { .. }
+            | Self::LibraryExport {
+                overwrite: false, ..
+            }
+            | Self::PresetPull { .. }
+            | Self::PresetPush { .. }
             | Self::Hello { .. }
             | Self::Shutdown => false,
         }
@@ -486,6 +608,195 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<ApiResponse>(&json).unwrap(),
             response
+        );
+    }
+
+    fn complete_tone() -> ToneState {
+        ToneState {
+            guitar_eq: Some(Default::default()),
+            voice_eq: Some(Default::default()),
+            bt_eq: Some(Default::default()),
+            voice_reverb: Some(Default::default()),
+            comp: Some(Default::default()),
+            dist: Some(Default::default()),
+            octave: Some(Default::default()),
+            fx: Some(Default::default()),
+            dry: Some(Default::default()),
+            delay: Some(Default::default()),
+            reverb: Some(Default::default()),
+        }
+    }
+
+    #[test]
+    fn library_requests_round_trip() {
+        let requests = vec![
+            ApiRequest::LibraryList {
+                offset: 20,
+                limit: 200,
+            },
+            ApiRequest::LibraryGet { id: "id-1".into() },
+            ApiRequest::LibraryRename {
+                id: "id-1".into(),
+                name: "Solo".into(),
+            },
+            ApiRequest::LibraryCopy { id: "id-1".into() },
+            ApiRequest::LibraryDelete {
+                id: "id-1".into(),
+                allow_destructive: true,
+            },
+            ApiRequest::LibraryImport {
+                path: "/tmp/in.json".into(),
+            },
+            ApiRequest::LibraryExport {
+                path: "/tmp/out.json".into(),
+                ids: Some(vec!["id-1".into()]),
+                overwrite: true,
+            },
+            ApiRequest::PresetPull { bank: 1, preset: 0 },
+            ApiRequest::PresetPush {
+                id: "id-1".into(),
+                bank: 1,
+                preset: 2,
+                allow_destructive: true,
+            },
+        ];
+        for request in requests {
+            let json = serde_json::to_string(&request).unwrap();
+            assert_eq!(serde_json::from_str::<ApiRequest>(&json).unwrap(), request);
+        }
+    }
+
+    #[test]
+    fn library_responses_round_trip() {
+        let summary = LibraryPresetSummary {
+            id: "id-1".into(),
+            name: "Solo".into(),
+            source: Some(LibrarySource {
+                device_id: "dev".into(),
+                device_name: Some("ENYA_NEXG_SE".into()),
+                bank: 1,
+                preset: 0,
+            }),
+            captured_at: Some("2026-11-29T12:00:00Z".into()),
+            updated_at: "2026-11-29T12:00:00Z".into(),
+        };
+        let preset = LibraryPreset {
+            id: summary.id.clone(),
+            name: summary.name.clone(),
+            tone: complete_tone(),
+            source: summary.source.clone(),
+            captured_at: summary.captured_at.clone(),
+            created_at: summary.updated_at.clone(),
+            updated_at: summary.updated_at.clone(),
+        };
+        let responses = vec![
+            ApiResponse::LibraryList {
+                presets: vec![summary.clone()],
+                total: 1,
+            },
+            ApiResponse::LibraryPreset {
+                preset: preset.clone(),
+            },
+            ApiResponse::LibraryRename {
+                preset: summary.clone(),
+            },
+            ApiResponse::LibraryCopy {
+                preset: summary.clone(),
+            },
+            ApiResponse::LibraryImport {
+                result: LibraryImportResult {
+                    imported: 2,
+                    renamed: 1,
+                },
+            },
+            ApiResponse::LibraryExport { exported: 1 },
+            ApiResponse::PresetPull {
+                preset: preset.clone(),
+            },
+            ApiResponse::PresetPush {
+                result: PresetPushResult {
+                    bank: 1,
+                    preset: 2,
+                    name: "Solo".into(),
+                    tone: complete_tone(),
+                },
+            },
+        ];
+        for response in responses {
+            let json = serde_json::to_string(&response).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ApiResponse>(&json).unwrap(),
+                response
+            );
+        }
+    }
+
+    #[test]
+    fn library_list_of_five_hundred_records_fits_the_wire_limit() {
+        let presets = (0..500)
+            .map(|index| LibraryPresetSummary {
+                id: format!("{index:08x}-0000-4000-8000-000000000000"),
+                name: "1234567890abcdef".into(),
+                source: Some(LibrarySource {
+                    device_id: "d".repeat(64),
+                    device_name: Some("n".repeat(64)),
+                    bank: 3,
+                    preset: 4,
+                }),
+                captured_at: Some("2026-11-29T12:00:00Z".into()),
+                updated_at: "2026-11-29T12:00:00Z".into(),
+            })
+            .collect();
+        let response = ApiResponse::LibraryList {
+            presets,
+            total: 500,
+        };
+        let encoded = serde_json::to_vec(&response).unwrap();
+        assert!(
+            encoded.len() < crate::wire::MAX_RECORD_LEN,
+            "encoded {} bytes",
+            encoded.len()
+        );
+    }
+
+    #[test]
+    fn tone_block_details_round_trip() {
+        let details = ApiErrorDetails::ToneBlock {
+            block: "comp".into(),
+            reason: "mismatch".into(),
+        };
+        let json = serde_json::to_string(&details).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"tone_block","data":{"block":"comp","reason":"mismatch"}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ApiErrorDetails>(&json).unwrap(),
+            details
+        );
+    }
+
+    #[test]
+    fn library_reason_details_round_trip() {
+        let details = ApiErrorDetails::Reason {
+            reason: "library.not_found".into(),
+        };
+        let json = serde_json::to_string(&details).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"reason","data":{"reason":"library.not_found"}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ApiErrorDetails>(&json).unwrap(),
+            details
+        );
+    }
+
+    #[test]
+    fn library_error_code_is_library() {
+        assert_eq!(
+            serde_json::to_string(&ApiErrorCode::Library).unwrap(),
+            "\"library\""
         );
     }
 }

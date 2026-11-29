@@ -414,6 +414,7 @@ fn error_message(error: &ClientError) -> String {
         Some(ApiErrorDetails::Reason { .. } | ApiErrorDetails::GattCache { .. }) => {
             api.message.clone()
         }
+        Some(_) => api.message.clone(),
         None => error.to_string(),
     }
 }

@@ -514,6 +514,17 @@ async fn dispatch_request(
             .map(|name| ApiResponse::Value {
                 value: ApiValue::ToneName(name),
             }),
+        ApiRequest::LibraryList { .. }
+        | ApiRequest::LibraryGet { .. }
+        | ApiRequest::LibraryRename { .. }
+        | ApiRequest::LibraryCopy { .. }
+        | ApiRequest::LibraryDelete { .. }
+        | ApiRequest::LibraryImport { .. }
+        | ApiRequest::LibraryExport { .. }
+        | ApiRequest::PresetPull { .. }
+        | ApiRequest::PresetPush { .. } => Err(ServiceError::Unavailable(
+            "preset library is not implemented yet".into(),
+        )),
         ApiRequest::Disconnect => service.disconnect().await.map(|()| ApiResponse::Ok),
         ApiRequest::Hello { .. } => Err(ServiceError::InvalidArgument(
             "unexpected hello after the handshake".into(),

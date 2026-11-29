@@ -360,6 +360,11 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
             }
             ApiRequest::Shutdown => ApiResponse::Ok,
             ApiRequest::Disconnect => ApiResponse::Ok,
+            _ => ApiResponse::Error {
+                code: ApiErrorCode::Library,
+                message: "not implemented".into(),
+                details: None,
+            },
         };
         let message = ServerMessage::Response {
             request_id,
