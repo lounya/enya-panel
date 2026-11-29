@@ -2,7 +2,9 @@ use crate::capability::{build_capability_views, is_stage3_id, is_tools_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
 use crate::get::command_for;
-use enya_ble_api::{BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter};
+use enya_ble_api::{
+    BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter,
+};
 use enya_client::{
     ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CloneEqSnapshot, DeviceInfo,
     DeviceSelector, DeviceSummary, StateIssue, StateIssueReason, StateSnapshot, ToneSnapshot,
@@ -19,7 +21,7 @@ use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::command_map::{CommandSpec, SwitchPolicy, ToneMode};
 use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
-use enya_protocol::link::{LinkConfig, LinkError, LinkHandle, LinkTask};
+use enya_protocol::link::{LinkConfig, LinkError, LinkEvent, LinkHandle, LinkTask};
 use enya_protocol::plan::{CommandPlan, PlanError, PlanOutcome, PlanStep};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +59,14 @@ struct SessionSlot {
     session: Option<DeviceSession>,
     state: DeviceState,
     preset_cache: PresetCache,
+    link_events: Option<broadcast::Receiver<LinkEvent>>,
+    needs_resync: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drain {
+    Clean,
+    Trigger,
 }
 
 #[derive(Debug, Default)]
@@ -223,7 +233,11 @@ impl Service {
             None => None,
         };
         if let Some(summary) = early {
-            return Ok(summary);
+            match self.drain_link_events(&mut slot).await {
+                Ok(_) => return Ok(summary),
+                Err(ServiceError::NotConnected) => {}
+                Err(error) => return Err(error),
+            }
         }
         self.connecting.store(true, Ordering::SeqCst);
         let _connecting = ConnectingGuard(&self.connecting);
@@ -269,7 +283,7 @@ impl Service {
                 return Err(error);
             }
         };
-        let (link, _link_events) = LinkTask::spawn(
+        let (link, link_events) = LinkTask::spawn(
             self.transport.clone(),
             device_id.clone(),
             write_characteristic,
@@ -289,11 +303,18 @@ impl Service {
                 ..Default::default()
             },
         );
-        if let Err(error) = Self::resync(&executor, &mut slot.state).await {
-            let _ = link.shutdown().await;
-            let _ = self.transport.disconnect(&device_id).await;
+        slot.link_events = Some(link_events);
+        slot.needs_resync = false;
+        slot.state = DeviceState::default();
+        slot.preset_cache = PresetCache::default();
+        if let Err(error) = self.resync(&executor, &mut slot.state).await {
+            let _ = tokio::time::timeout(Duration::from_secs(2), link.shutdown()).await;
+            self.best_effort_disconnect(&device_id).await;
+            slot.session = None;
+            slot.link_events = None;
             slot.state = DeviceState::default();
             slot.preset_cache = PresetCache::default();
+            slot.needs_resync = false;
             return Err(error);
         }
         slot.session = Some(DeviceSession {
@@ -312,34 +333,14 @@ impl Service {
 
     pub async fn disconnect(&self) -> Result<(), ServiceError> {
         let mut slot = self.session.lock().await;
-        let session = slot.session.take();
-        slot.state = DeviceState::default();
-        slot.preset_cache = PresetCache::default();
-        let mut first_error: Option<ServiceError> = None;
-        if let Some(session) = session {
-            if let Err(error) = session.link.shutdown().await {
-                first_error = Some(ServiceError::Link(error));
-            }
-            if let Err(error) = self.transport.disconnect(&session.device_id).await
-                && first_error.is_none()
-            {
-                first_error = Some(ServiceError::Ble(error));
-            }
-        }
-        *self.status.lock().unwrap() = ServiceStatus {
-            connected: false,
-            device: None,
-        };
-        match first_error {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        self.cleanup_session(&mut slot).await;
+        Ok(())
     }
 
     pub async fn info(&self) -> Result<DeviceInfo, ServiceError> {
-        let slot = self.session.lock().await;
-        if slot.session.is_none() {
-            return Err(ServiceError::NotConnected);
+        let mut slot = self.session.lock().await;
+        if let Err(error) = self.prepare_session(&mut slot).await {
+            return Err(self.normalize_session_error(&mut slot, error).await);
         }
         let state = &slot.state;
         let missing = |field: &str| ServiceError::Internal(format!("{field} missing after resync"));
@@ -356,21 +357,8 @@ impl Service {
 
     pub async fn capabilities(&self) -> Result<CapabilitiesInfo, ServiceError> {
         let mut slot = self.session.lock().await;
-        if slot.state.version.is_none() {
-            let outcome = {
-                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                let plan = Self::read_plan(Command {
-                    id: CommandId::GetVersion,
-                    params: CommandParams::None,
-                });
-                Self::execute_read(&session.executor, &plan).await
-            };
-            // A failed version read keeps the stage 2 views; only stage 3 needs the name.
-            if let Ok(PlanOutcome::Completed { events }) = outcome {
-                for event in &events {
-                    slot.state.apply(event);
-                }
-            }
+        if let Err(error) = self.prepare_session(&mut slot).await {
+            return Err(self.normalize_session_error(&mut slot, error).await);
         }
         let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
         let mut capabilities = build_capability_views(&session.profile, &self.command_map);
@@ -398,35 +386,40 @@ impl Service {
         preset: Option<u8>,
     ) -> Result<ApiValue, ServiceError> {
         let mut slot = self.session.lock().await;
-        let SessionSlot {
-            session,
-            state,
-            preset_cache: _,
-        } = &mut *slot;
-        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
-        let (id, params) = command_for(path, bank, preset)?;
-        let plan = CommandPlan {
-            steps: vec![PlanStep {
-                command: Command { id, params },
-                timeout: None,
-                requires_fresh_state: false,
-            }],
-            allow_destructive: false,
-        };
-        let outcome = Self::execute_read(&session.executor, &plan).await?;
-        let PlanOutcome::Completed { events } = outcome;
-        for event in &events {
-            state.apply(event);
+        let result: Result<ApiValue, ServiceError> = async {
+            let SessionSlot { session, state, .. } = &mut *slot;
+            let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+            let (id, params) = command_for(path, bank, preset)?;
+            let plan = CommandPlan {
+                steps: vec![PlanStep {
+                    command: Command { id, params },
+                    timeout: None,
+                    requires_fresh_state: false,
+                }],
+                allow_destructive: false,
+            };
+            let outcome = Self::execute_read(&session.executor, &plan).await?;
+            let PlanOutcome::Completed { events } = outcome;
+            for event in &events {
+                state.apply(event);
+            }
+            events
+                .first()
+                .and_then(ApiValue::from_event)
+                .ok_or_else(|| ServiceError::Internal(format!("no value returned for {path}")))
         }
-        events
-            .first()
-            .and_then(ApiValue::from_event)
-            .ok_or_else(|| ServiceError::Internal(format!("no value returned for {path}")))
+        .await;
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
+        }
     }
 
     pub async fn state(&self) -> Result<StateSnapshot, ServiceError> {
         let mut slot = self.session.lock().await;
-        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+        if let Err(error) = self.prepare_session(&mut slot).await {
+            return Err(self.normalize_session_error(&mut slot, error).await);
+        }
         // The stage 3 blocks have their own reads; a stage 2 refresh keeps them.
         let mut state = DeviceState {
             tone: slot.state.tone,
@@ -447,11 +440,15 @@ impl Service {
             CommandId::GetWirelessPair,
             CommandId::GetLamp,
         ] {
-            let plan = Self::read_plan(Command {
-                id,
-                params: CommandParams::None,
-            });
-            match Self::execute_read(&session.executor, &plan).await {
+            let outcome = {
+                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                let plan = Self::read_plan(Command {
+                    id,
+                    params: CommandParams::None,
+                });
+                Self::execute_read(&session.executor, &plan).await
+            };
+            match outcome {
                 Ok(PlanOutcome::Completed { events }) => {
                     for event in &events {
                         state.apply(event);
@@ -459,7 +456,7 @@ impl Service {
                 }
                 Err(error) => match issue_reason(&error) {
                     Some(reason) => missing.push(state_issue(id, reason)),
-                    None => return Err(error),
+                    None => return Err(self.normalize_session_error(&mut slot, error).await),
                 },
             }
         }
@@ -469,45 +466,55 @@ impl Service {
 
     pub async fn tone(&self) -> Result<ToneSnapshot, ServiceError> {
         let mut slot = self.session.lock().await;
-        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-        // Start from the previous block so a failed read keeps its last value.
-        let mut state = DeviceState {
-            tone: slot.state.tone,
-            ..DeviceState::default()
-        };
-        let mut missing = Vec::new();
-        for id in [
-            CommandId::GetGuitarEq,
-            CommandId::GetVoiceEq,
-            CommandId::GetBtEq,
-            CommandId::GetVoiceReverb,
-            CommandId::GetComp,
-            CommandId::GetDist,
-            CommandId::GetOctave,
-            CommandId::GetFx,
-            CommandId::GetDry,
-            CommandId::GetDelay,
-            CommandId::GetReverb,
-        ] {
-            let plan = Self::read_plan(Command {
-                id,
-                params: CommandParams::None,
-            });
-            match Self::execute_read(&session.executor, &plan).await {
-                Ok(PlanOutcome::Completed { events }) => {
-                    for event in &events {
-                        state.apply(event);
+        let result: Result<ToneSnapshot, ServiceError> = async {
+            // Start from the previous block so a failed read keeps its last value.
+            let mut state = DeviceState {
+                tone: slot.state.tone,
+                ..DeviceState::default()
+            };
+            let mut missing = Vec::new();
+            for id in [
+                CommandId::GetGuitarEq,
+                CommandId::GetVoiceEq,
+                CommandId::GetBtEq,
+                CommandId::GetVoiceReverb,
+                CommandId::GetComp,
+                CommandId::GetDist,
+                CommandId::GetOctave,
+                CommandId::GetFx,
+                CommandId::GetDry,
+                CommandId::GetDelay,
+                CommandId::GetReverb,
+            ] {
+                let outcome = {
+                    let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                    let plan = Self::read_plan(Command {
+                        id,
+                        params: CommandParams::None,
+                    });
+                    Self::execute_read(&session.executor, &plan).await
+                };
+                match outcome {
+                    Ok(PlanOutcome::Completed { events }) => {
+                        for event in &events {
+                            state.apply(event);
+                        }
                     }
+                    Err(error) => match issue_reason(&error) {
+                        Some(reason) => missing.push(state_issue(id, reason)),
+                        None => return Err(error),
+                    },
                 }
-                Err(error) => match issue_reason(&error) {
-                    Some(reason) => missing.push(state_issue(id, reason)),
-                    None => return Err(error),
-                },
             }
+            let tone = state.tone.unwrap_or_default();
+            slot.state.tone = Some(tone);
+            Ok(ToneSnapshot { tone, missing })
         }
-        let tone = state.tone.unwrap_or_default();
-        slot.state.tone = Some(tone);
-        Ok(ToneSnapshot { tone, missing })
+        .await;
+        match result {
+            Ok(snapshot) => Ok(snapshot),
+            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
+        }
     }
 
     pub async fn tools(&self) -> Result<ToolsSnapshot, ServiceError> {
@@ -542,7 +549,7 @@ impl Service {
                     tools: previous.unwrap_or_default(),
                     missing: vec![state_issue(CommandId::GetTools, reason)],
                 }),
-                None => Err(error),
+                None => Err(self.normalize_session_error(&mut slot, error).await),
             },
         }
     }
@@ -579,7 +586,7 @@ impl Service {
                     clone_eq: previous.unwrap_or_default(),
                     missing: vec![state_issue(CommandId::GetCloneEq, reason)],
                 }),
-                None => Err(error),
+                None => Err(self.normalize_session_error(&mut slot, error).await),
             },
         }
     }
@@ -610,95 +617,98 @@ impl Service {
     pub async fn preset_select(&self, bank: u8, preset: u8) -> Result<ToneSetState, ServiceError> {
         validate_preset_index(bank, preset)?;
         let mut slot = self.session.lock().await;
-        let SessionSlot {
-            session,
-            state,
-            preset_cache: _,
-        } = &mut *slot;
-        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
-        if !session.profile.hardware_verified {
-            return Err(ServiceError::Unavailable("hardware_verified".into()));
-        }
-        let spec = self
-            .command_map
-            .spec(CommandId::SetToneSet)
-            .ok_or_else(|| ServiceError::Unavailable("preset.grid.select".into()))?;
-        preset_select_available(spec.tone_mode, spec.effect_verified)?;
-        if self.command_map.spec(CommandId::GetActiveState).is_none() {
-            return Err(ServiceError::Unavailable("active_state".into()));
-        }
-        let mode = spec.tone_mode;
-        let needs_mode = matches!(mode, ToneMode::Single { .. } | ToneMode::PerBank { .. });
-        if needs_mode && self.command_map.spec(CommandId::SetToneMode).is_none() {
-            return Err(ServiceError::Unavailable("tone_mode".into()));
-        }
+        let result: Result<ToneSetState, ServiceError> = async {
+            let SessionSlot { session, state, .. } = &mut *slot;
+            let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+            if !session.profile.hardware_verified {
+                return Err(ServiceError::Unavailable("hardware_verified".into()));
+            }
+            let spec = self
+                .command_map
+                .spec(CommandId::SetToneSet)
+                .ok_or_else(|| ServiceError::Unavailable("preset.grid.select".into()))?;
+            preset_select_available(spec.tone_mode, spec.effect_verified)?;
+            if self.command_map.spec(CommandId::GetActiveState).is_none() {
+                return Err(ServiceError::Unavailable("active_state".into()));
+            }
+            let mode = spec.tone_mode;
+            let needs_mode = matches!(mode, ToneMode::Single { .. } | ToneMode::PerBank { .. });
+            if needs_mode && self.command_map.spec(CommandId::SetToneMode).is_none() {
+                return Err(ServiceError::Unavailable("tone_mode".into()));
+            }
 
-        Self::require_active_guitar(state, &session.executor).await?;
-        let current = Self::read_tone_set(&session.executor).await?;
-        let mut expected = current;
-        expected.bank = bank;
-        expected.presets[usize::from(bank)] = preset;
-
-        if needs_mode {
             Self::require_active_guitar(state, &session.executor).await?;
-            let mode_value = match mode {
-                ToneMode::Single { mode } => mode,
-                ToneMode::PerBank { modes } => modes[usize::from(bank)],
-                _ => unreachable!("needs_mode only covers single and per-bank"),
-            };
+            let current = Self::read_tone_set(&session.executor).await?;
+            let mut expected = current;
+            expected.bank = bank;
+            expected.presets[usize::from(bank)] = preset;
+
+            if needs_mode {
+                Self::require_active_guitar(state, &session.executor).await?;
+                let mode_value = match mode {
+                    ToneMode::Single { mode } => mode,
+                    ToneMode::PerBank { modes } => modes[usize::from(bank)],
+                    _ => unreachable!("needs_mode only covers single and per-bank"),
+                };
+                let plan = CommandPlan {
+                    steps: vec![PlanStep {
+                        command: Command {
+                            id: CommandId::SetToneMode,
+                            params: CommandParams::ToneMode { mode: mode_value },
+                        },
+                        timeout: None,
+                        requires_fresh_state: false,
+                    }],
+                    allow_destructive: false,
+                };
+                Self::execute_write(&session.executor, &plan).await?;
+                if spec.mode_settle_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(spec.mode_settle_ms)).await;
+                }
+            }
+
+            Self::require_active_guitar(state, &session.executor).await?;
             let plan = CommandPlan {
                 steps: vec![PlanStep {
                     command: Command {
-                        id: CommandId::SetToneMode,
-                        params: CommandParams::ToneMode { mode: mode_value },
+                        id: CommandId::SetToneSet,
+                        params: CommandParams::ToneSet {
+                            bank: expected.bank,
+                            presets: expected.presets,
+                        },
                     },
                     timeout: None,
                     requires_fresh_state: false,
                 }],
                 allow_destructive: false,
             };
-            Self::execute_write(&session.executor, &plan).await?;
-            if spec.mode_settle_ms > 0 {
-                tokio::time::sleep(Duration::from_millis(spec.mode_settle_ms)).await;
-            }
-        }
-
-        Self::require_active_guitar(state, &session.executor).await?;
-        let plan = CommandPlan {
-            steps: vec![PlanStep {
-                command: Command {
-                    id: CommandId::SetToneSet,
-                    params: CommandParams::ToneSet {
-                        bank: expected.bank,
-                        presets: expected.presets,
-                    },
-                },
-                timeout: None,
-                requires_fresh_state: false,
-            }],
-            allow_destructive: false,
-        };
-        if let Err(error) = Self::execute_write(&session.executor, &plan).await {
-            state.tone_set = None;
-            return Err(error);
-        }
-        let actual = match Self::read_tone_set(&session.executor).await {
-            Ok(actual) => actual,
-            Err(error) => {
+            if let Err(error) = Self::execute_write(&session.executor, &plan).await {
                 state.tone_set = None;
                 return Err(error);
             }
-        };
-        state.tone_set = Some(actual.clone());
-        if actual != expected {
-            return Err(ServiceError::EffectNotApplied {
-                details: ApiErrorDetails::ToneSet { expected, actual },
-            });
+            let actual = match Self::read_tone_set(&session.executor).await {
+                Ok(actual) => actual,
+                Err(error) => {
+                    state.tone_set = None;
+                    return Err(error);
+                }
+            };
+            state.tone_set = Some(actual.clone());
+            if actual != expected {
+                return Err(ServiceError::EffectNotApplied {
+                    details: ApiErrorDetails::ToneSet { expected, actual },
+                });
+            }
+            // The tone chain follows the selected preset; tools and lamp are global.
+            state.tone = None;
+            state.clone_eq = None;
+            Ok(actual)
         }
-        // The tone chain follows the selected preset; tools and lamp are global.
-        state.tone = None;
-        state.clone_eq = None;
-        Ok(actual)
+        .await;
+        match result {
+            Ok(actual) => Ok(actual),
+            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
+        }
     }
 
     pub async fn preset_rename(
@@ -710,64 +720,71 @@ impl Service {
     ) -> Result<ToneNameState, ServiceError> {
         validate_preset_index(bank, preset)?;
         let mut slot = self.session.lock().await;
-        let SessionSlot {
-            session,
-            state: _,
-            preset_cache,
-        } = &mut *slot;
-        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
-        if !session.profile.hardware_verified {
-            return Err(ServiceError::Unavailable("hardware_verified".into()));
-        }
-        let spec = self
-            .command_map
-            .spec(CommandId::SaveToneName)
-            .ok_or_else(|| ServiceError::Unavailable("preset.grid.rename".into()))?;
-        if !spec.effect_verified {
-            return Err(ServiceError::Unavailable("effect_verified".into()));
-        }
-        if !allow_destructive {
-            return Err(ServiceError::ConfirmationRequired);
-        }
-        validate_preset_name(name)?;
-        let expected = ToneNameState {
-            bank,
-            preset,
-            name: name.to_string(),
-        };
-        let plan = CommandPlan {
-            steps: vec![PlanStep {
-                command: Command {
-                    id: CommandId::SaveToneName,
-                    params: CommandParams::SaveToneName {
-                        bank,
-                        preset,
-                        name: name.to_string(),
+        let result: Result<ToneNameState, ServiceError> = async {
+            let SessionSlot {
+                session,
+                preset_cache,
+                ..
+            } = &mut *slot;
+            let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+            if !session.profile.hardware_verified {
+                return Err(ServiceError::Unavailable("hardware_verified".into()));
+            }
+            let spec = self
+                .command_map
+                .spec(CommandId::SaveToneName)
+                .ok_or_else(|| ServiceError::Unavailable("preset.grid.rename".into()))?;
+            if !spec.effect_verified {
+                return Err(ServiceError::Unavailable("effect_verified".into()));
+            }
+            if !allow_destructive {
+                return Err(ServiceError::ConfirmationRequired);
+            }
+            validate_preset_name(name)?;
+            let expected = ToneNameState {
+                bank,
+                preset,
+                name: name.to_string(),
+            };
+            let plan = CommandPlan {
+                steps: vec![PlanStep {
+                    command: Command {
+                        id: CommandId::SaveToneName,
+                        params: CommandParams::SaveToneName {
+                            bank,
+                            preset,
+                            name: name.to_string(),
+                        },
                     },
-                },
-                timeout: None,
-                requires_fresh_state: false,
-            }],
-            allow_destructive: true,
-        };
-        if let Err(error) = Self::execute_write(&session.executor, &plan).await {
-            preset_cache.remove(bank, preset);
-            return Err(error);
-        }
-        let actual = match Self::read_tone_name(&session.executor, bank, preset).await {
-            Ok(actual) => actual,
-            Err(error) => {
+                    timeout: None,
+                    requires_fresh_state: false,
+                }],
+                allow_destructive: true,
+            };
+            if let Err(error) = Self::execute_write(&session.executor, &plan).await {
                 preset_cache.remove(bank, preset);
                 return Err(error);
             }
-        };
-        preset_cache.insert(actual.bank, actual.preset, actual.name.clone());
-        if actual != expected {
-            return Err(ServiceError::EffectNotApplied {
-                details: ApiErrorDetails::ToneName { expected, actual },
-            });
+            let actual = match Self::read_tone_name(&session.executor, bank, preset).await {
+                Ok(actual) => actual,
+                Err(error) => {
+                    preset_cache.remove(bank, preset);
+                    return Err(error);
+                }
+            };
+            preset_cache.insert(actual.bank, actual.preset, actual.name.clone());
+            if actual != expected {
+                return Err(ServiceError::EffectNotApplied {
+                    details: ApiErrorDetails::ToneName { expected, actual },
+                });
+            }
+            Ok(actual)
         }
-        Ok(actual)
+        .await;
+        match result {
+            Ok(actual) => Ok(actual),
+            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
+        }
     }
 
     pub async fn wireless_pair(
@@ -777,39 +794,45 @@ impl Service {
         allow_destructive: bool,
     ) -> Result<(), ServiceError> {
         let mut slot = self.session.lock().await;
-        let SessionSlot {
-            session,
-            state,
-            preset_cache: _,
-        } = &mut *slot;
-        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
-        let spec = self
-            .command_map
-            .spec(CommandId::SetWirelessPair)
-            .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
-        Self::require_nexg_se(state, &session.executor).await?;
-        if !allow_destructive {
-            return Err(ServiceError::ConfirmationRequired);
+        if let Err(error) = self.prepare_session(&mut slot).await {
+            return Err(self.normalize_session_error(&mut slot, error).await);
         }
-        if !spec.effect_verified {
-            return Err(ServiceError::Unavailable("effect_verified".into()));
+        let result: Result<(), ServiceError> = async {
+            let SessionSlot { session, state, .. } = &mut *slot;
+            let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+            let spec = self
+                .command_map
+                .spec(CommandId::SetWirelessPair)
+                .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
+            Self::require_nexg_se(state, &session.executor).await?;
+            if !allow_destructive {
+                return Err(ServiceError::ConfirmationRequired);
+            }
+            if !spec.effect_verified {
+                return Err(ServiceError::Unavailable("effect_verified".into()));
+            }
+            let plan = CommandPlan {
+                steps: vec![PlanStep {
+                    command: Command {
+                        id: CommandId::SetWirelessPair,
+                        params: CommandParams::WirelessPair { part_type, mode },
+                    },
+                    timeout: None,
+                    requires_fresh_state: false,
+                }],
+                allow_destructive: true,
+            };
+            Self::execute_write(&session.executor, &plan).await?;
+            if spec.response_opcode == 0 {
+                tokio::time::sleep(MIXER_WRITE_SETTLE).await;
+            }
+            Ok(())
         }
-        let plan = CommandPlan {
-            steps: vec![PlanStep {
-                command: Command {
-                    id: CommandId::SetWirelessPair,
-                    params: CommandParams::WirelessPair { part_type, mode },
-                },
-                timeout: None,
-                requires_fresh_state: false,
-            }],
-            allow_destructive: true,
-        };
-        Self::execute_write(&session.executor, &plan).await?;
-        if spec.response_opcode == 0 {
-            tokio::time::sleep(MIXER_WRITE_SETTLE).await;
+        .await;
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
         }
-        Ok(())
     }
 
     async fn require_active_guitar(
@@ -904,124 +927,151 @@ impl Service {
         allow_destructive: bool,
     ) -> Result<CapabilityValue, ServiceError> {
         let mut slot = self.session.lock().await;
-        let SessionSlot {
-            session,
-            state,
-            preset_cache: _,
-        } = &mut *slot;
-        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
-        if !session.profile.hardware_verified {
-            return Err(ServiceError::Unavailable("hardware_verified".into()));
+        if let Err(error) = self.prepare_session(&mut slot).await {
+            return Err(self.normalize_session_error(&mut slot, error).await);
         }
-        let capability = session
-            .profile
-            .capabilities
-            .iter()
-            .find(|capability| &capability.id == id)
-            .ok_or_else(|| ServiceError::UnknownPath(id.0.clone()))?;
-        if capability.read_only {
-            return Err(ServiceError::Unavailable("read_only".into()));
+        let result: Result<CapabilityValue, ServiceError> = async {
+            let SessionSlot { session, state, .. } = &mut *slot;
+            let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+            if !session.profile.hardware_verified {
+                return Err(ServiceError::Unavailable("hardware_verified".into()));
+            }
+            let capability = session
+                .profile
+                .capabilities
+                .iter()
+                .find(|capability| &capability.id == id)
+                .ok_or_else(|| ServiceError::UnknownPath(id.0.clone()))?;
+            if capability.read_only {
+                return Err(ServiceError::Unavailable("read_only".into()));
+            }
+            let CapabilityBinding::Scalar { param, set, .. } = &capability.binding else {
+                return Err(ServiceError::Unavailable(
+                    "capability is not a scalar".into(),
+                ));
+            };
+            let set = set
+                .as_ref()
+                .ok_or_else(|| ServiceError::Unavailable("set_missing".into()))?;
+            let command = set
+                .command
+                .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
+            let spec = self
+                .command_map
+                .spec(command)
+                .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
+            if !spec.effect_verified {
+                return Err(ServiceError::Unavailable("effect_verified".into()));
+            }
+            if !allow_destructive
+                && (capability.safety == SafetyLevel::Destructive
+                    || spec.safety == SafetyLevel::Destructive)
+            {
+                return Err(ServiceError::ConfirmationRequired);
+            }
+            validate_value(&capability.kind, &value)?;
+            match command {
+                CommandId::SetSoundConsole => {
+                    Self::set_mixer(
+                        state,
+                        &session.executor,
+                        &param.0,
+                        value,
+                        spec,
+                        allow_destructive,
+                    )
+                    .await
+                }
+                CommandId::SetSoundConsoleMode => {
+                    Self::set_mixer_switch(state, &session.executor, value, spec, allow_destructive)
+                        .await
+                }
+                CommandId::SetGuitarEq => {
+                    Self::set_guitar_eq(
+                        state,
+                        &session.executor,
+                        &param.0,
+                        value,
+                        allow_destructive,
+                    )
+                    .await
+                }
+                CommandId::SetComp => {
+                    Self::set_comp(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetDist => {
+                    Self::set_dist(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetOctave => {
+                    Self::set_octave(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetFx => {
+                    Self::set_fx(state, &session.executor, &param.0, value, allow_destructive).await
+                }
+                CommandId::SetDry => {
+                    Self::set_dry(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetDelay => {
+                    Self::set_delay(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetReverb => {
+                    Self::set_reverb(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetVoiceEq => {
+                    Self::set_voice_eq(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetBtEq => {
+                    Self::set_bt_eq(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetVoiceReverb => {
+                    Self::set_voice_reverb(
+                        state,
+                        &session.executor,
+                        &param.0,
+                        value,
+                        allow_destructive,
+                    )
+                    .await
+                }
+                CommandId::SetGlobalSettings => {
+                    Self::set_global_settings(
+                        state,
+                        &session.executor,
+                        &param.0,
+                        value,
+                        allow_destructive,
+                    )
+                    .await
+                }
+                CommandId::SetLamp => {
+                    Self::set_lamp(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetTools => {
+                    Self::set_tools(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                CommandId::SetCloneEq => {
+                    Self::set_clone_eq(state, &session.executor, &param.0, value, allow_destructive)
+                        .await
+                }
+                _ => Err(ServiceError::Unavailable(format!(
+                    "unsupported set command: {command:?}"
+                ))),
+            }
         }
-        let CapabilityBinding::Scalar { param, set, .. } = &capability.binding else {
-            return Err(ServiceError::Unavailable(
-                "capability is not a scalar".into(),
-            ));
-        };
-        let set = set
-            .as_ref()
-            .ok_or_else(|| ServiceError::Unavailable("set_missing".into()))?;
-        let command = set
-            .command
-            .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
-        let spec = self
-            .command_map
-            .spec(command)
-            .ok_or_else(|| ServiceError::Unavailable("command_missing".into()))?;
-        if !spec.effect_verified {
-            return Err(ServiceError::Unavailable("effect_verified".into()));
-        }
-        if !allow_destructive
-            && (capability.safety == SafetyLevel::Destructive
-                || spec.safety == SafetyLevel::Destructive)
-        {
-            return Err(ServiceError::ConfirmationRequired);
-        }
-        validate_value(&capability.kind, &value)?;
-        match command {
-            CommandId::SetSoundConsole => {
-                Self::set_mixer(
-                    state,
-                    &session.executor,
-                    &param.0,
-                    value,
-                    spec,
-                    allow_destructive,
-                )
-                .await
-            }
-            CommandId::SetSoundConsoleMode => {
-                Self::set_mixer_switch(state, &session.executor, value, spec, allow_destructive)
-                    .await
-            }
-            CommandId::SetGuitarEq => {
-                Self::set_guitar_eq(state, &session.executor, &param.0, value, allow_destructive)
-                    .await
-            }
-            CommandId::SetComp => {
-                Self::set_comp(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetDist => {
-                Self::set_dist(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetOctave => {
-                Self::set_octave(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetFx => {
-                Self::set_fx(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetDry => {
-                Self::set_dry(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetDelay => {
-                Self::set_delay(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetReverb => {
-                Self::set_reverb(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetVoiceEq => {
-                Self::set_voice_eq(state, &session.executor, &param.0, value, allow_destructive)
-                    .await
-            }
-            CommandId::SetBtEq => {
-                Self::set_bt_eq(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetVoiceReverb => {
-                Self::set_voice_reverb(state, &session.executor, &param.0, value, allow_destructive)
-                    .await
-            }
-            CommandId::SetGlobalSettings => {
-                Self::set_global_settings(
-                    state,
-                    &session.executor,
-                    &param.0,
-                    value,
-                    allow_destructive,
-                )
-                .await
-            }
-            CommandId::SetLamp => {
-                Self::set_lamp(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetTools => {
-                Self::set_tools(state, &session.executor, &param.0, value, allow_destructive).await
-            }
-            CommandId::SetCloneEq => {
-                Self::set_clone_eq(state, &session.executor, &param.0, value, allow_destructive)
-                    .await
-            }
-            _ => Err(ServiceError::Unavailable(format!(
-                "unsupported set command: {command:?}"
-            ))),
+        .await;
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
         }
     }
 
@@ -1963,17 +2013,7 @@ impl Service {
 
     pub async fn shutdown(&self) {
         let mut slot = self.session.lock().await;
-        let session = slot.session.take();
-        slot.state = DeviceState::default();
-        slot.preset_cache = PresetCache::default();
-        if let Some(session) = session {
-            let _ = session.link.shutdown().await;
-            let _ = self.transport.disconnect(&session.device_id).await;
-        }
-        *self.status.lock().unwrap() = ServiceStatus {
-            connected: false,
-            device: None,
-        };
+        self.cleanup_session(&mut slot).await;
     }
 
     async fn resolve_selector(
@@ -2057,6 +2097,145 @@ impl Service {
         Ok(profile)
     }
 
+    async fn drain_link_events(&self, slot: &mut SessionSlot) -> Result<Drain, ServiceError> {
+        let mut trigger = false;
+        let mut closed = false;
+        let mut hit_limit = true;
+        {
+            let Some(events) = slot.link_events.as_mut() else {
+                return Ok(Drain::Clean);
+            };
+            for _ in 0..256 {
+                match events.try_recv() {
+                    Ok(
+                        LinkEvent::Reconnected | LinkEvent::Disconnected | LinkEvent::NeedsResync,
+                    ) => {
+                        trigger = true;
+                    }
+                    Ok(LinkEvent::Frame(_) | LinkEvent::ProtocolError(_)) => {}
+                    Err(broadcast::error::TryRecvError::Lagged(_)) => trigger = true,
+                    Err(broadcast::error::TryRecvError::Empty) => {
+                        hit_limit = false;
+                        break;
+                    }
+                    Err(broadcast::error::TryRecvError::Closed) => {
+                        hit_limit = false;
+                        closed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if trigger {
+            slot.needs_resync = true;
+            Self::invalidate_non_base(slot);
+        }
+        if closed {
+            self.cleanup_session(slot).await;
+            return Err(ServiceError::NotConnected);
+        }
+        if trigger || hit_limit {
+            Ok(Drain::Trigger)
+        } else {
+            Ok(Drain::Clean)
+        }
+    }
+
+    async fn prepare_session(&self, slot: &mut SessionSlot) -> Result<(), ServiceError> {
+        let first = self.drain_link_events(slot).await?;
+        let mut dirty = slot.needs_resync
+            || !self.base_complete(&slot.state)
+            || matches!(first, Drain::Trigger);
+        let mut retried = false;
+        while dirty {
+            if let Err(error) = self.resync_slot(slot).await {
+                slot.needs_resync = true;
+                return Err(self.normalize_session_error(slot, error).await);
+            }
+            if !self.base_complete(&slot.state) {
+                slot.needs_resync = true;
+                return Err(ServiceError::Unavailable("resync".into()));
+            }
+            if matches!(self.drain_link_events(slot).await?, Drain::Trigger) {
+                if retried {
+                    slot.needs_resync = true;
+                    return Err(ServiceError::Unavailable("resync".into()));
+                }
+                retried = true;
+                dirty = true;
+            } else {
+                dirty = false;
+            }
+        }
+        slot.needs_resync = false;
+        Ok(())
+    }
+
+    async fn resync_slot(&self, slot: &mut SessionSlot) -> Result<(), ServiceError> {
+        Self::invalidate_non_base(slot);
+        let SessionSlot { session, state, .. } = &mut *slot;
+        let session = session.as_ref().ok_or(ServiceError::NotConnected)?;
+        self.resync(&session.executor, state).await
+    }
+
+    async fn normalize_session_error(
+        &self,
+        slot: &mut SessionSlot,
+        error: ServiceError,
+    ) -> ServiceError {
+        if is_session_dead(&error) {
+            self.cleanup_session(slot).await;
+            ServiceError::NotConnected
+        } else {
+            error
+        }
+    }
+
+    async fn cleanup_session(&self, slot: &mut SessionSlot) {
+        let session = slot.session.take();
+        slot.state = DeviceState::default();
+        slot.preset_cache = PresetCache::default();
+        slot.link_events = None;
+        slot.needs_resync = false;
+        if let Some(session) = session {
+            let _ = tokio::time::timeout(Duration::from_secs(2), session.link.shutdown()).await;
+            self.best_effort_disconnect(&session.device_id).await;
+        }
+        *self.status.lock().unwrap() = ServiceStatus {
+            connected: false,
+            device: None,
+        };
+    }
+
+    async fn best_effort_disconnect(&self, device: &DeviceId) {
+        let _ =
+            tokio::time::timeout(Duration::from_secs(2), self.transport.disconnect(device)).await;
+    }
+
+    fn invalidate_non_base(slot: &mut SessionSlot) {
+        slot.state.tone = None;
+        slot.state.tone_set = None;
+        slot.state.mixer = None;
+        slot.state.tools = None;
+        slot.state.clone_eq = None;
+        slot.state.lamp = None;
+        slot.state.reset_status = None;
+        slot.state.wireless = None;
+        slot.preset_cache = PresetCache::default();
+    }
+
+    fn base_complete(&self, state: &DeviceState) -> bool {
+        (self.command_map.spec(CommandId::GetVersion).is_none() || state.version.is_some())
+            && (self.command_map.spec(CommandId::GetActiveState).is_none()
+                || state.active_state.is_some())
+            && (self.command_map.spec(CommandId::GetDeviceId).is_none() || state.identity.is_some())
+            && (self
+                .command_map
+                .spec(CommandId::GetGlobalSettings)
+                .is_none()
+                || state.global.is_some())
+    }
+
     fn read_plan(command: Command) -> CommandPlan {
         CommandPlan {
             steps: vec![PlanStep {
@@ -2068,30 +2247,28 @@ impl Service {
         }
     }
 
-    async fn resync(executor: &Executor, state: &mut DeviceState) -> Result<(), ServiceError> {
-        let ids = [
+    async fn resync(
+        &self,
+        executor: &Executor,
+        state: &mut DeviceState,
+    ) -> Result<(), ServiceError> {
+        for id in [
             CommandId::GetVersion,
             CommandId::GetActiveState,
             CommandId::GetDeviceId,
             CommandId::GetGlobalSettings,
-        ];
-        let plan = CommandPlan {
-            steps: ids
-                .into_iter()
-                .map(|id| PlanStep {
-                    command: Command {
-                        id,
-                        params: CommandParams::None,
-                    },
-                    timeout: None,
-                    requires_fresh_state: false,
-                })
-                .collect(),
-            allow_destructive: false,
-        };
-        let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
-        for event in &events {
-            state.apply(event);
+        ] {
+            if self.command_map.spec(id).is_none() {
+                continue;
+            }
+            let plan = Self::read_plan(Command {
+                id,
+                params: CommandParams::None,
+            });
+            let PlanOutcome::Completed { events } = Self::execute_read(executor, &plan).await?;
+            for event in &events {
+                state.apply(event);
+            }
         }
         Ok(())
     }
@@ -2959,6 +3136,7 @@ pub struct TestSnapshot {
     pub state: DeviceState,
     pub preset_cache: Vec<ToneNameState>,
     pub connected: bool,
+    pub needs_resync: bool,
 }
 
 #[cfg(any(test, debug_assertions))]
@@ -2969,11 +3147,28 @@ impl Service {
             state: slot.state.clone(),
             preset_cache: slot.preset_cache.to_vec(),
             connected: slot.session.is_some(),
+            needs_resync: slot.needs_resync,
         }
     }
 
     pub async fn clear_version_for_test(&self) {
         self.session.lock().await.state.version = None;
+    }
+
+    pub async fn test_kill_link(&self) {
+        let slot = self.session.lock().await;
+        if let Some(session) = slot.session.as_ref() {
+            let _ = session.link.shutdown().await;
+        }
+    }
+
+    pub async fn test_emit_link_events(&self, count: usize) {
+        let slot = self.session.lock().await;
+        if let Some(session) = slot.session.as_ref() {
+            for _ in 0..count {
+                session.link.test_emit(LinkEvent::NeedsResync);
+            }
+        }
     }
 }
 
@@ -2996,6 +3191,19 @@ fn issue_reason(error: &ServiceError) -> Option<StateIssueReason> {
         ServiceError::Plan(PlanError::UnsupportedCommand(_)) => Some(StateIssueReason::Unsupported),
         _ => None,
     }
+}
+
+fn is_session_dead(error: &ServiceError) -> bool {
+    matches!(
+        error,
+        ServiceError::Ble(BleError::DeviceNotFound(_))
+            | ServiceError::Link(LinkError::Shutdown)
+            | ServiceError::Link(LinkError::Transport(BleError::DeviceNotFound(_)))
+            | ServiceError::Plan(PlanError::Link(LinkError::Shutdown))
+            | ServiceError::Plan(PlanError::Link(LinkError::Transport(
+                BleError::DeviceNotFound(_),
+            )))
+    )
 }
 
 fn is_supported_profile(profile: &DeviceProfile) -> bool {

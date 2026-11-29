@@ -514,8 +514,7 @@ async fn disconnect_clears_status_when_transport_fails() {
     service.scan(Duration::from_millis(100)).await.unwrap();
     service.connect(DeviceSelector::Auto).await.unwrap();
     transport.fail_disconnect();
-    let error = service.disconnect().await.unwrap_err();
-    assert!(matches!(error, ServiceError::Ble(BleError::Transport(_))));
+    service.disconnect().await.unwrap();
     assert!(!service.status().connected);
     assert!(matches!(
         service.info().await.unwrap_err(),
@@ -763,16 +762,12 @@ async fn capabilities_hide_tools_on_the_nexg_se() {
 }
 
 #[tokio::test]
-async fn capabilities_return_stage2_on_failed_version() {
+async fn capabilities_return_timeout_on_failed_version() {
     let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
     service.clear_version_for_test().await;
     transport.drop_response_once(0x0000);
-    let caps = service.capabilities().await.unwrap();
-    assert!(
-        caps.capabilities
-            .iter()
-            .all(|view| !is_stage3_id(&view.capability.id.0))
-    );
+    let error = service.capabilities().await.unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
 }
 
 #[tokio::test]
@@ -1849,7 +1844,14 @@ async fn stage3_write_fails_identity_when_the_version_read_fails() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "device_identity"));
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    assert!(
+        !transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x13])),
+        "SetDist was sent without a fresh base"
+    );
 }
 
 #[tokio::test]
@@ -2439,4 +2441,221 @@ async fn wireless_pair_rejects_non_se() {
     let (service, _transport) = stage3_service_with_name("NEXG2").await;
     let error = service.wireless_pair(1, 0, true).await.unwrap_err();
     assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "device_identity"));
+}
+
+#[tokio::test]
+async fn failed_resync_keeps_needs_resync_and_retries_on_next_call() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.clear_version_for_test().await;
+    transport.drop_response_once(0x0000);
+    let error = service.info().await.unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+}
+
+#[tokio::test]
+async fn cleared_version_triggers_resync_without_a_dirty_event() {
+    let (service, _transport) = stage3_service().await;
+    service.clear_version_for_test().await;
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+}
+
+#[tokio::test]
+async fn capabilities_return_timeout_on_failed_resync_version() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.clear_version_for_test().await;
+    transport.drop_response_once(0x0000);
+    let error = service.capabilities().await.unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+}
+
+#[tokio::test]
+async fn capabilities_clean_up_on_device_not_found_during_resync() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.clear_version_for_test().await;
+    transport.fail_next_write_with(BleError::DeviceNotFound(DeviceId("mock-nexg-se".into())));
+    let error = service.capabilities().await.unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test]
+async fn reconnect_invalidates_non_base_blocks() {
+    let (service, transport) = stage3_service().await;
+    service.tone().await.unwrap();
+    service.tools().await.unwrap();
+    service.clone_eq().await.unwrap();
+    transport.emit_disconnected();
+    tokio::task::yield_now().await;
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.tools.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+}
+
+#[tokio::test]
+async fn resync_mixed_generation_does_not_mix_global() {
+    let (service, transport) = stage3_service().await;
+    service.clear_version_for_test().await;
+    transport.set_global_payload(vec![0x2a, 0x3c, 0x1e, 0x00, 0x01, 0x05]);
+    // Connect already consumed response 1 of GetDeviceId; the resync read is next.
+    transport.disconnect_on_nth_response(0x1005, 2);
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+    let snapshot = service.test_snapshot().await;
+    let global = snapshot.state.global.expect("global missing after resync");
+    assert_eq!(global.master_volume, 42);
+    assert_eq!(global.battery, 5);
+    assert!(!snapshot.needs_resync);
+    assert!(
+        transport.response_count(0x0000) >= 2,
+        "resync was not repeated after the mid-resync disconnect"
+    );
+}
+
+#[tokio::test]
+async fn connect_early_return_leaves_needs_resync() {
+    let (service, transport) = stage3_service().await;
+    transport.emit_disconnected();
+    tokio::task::yield_now().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    assert!(service.test_snapshot().await.needs_resync);
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+    assert!(!service.test_snapshot().await.needs_resync);
+}
+
+#[tokio::test]
+async fn set_capability_with_dropped_version_gets_timeout_and_no_write() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    service.clear_version_for_test().await;
+    transport.drop_response_once(0x0000);
+    let error = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ApiErrorCode::Timeout);
+    assert!(
+        !transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x22])),
+        "SetLamp was sent without a fresh base"
+    );
+}
+
+#[tokio::test]
+async fn tone_gets_device_not_found_and_connect_recovers() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.tools().await.unwrap();
+    service.clone_eq().await.unwrap();
+    transport.fail_next_write_with(BleError::DeviceNotFound(DeviceId("mock-nexg-se".into())));
+    let error = service.tone().await.unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.tools.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.mixer.is_none());
+    assert!(snapshot.state.lamp.is_none());
+}
+
+#[tokio::test]
+async fn tone_gets_closed_and_connect_recovers() {
+    let (service, _transport) = stage3_service().await;
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.tools().await.unwrap();
+    service.clone_eq().await.unwrap();
+    service.test_kill_link().await;
+    let error = service.tone().await.unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.tools.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.mixer.is_none());
+    assert!(snapshot.state.lamp.is_none());
+}
+
+#[tokio::test]
+async fn set_lamp_gets_device_not_found_on_write_and_connect_recovers() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    service.tone().await.unwrap();
+    service.tools().await.unwrap();
+    service.clone_eq().await.unwrap();
+    transport.fail_write_with_on_call(BleError::DeviceNotFound(DeviceId("mock-nexg-se".into())), 1);
+    let error = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.tools.is_none());
+    assert!(snapshot.state.clone_eq.is_none());
+    assert!(snapshot.state.mixer.is_none());
+    assert!(snapshot.state.lamp.is_none());
+}
+
+#[tokio::test]
+async fn silent_dirty_resyncs_before_the_next_write() {
+    let (service, transport) = stage3_service().await;
+    service.test_emit_link_events(1).await;
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+    assert!(!service.test_snapshot().await.needs_resync);
+    assert!(
+        transport.response_count(0x0000) >= 2,
+        "the pending NeedsResync did not force a resync"
+    );
+    service.test_emit_link_events(1).await;
+    let value = service
+        .set_capability(&cap("lamp.red"), CapabilityValue::Integer(254), false)
+        .await
+        .unwrap();
+    assert_eq!(value, CapabilityValue::Integer(254));
+    assert!(!service.test_snapshot().await.needs_resync);
+    assert!(
+        transport.response_count(0x0000) >= 3,
+        "the second NeedsResync did not force a resync"
+    );
+    assert!(
+        transport.response_count(0x1022) >= 1,
+        "lamp was not re-read"
+    );
+}
+
+#[tokio::test]
+async fn lagged_service_receiver_resyncs_on_the_next_method() {
+    let (service, transport) = stage3_service().await;
+    service.test_emit_link_events(100).await;
+    let info = service.info().await.unwrap();
+    assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+    assert!(!service.test_snapshot().await.needs_resync);
+    assert!(
+        transport.response_count(0x0000) >= 2,
+        "a lagged receiver did not force a resync"
+    );
+}
+
+#[tokio::test]
+async fn wireless_pair_resyncs_before_the_effect_check() {
+    let (service, transport) = stage3_service().await;
+    transport.emit_disconnected();
+    tokio::task::yield_now().await;
+    let error = service.wireless_pair(1, 0, true).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "effect_verified"));
+    assert!(!service.test_snapshot().await.needs_resync);
+    assert!(transport.response_count(0x0000) >= 2);
 }
