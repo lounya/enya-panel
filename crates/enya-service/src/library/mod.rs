@@ -57,6 +57,12 @@ pub(crate) enum LibraryCommand {
         path: PathBuf,
         reply: oneshot::Sender<Result<LibraryImportResult, LibraryError>>,
     },
+    Export {
+        path: PathBuf,
+        ids: Option<Vec<String>>,
+        overwrite: bool,
+        reply: oneshot::Sender<Result<usize, LibraryError>>,
+    },
 }
 
 impl Library {
@@ -95,6 +101,14 @@ impl Library {
                             }
                             LibraryCommand::Import { path, reply } => {
                                 let _ = reply.send(json::import(&mut conn, &path));
+                            }
+                            LibraryCommand::Export {
+                                path,
+                                ids,
+                                overwrite,
+                                reply,
+                            } => {
+                                let _ = reply.send(json::export(&conn, &path, ids, overwrite));
                             }
                         }
                     }
@@ -219,6 +233,21 @@ impl Library {
     pub(crate) async fn import(&self, path: &Path) -> Result<LibraryImportResult, LibraryError> {
         self.call(|reply| LibraryCommand::Import {
             path: path.to_path_buf(),
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn export(
+        &self,
+        path: &Path,
+        ids: Option<Vec<String>>,
+        overwrite: bool,
+    ) -> Result<usize, LibraryError> {
+        self.call(|reply| LibraryCommand::Export {
+            path: path.to_path_buf(),
+            ids,
+            overwrite,
             reply,
         })
         .await

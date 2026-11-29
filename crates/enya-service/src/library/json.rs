@@ -1,5 +1,5 @@
 use std::fs::OpenOptions;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -118,6 +118,127 @@ pub(crate) fn import(
     }
     transaction.commit().map_err(sqlite)?;
     Ok(LibraryImportResult { imported, renamed })
+}
+
+pub(crate) fn export(
+    conn: &Connection,
+    path: &Path,
+    ids: Option<Vec<String>>,
+    overwrite: bool,
+) -> Result<usize, LibraryError> {
+    validate_export_path(path, overwrite)?;
+    let mut presets = if let Some(ids) = ids {
+        if ids.is_empty() {
+            return Err(LibraryError::InvalidValue(
+                "the id list must not be empty".into(),
+            ));
+        }
+        if ids.len() > MAX_PRESETS {
+            return Err(LibraryError::TooLarge(format!(
+                "at most {MAX_PRESETS} presets can be exported; select a subset"
+            )));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut selected = Vec::with_capacity(ids.len());
+        for id in ids {
+            if !seen.insert(id.clone()) {
+                return Err(LibraryError::InvalidValue(
+                    "the id list contains duplicates".into(),
+                ));
+            }
+            selected.push(store::get(conn, &id)?);
+        }
+        selected
+    } else {
+        let total: u32 = conn
+            .query_row("SELECT COUNT(*) FROM library_presets", [], |row| row.get(0))
+            .map_err(sqlite)?;
+        if total as usize > MAX_PRESETS {
+            return Err(LibraryError::TooLarge(format!(
+                "at most {MAX_PRESETS} presets can be exported; select a subset"
+            )));
+        }
+        let (summaries, _) = store::list(conn, 0, u32::MAX)?;
+        let mut selected = Vec::with_capacity(summaries.len());
+        for summary in summaries {
+            selected.push(store::get(conn, &summary.id)?);
+        }
+        selected
+    };
+    presets.sort_by(|left, right| {
+        right
+            .updated_at
+            .cmp(&left.updated_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let envelope = Envelope {
+        format: FORMAT.into(),
+        version: VERSION,
+        exported_at: now_timestamp(),
+        presets: presets
+            .into_iter()
+            .map(|preset| PresetJson {
+                id: Some(preset.id),
+                name: preset.name,
+                tone: preset.tone,
+                source: preset.source,
+                captured_at: preset.captured_at,
+            })
+            .collect(),
+    };
+    let bytes = serde_json::to_vec_pretty(&envelope)
+        .map_err(|error| LibraryError::Serialization(error.to_string()))?;
+    check_export_size(&bytes)?;
+    let parent = path.parent().ok_or_else(|| {
+        LibraryError::InvalidPath("the export path has no parent directory".into())
+    })?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
+    temp.write_all(&bytes).map_err(io)?;
+    temp.as_file().sync_all().map_err(io)?;
+    if overwrite {
+        temp.persist(path).map_err(|error| io(error.error))?;
+    } else {
+        temp.persist_noclobber(path).map_err(|error| {
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                LibraryError::FileExists
+            } else {
+                io(error.error)
+            }
+        })?;
+    }
+    Ok(envelope.presets.len())
+}
+
+fn check_export_size(bytes: &[u8]) -> Result<(), LibraryError> {
+    if bytes.len() as u64 > MAX_FILE_SIZE {
+        return Err(LibraryError::TooLarge(
+            "the export is larger than 16 MiB; select a subset".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_export_path(path: &Path, overwrite: bool) -> Result<(), LibraryError> {
+    if !path.is_absolute() {
+        return Err(LibraryError::InvalidPath(
+            "the export path must be absolute".into(),
+        ));
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(LibraryError::InvalidPath(
+                    "the export path must be a regular file, not a symlink or directory".into(),
+                ));
+            }
+            if !overwrite {
+                return Err(LibraryError::FileExists);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io(error)),
+    }
+    Ok(())
 }
 
 fn validate_import_path(path: &Path) -> Result<(), LibraryError> {
@@ -410,5 +531,224 @@ mod tests {
             import(&mut conn, &path),
             Err(LibraryError::TooLarge(_))
         ));
+    }
+
+    fn insert_preset(conn: &mut rusqlite::Connection, name: &str) -> enya_client::LibraryPreset {
+        store::insert(
+            conn,
+            NewLibraryPreset {
+                name: name.into(),
+                tone: tone(),
+                source: None,
+                captured_at: Some("2026-11-29T12:00:00Z".into()),
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn export_all_round_trips_through_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        insert_preset(&mut conn, "Solo");
+        insert_preset(&mut conn, "Lead");
+        let path = dir.path().join("all.json");
+        assert_eq!(export(&conn, &path, None, false).unwrap(), 2);
+
+        let (mut second, _lock) = store::open(&DbPath::Memory).unwrap();
+        let result = import(&mut second, &path).unwrap();
+        assert_eq!(result.imported, 2);
+        assert_eq!(result.renamed, 0);
+    }
+
+    #[test]
+    fn export_selected_ids_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        let solo = insert_preset(&mut conn, "Solo");
+        insert_preset(&mut conn, "Lead");
+        let path = dir.path().join("one.json");
+        assert_eq!(
+            export(&conn, &path, Some(vec![solo.id.clone()]), false).unwrap(),
+            1
+        );
+        let value: Envelope = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(value.presets.len(), 1);
+        assert_eq!(value.presets[0].name, "Solo");
+    }
+
+    #[test]
+    fn export_rejects_a_bundle_over_sixteen_mib() {
+        let bytes = vec![0u8; MAX_FILE_SIZE as usize + 1];
+        assert!(matches!(
+            check_export_size(&bytes),
+            Err(LibraryError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn export_reports_io_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        insert_preset(&mut conn, "Solo");
+        let error = export(&conn, &blocker.join("out.json"), None, false).unwrap_err();
+        assert!(matches!(error, LibraryError::Io(_)));
+    }
+
+    #[test]
+    fn export_orders_by_updated_at_desc_then_id_asc() {
+        let dir = tempfile::tempdir().unwrap();
+        let (conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        let tone_json = serde_json::to_string(&tone()).unwrap();
+        for (id, updated) in [
+            ("b", "2026-11-29T12:00:00Z"),
+            ("a", "2026-11-29T12:00:00Z"),
+            ("c", "2026-11-29T11:00:00Z"),
+        ] {
+            conn.execute(
+                "INSERT INTO library_presets (id, name, tone_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                rusqlite::params![id, format!("Preset {id}"), &tone_json, updated],
+            )
+            .unwrap();
+        }
+        let path = dir.path().join("ordered.json");
+        export(&conn, &path, None, false).unwrap();
+        let value: Envelope = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            value
+                .presets
+                .iter()
+                .map(|preset| preset.id.as_deref().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn export_rejects_empty_and_duplicate_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        let solo = insert_preset(&mut conn, "Solo");
+        let path = dir.path().join("out.json");
+        assert!(matches!(
+            export(&conn, &path, Some(Vec::new()), false),
+            Err(LibraryError::InvalidValue(_))
+        ));
+        assert!(matches!(
+            export(&conn, &path, Some(vec![solo.id.clone(), solo.id]), false),
+            Err(LibraryError::InvalidValue(_))
+        ));
+    }
+
+    #[test]
+    fn export_rejects_an_unknown_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let (conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        let path = dir.path().join("out.json");
+        assert!(matches!(
+            export(&conn, &path, Some(vec!["missing".into()]), false),
+            Err(LibraryError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn export_refuses_to_replace_an_existing_file_without_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        insert_preset(&mut conn, "Solo");
+        let path = dir.path().join("out.json");
+        std::fs::write(&path, b"old").unwrap();
+        assert!(matches!(
+            export(&conn, &path, None, false),
+            Err(LibraryError::FileExists)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+    }
+
+    #[test]
+    fn export_replaces_an_existing_file_with_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        insert_preset(&mut conn, "Solo");
+        let path = dir.path().join("out.json");
+        std::fs::write(&path, b"old").unwrap();
+        assert_eq!(export(&conn, &path, None, true).unwrap(), 1);
+        let value: Envelope = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(value.presets.len(), 1);
+    }
+
+    #[test]
+    fn export_rejects_a_symlink_or_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        insert_preset(&mut conn, "Solo");
+        let target = dir.path().join("target.json");
+        std::fs::write(&target, b"old").unwrap();
+        let link = dir.path().join("link.json");
+        symlink(&target, &link).unwrap();
+        assert!(matches!(
+            export(&conn, &link, None, true),
+            Err(LibraryError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            export(&conn, dir.path(), None, true),
+            Err(LibraryError::InvalidPath(_))
+        ));
+    }
+
+    #[test]
+    fn export_rejects_a_relative_path() {
+        let (conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        assert!(matches!(
+            export(&conn, std::path::Path::new("out.json"), None, false),
+            Err(LibraryError::InvalidPath(_))
+        ));
+    }
+
+    #[test]
+    fn export_rejects_more_than_two_thousand_presets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        let transaction = conn.transaction().unwrap();
+        for index in 0..2001 {
+            transaction
+                .execute(
+                    "INSERT INTO library_presets (id, name, tone_json, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, '2026-11-29T12:00:00Z', '2026-11-29T12:00:00Z')",
+                    rusqlite::params![
+                        format!("id-{index}"),
+                        format!("P{index}"),
+                        serde_json::to_string(&tone()).unwrap()
+                    ],
+                )
+                .unwrap();
+        }
+        transaction.commit().unwrap();
+        let path = dir.path().join("out.json");
+        assert!(matches!(
+            export(&conn, &path, None, false),
+            Err(LibraryError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn export_rejects_an_incomplete_stored_tone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        conn.execute(
+            "INSERT INTO library_presets (id, name, tone_json, created_at, updated_at)
+             VALUES ('id', 'Solo', '{}', '2026-11-29T12:00:00Z', '2026-11-29T12:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let path = dir.path().join("out.json");
+        assert!(matches!(
+            export(&conn, &path, None, false),
+            Err(LibraryError::IncompleteTone)
+        ));
+        assert!(!path.exists());
     }
 }
