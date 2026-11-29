@@ -32,6 +32,8 @@ pub enum ServiceError {
     },
     #[error("effect not applied: {details:?}")]
     EffectNotApplied { details: ApiErrorDetails },
+    #[error("{message}")]
+    Library { reason: String, message: String },
     #[error("profile error: {0}")]
     Profile(#[from] ProfileError),
     #[error("command map error: {0}")]
@@ -60,6 +62,7 @@ impl ServiceError {
             Self::Unavailable(_) => ApiErrorCode::Unavailable,
             Self::GattCacheStale { .. } => ApiErrorCode::Transport,
             Self::EffectNotApplied { .. } => ApiErrorCode::EffectNotApplied,
+            Self::Library { .. } => ApiErrorCode::Library,
             Self::Ble(_) => ApiErrorCode::Transport,
             Self::Link(LinkError::ResponseTimeout) => ApiErrorCode::Timeout,
             Self::Link(LinkError::Busy) => ApiErrorCode::Unavailable,
@@ -94,6 +97,9 @@ impl ServiceError {
     pub fn details(&self) -> Option<ApiErrorDetails> {
         match self {
             Self::EffectNotApplied { details } => Some(details.clone()),
+            Self::Library { reason, .. } => Some(ApiErrorDetails::Reason {
+                reason: reason.clone(),
+            }),
             Self::Unavailable(reason) => Some(ApiErrorDetails::Reason {
                 reason: reason.clone(),
             }),
@@ -263,5 +269,21 @@ mod tests {
             "discovery returned no characteristics; retry, scan, and if it persists, remove and reconnect"
         );
         assert_eq!(empty.code(), ApiErrorCode::Transport);
+    }
+
+    #[test]
+    fn library_error_keeps_the_reason() {
+        let error = ServiceError::Library {
+            reason: "library.not_found".into(),
+            message: "preset not found".into(),
+        };
+        assert_eq!(error.code(), ApiErrorCode::Library);
+        assert_eq!(
+            error.details(),
+            Some(ApiErrorDetails::Reason {
+                reason: "library.not_found".into()
+            })
+        );
+        assert_eq!(error.to_string(), "preset not found");
     }
 }

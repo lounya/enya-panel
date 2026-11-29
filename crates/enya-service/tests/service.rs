@@ -4,7 +4,7 @@ use enya_client::{
     ApiErrorCode, ApiErrorDetails, ApiValue, CapabilityValue, DeviceSelector, DeviceSummary,
     StateIssueReason,
 };
-use enya_core::{CapabilityId, CommandId, SafetyLevel, WirelessPairState};
+use enya_core::{CapabilityId, CommandId, SafetyLevel, ToneState, WirelessPairState};
 use enya_mock::{
     CannedTransport, NEXG_SE_BLE_NAME, NEXG_SE_DEVICE_ID, NEXG2_BLE_NAME, NEXG2_DEVICE_ID,
 };
@@ -40,6 +40,7 @@ async fn test_service_with_profiles(
         command_map_toml: TEST_COMMANDS,
         profiles_toml,
         default_scan_timeout: Duration::from_millis(100),
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -56,6 +57,7 @@ async fn test_service_with_command_map(
         profiles_toml: VERIFIED_PROFILES,
         default_scan_timeout: Duration::from_millis(100),
         executor_timeout,
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -87,7 +89,37 @@ fn transport_config(connect: Duration) -> ServiceConfig {
             discover: connect,
             subscribe: connect,
         },
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
+    }
+}
+
+async fn service_with_memory_library() -> (Arc<Service>, Arc<CannedTransport>) {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: ServiceConfig::embedded().profiles_toml,
+        db_path: Some(":memory:".into()),
+        executor_timeout: Duration::from_millis(100),
+        ..ServiceConfig::mock()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    (service, transport)
+}
+
+fn complete_tone() -> ToneState {
+    ToneState {
+        guitar_eq: Some(Default::default()),
+        voice_eq: Some(Default::default()),
+        bt_eq: Some(Default::default()),
+        voice_reverb: Some(Default::default()),
+        comp: Some(Default::default()),
+        dist: Some(Default::default()),
+        octave: Some(Default::default()),
+        fx: Some(Default::default()),
+        dry: Some(Default::default()),
+        delay: Some(Default::default()),
+        reverb: Some(Default::default()),
     }
 }
 
@@ -113,6 +145,7 @@ async fn stage3_service_with_name(device_name: &str) -> (Arc<Service>, Arc<Canne
     let config = ServiceConfig {
         command_map_toml: TEST_COMMANDS,
         profiles_toml: ServiceConfig::embedded().profiles_toml,
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -166,6 +199,7 @@ async fn stage3_service_with_command_map(
     let config = ServiceConfig {
         profiles_toml: ServiceConfig::embedded().profiles_toml,
         executor_timeout,
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service =
@@ -182,6 +216,7 @@ async fn stage3_service_with_timeout(
         command_map_toml: TEST_COMMANDS,
         profiles_toml: ServiceConfig::embedded().profiles_toml,
         executor_timeout,
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -197,6 +232,7 @@ async fn stage3_service_with_snapshot_timeout(
         command_map_toml: TEST_COMMANDS,
         profiles_toml: ServiceConfig::embedded().profiles_toml,
         snapshot_timeout,
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -491,7 +527,14 @@ async fn reconnect_uses_the_transport_budget() {
 #[tokio::test]
 async fn fast_connect_is_unchanged() {
     let transport = Arc::new(CannedTransport::nexg2());
-    let service = Service::new(transport.clone(), ServiceConfig::embedded()).unwrap();
+    let service = Service::new(
+        transport.clone(),
+        ServiceConfig {
+            db_path: Some(":memory:".into()),
+            ..ServiceConfig::embedded()
+        },
+    )
+    .unwrap();
     let summary = service
         .connect(DeviceSelector::Id {
             id: NEXG2_DEVICE_ID.into(),
@@ -3411,6 +3454,7 @@ async fn preset_select_clears_tone_chain_on_mode_error() {
         command_map_toml: include_str!("fixtures/stage2-commands-single-mode.toml"),
         profiles_toml: VERIFIED_PROFILES,
         default_scan_timeout: Duration::from_millis(100),
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -3646,6 +3690,7 @@ async fn preset_select_mode_reconnect_rereads_active_and_tone_set() {
         command_map_toml: include_str!("fixtures/stage2-commands-single-mode.toml"),
         profiles_toml: VERIFIED_PROFILES,
         default_scan_timeout: Duration::from_millis(100),
+        db_path: Some(":memory:".into()),
         ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -3721,4 +3766,131 @@ async fn quarantine_waits_and_retries_once() {
         transport.response_count(0x1022) >= 2,
         "the lamp was not re-read before the retry"
     );
+}
+
+#[tokio::test]
+async fn library_list_works_without_a_guitar() {
+    let (service, _transport) = service_with_memory_library().await;
+    let (presets, total) = service.library_list(0, 50).await.unwrap();
+    assert!(presets.is_empty());
+    assert_eq!(total, 0);
+}
+
+#[tokio::test]
+async fn library_list_rejects_a_bad_limit() {
+    let (service, _transport) = service_with_memory_library().await;
+    for limit in [0, 501] {
+        let error = service.library_list(0, limit).await.unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::Library { reason, .. } if reason == "library.invalid_value"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn library_delete_requires_confirmation() {
+    let (service, _transport) = service_with_memory_library().await;
+    let error = service.library_delete("id", false).await.unwrap_err();
+    assert!(matches!(error, ServiceError::ConfirmationRequired));
+}
+
+#[tokio::test]
+async fn library_crud_round_trips_through_the_service() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    let (presets, total) = service.library_list(0, 50).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(presets[0].name, "Solo");
+    let renamed = service.library_rename(&id, "Lead").await.unwrap();
+    assert_eq!(renamed.name, "Lead");
+    let copied = service.library_copy(&id).await.unwrap();
+    assert_eq!(copied.name, "Lead 2");
+    service.library_delete(&copied.id, true).await.unwrap();
+    let loaded = service.library_get(&id).await.unwrap();
+    assert_eq!(loaded.name, "Lead");
+    service.library_delete(&id, true).await.unwrap();
+    assert!(matches!(
+        service.library_get(&id).await.unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.not_found"
+    ));
+}
+
+#[tokio::test]
+async fn broken_database_degrades_only_the_library() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: VERIFIED_PROFILES,
+        db_path: Some(format!("/proc/enya-panel-{}.sqlite3", std::process::id()).into()),
+        ..ServiceConfig::mock()
+    };
+    let service = Arc::new(Service::new(transport, config).unwrap());
+    assert!(!service.status().connected);
+    let error = service.library_list(0, 50).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.unavailable"
+    ));
+}
+
+#[tokio::test]
+async fn locked_database_degrades_only_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite3");
+    let _first = Service::new(
+        Arc::new(CannedTransport::nexg2()),
+        ServiceConfig {
+            db_path: Some(path.clone()),
+            ..ServiceConfig::mock()
+        },
+    )
+    .unwrap();
+    let service = Arc::new(
+        Service::new(
+            Arc::new(CannedTransport::nexg2()),
+            ServiceConfig {
+                db_path: Some(path),
+                ..ServiceConfig::mock()
+            },
+        )
+        .unwrap(),
+    );
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    assert!(service.tone().await.unwrap().tone.comp.is_some());
+    let error = service.library_list(0, 50).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.locked"
+    ));
+}
+
+#[tokio::test]
+async fn newer_schema_degrades_only_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 999).unwrap();
+    }
+    let service = Arc::new(
+        Service::new(
+            Arc::new(CannedTransport::nexg2()),
+            ServiceConfig {
+                db_path: Some(path),
+                ..ServiceConfig::mock()
+            },
+        )
+        .unwrap(),
+    );
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    assert!(service.tone().await.unwrap().tone.comp.is_some());
+    let error = service.library_list(0, 50).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.newer_schema"
+    ));
 }

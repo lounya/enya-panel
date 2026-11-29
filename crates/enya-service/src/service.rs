@@ -2,14 +2,15 @@ use crate::capability::{build_capability_views, is_stage3_id, is_tools_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
 use crate::get::command_for;
+use crate::library::{Library, LibraryError, NewLibraryPreset};
 use enya_ble_api::transport::TimeoutTransport;
 use enya_ble_api::{
     BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter,
 };
 use enya_client::{
     ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CloneEqSnapshot, DeviceInfo,
-    DeviceSelector, DeviceSummary, StateIssue, StateIssueReason, StateSnapshot, ToneScreenSnapshot,
-    ToneSnapshot, ToolsSnapshot,
+    DeviceSelector, DeviceSummary, LibraryImportResult, LibraryPreset, LibraryPresetSummary,
+    StateIssue, StateIssueReason, StateSnapshot, ToneScreenSnapshot, ToneSnapshot, ToolsSnapshot,
 };
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, Command, CommandId,
@@ -55,6 +56,7 @@ pub struct Service {
     connecting: AtomicBool,
     last_scan: Mutex<Vec<DeviceSummary>>,
     status: Mutex<ServiceStatus>,
+    library: Mutex<LibrarySlot>,
 }
 
 #[derive(Default)]
@@ -64,6 +66,11 @@ struct SessionSlot {
     preset_cache: PresetCache,
     link_events: Option<broadcast::Receiver<LinkEvent>>,
     needs_resync: bool,
+}
+
+enum LibrarySlot {
+    Ready(Library),
+    Unavailable { reason: String, message: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +153,16 @@ impl Service {
         command_map: Nexg2CommandMap,
     ) -> Result<Self, ServiceError> {
         let profiles = ProfileStore::from_toml(config.profiles_toml)?;
+        let library = match Library::open(config.db_path.clone()) {
+            Ok(library) => LibrarySlot::Ready(library),
+            Err(error) => {
+                tracing::error!(reason = error.reason(), %error, "preset library unavailable");
+                LibrarySlot::Unavailable {
+                    reason: error.reason().into(),
+                    message: error.to_string(),
+                }
+            }
+        };
         let transport: Arc<dyn BleTransport> =
             Arc::new(TimeoutTransport::new(transport, config.transport_timeouts));
         Ok(Self {
@@ -161,6 +178,7 @@ impl Service {
                 connected: false,
                 device: None,
             }),
+            library: Mutex::new(library),
         })
     }
 
@@ -2459,7 +2477,107 @@ impl Service {
         Ok(actual)
     }
 
+    fn library(&self) -> Result<Library, ServiceError> {
+        let slot = self.library.lock().unwrap();
+        match &*slot {
+            LibrarySlot::Ready(library) => Ok(library.clone()),
+            LibrarySlot::Unavailable { reason, message } => Err(ServiceError::Library {
+                reason: reason.clone(),
+                message: message.clone(),
+            }),
+        }
+    }
+
+    pub async fn library_list(
+        &self,
+        offset: u32,
+        limit: u32,
+    ) -> Result<(Vec<LibraryPresetSummary>, u32), ServiceError> {
+        if !(1..=500).contains(&limit) {
+            return Err(library_invalid_value("limit must be 1 to 500"));
+        }
+        let library = self.library()?;
+        library
+            .list(offset, limit)
+            .await
+            .map_err(library_service_error)
+    }
+
+    pub async fn library_get(&self, id: &str) -> Result<LibraryPreset, ServiceError> {
+        let library = self.library()?;
+        library.get(id).await.map_err(library_service_error)
+    }
+
+    pub async fn library_rename(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<LibraryPresetSummary, ServiceError> {
+        let library = self.library()?;
+        library
+            .rename(id, name)
+            .await
+            .map_err(library_service_error)
+    }
+
+    pub async fn library_copy(&self, id: &str) -> Result<LibraryPresetSummary, ServiceError> {
+        let library = self.library()?;
+        library.copy(id).await.map_err(library_service_error)
+    }
+
+    pub async fn library_delete(
+        &self,
+        id: &str,
+        allow_destructive: bool,
+    ) -> Result<(), ServiceError> {
+        if !allow_destructive {
+            return Err(ServiceError::ConfirmationRequired);
+        }
+        let library = self.library()?;
+        library.delete(id).await.map_err(library_service_error)
+    }
+
+    pub async fn library_import(&self, path: &str) -> Result<LibraryImportResult, ServiceError> {
+        let library = self.library()?;
+        library
+            .import(std::path::Path::new(path))
+            .await
+            .map_err(library_service_error)
+    }
+
+    pub async fn library_export(
+        &self,
+        path: &str,
+        ids: Option<Vec<String>>,
+        overwrite: bool,
+    ) -> Result<usize, ServiceError> {
+        if matches!(&ids, Some(ids) if ids.is_empty()) {
+            return Err(library_invalid_value("the id list must not be empty"));
+        }
+        let library = self.library()?;
+        library
+            .export(std::path::Path::new(path), ids, overwrite)
+            .await
+            .map_err(library_service_error)
+    }
+
     pub async fn shutdown(&self) {
+        let library = {
+            let mut slot = self.library.lock().unwrap();
+            match std::mem::replace(
+                &mut *slot,
+                LibrarySlot::Unavailable {
+                    reason: "library.unavailable".into(),
+                    message: "the service is shutting down".into(),
+                },
+            ) {
+                LibrarySlot::Ready(library) => Some(library),
+                LibrarySlot::Unavailable { .. } => None,
+            }
+        };
+        if let Some(library) = library {
+            library.shutdown();
+        }
         let mut slot = self.session.lock().await;
         self.cleanup_session(&mut slot).await;
     }
@@ -2765,6 +2883,20 @@ impl Service {
                 result => return result.map_err(Into::into),
             }
         }
+    }
+}
+
+fn library_service_error(error: LibraryError) -> ServiceError {
+    ServiceError::Library {
+        reason: error.reason().into(),
+        message: error.to_string(),
+    }
+}
+
+fn library_invalid_value(message: impl Into<String>) -> ServiceError {
+    ServiceError::Library {
+        reason: "library.invalid_value".into(),
+        message: message.into(),
     }
 }
 
@@ -3703,6 +3835,24 @@ impl Service {
             session.link.test_fail_on_opcode(opcode, error);
         }
     }
+
+    pub async fn test_insert_library_preset(
+        &self,
+        name: &str,
+        tone: enya_core::ToneState,
+    ) -> Result<String, ServiceError> {
+        let library = self.library()?;
+        let preset = library
+            .insert(NewLibraryPreset {
+                name: name.into(),
+                tone,
+                source: None,
+                captured_at: Some(crate::library::now_timestamp()),
+            })
+            .await
+            .map_err(library_service_error)?;
+        Ok(preset.id)
+    }
 }
 
 fn is_base_command(id: CommandId) -> bool {
@@ -3957,7 +4107,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn execute_write_does_not_retry_busy_for_a_fresh_state_plan() {
         let transport = Arc::new(CannedTransport::nexg_se_identity());
-        let service = Service::new(transport.clone(), ServiceConfig::embedded()).unwrap();
+        let service = Service::new(
+            transport.clone(),
+            ServiceConfig {
+                db_path: Some(":memory:".into()),
+                ..ServiceConfig::embedded()
+            },
+        )
+        .unwrap();
         service.connect(DeviceSelector::Auto).await.unwrap();
         let (link, executor) = {
             let slot = service.session.lock().await;
@@ -4021,7 +4178,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn execute_read_reports_link_busy_after_the_budget() {
         let transport = Arc::new(CannedTransport::nexg_se_identity());
-        let service = Service::new(transport.clone(), ServiceConfig::embedded()).unwrap();
+        let service = Service::new(
+            transport.clone(),
+            ServiceConfig {
+                db_path: Some(":memory:".into()),
+                ..ServiceConfig::embedded()
+            },
+        )
+        .unwrap();
         service.connect(DeviceSelector::Auto).await.unwrap();
         let (link, executor) = {
             let slot = service.session.lock().await;

@@ -1,6 +1,3 @@
-// Staged: the store and service tasks consume these before the branch merges.
-#![allow(dead_code, unused_imports)]
-
 mod json;
 mod name;
 mod path;

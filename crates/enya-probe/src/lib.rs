@@ -250,7 +250,11 @@ fn step(id: CommandId, params: CommandParams) -> PlanStep {
 
 async fn connect_service(name: &str) -> Result<Service, ProbeError> {
     let transport = Arc::new(BtleplugTransport::new().await?);
-    let service = Service::new(transport, ServiceConfig::embedded())?;
+    let config = ServiceConfig {
+        db_path: Some(std::path::PathBuf::from(":memory:")),
+        ..ServiceConfig::embedded()
+    };
+    let service = Service::new(transport, config)?;
     service
         .connect(DeviceSelector::BleName { name: name.into() })
         .await?;
@@ -259,7 +263,11 @@ async fn connect_service(name: &str) -> Result<Service, ProbeError> {
 
 pub async fn run_scan(timeout_ms: u64) -> Result<(), ProbeError> {
     let transport = Arc::new(BtleplugTransport::new().await?);
-    let service = Service::new(transport, ServiceConfig::embedded())?;
+    let config = ServiceConfig {
+        db_path: Some(std::path::PathBuf::from(":memory:")),
+        ..ServiceConfig::embedded()
+    };
+    let service = Service::new(transport, config)?;
     let result = service.scan(Duration::from_millis(timeout_ms)).await;
     if let Ok(devices) = &result {
         for device in devices {
