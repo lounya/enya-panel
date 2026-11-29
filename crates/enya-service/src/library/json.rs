@@ -171,6 +171,11 @@ pub(crate) fn export(
             .cmp(&left.updated_at)
             .then_with(|| left.id.cmp(&right.id))
     });
+    if presets.is_empty() {
+        return Err(LibraryError::InvalidValue(
+            "the library is empty; nothing to export".into(),
+        ));
+    }
     let envelope = Envelope {
         format: FORMAT.into(),
         version: VERSION,
@@ -551,7 +556,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut conn, _lock) = store::open(&DbPath::Memory).unwrap();
         insert_preset(&mut conn, "Solo");
-        insert_preset(&mut conn, "Lead");
+        let source = LibrarySource {
+            device_id: "dev".into(),
+            device_name: Some("ENYA_NEXG_SE".into()),
+            bank: 2,
+            preset: 3,
+        };
+        store::insert(
+            &conn,
+            NewLibraryPreset {
+                name: "Lead".into(),
+                tone: tone(),
+                source: Some(source.clone()),
+                captured_at: Some("2026-11-29T12:00:00Z".into()),
+            },
+        )
+        .unwrap();
         let path = dir.path().join("all.json");
         assert_eq!(export(&conn, &path, None, false).unwrap(), 2);
 
@@ -559,6 +579,16 @@ mod tests {
         let result = import(&mut second, &path).unwrap();
         assert_eq!(result.imported, 2);
         assert_eq!(result.renamed, 0);
+        let (presets, _) = store::list(&second, 0, 10).unwrap();
+        let lead = presets
+            .iter()
+            .find(|preset| preset.name == "Lead")
+            .expect("Lead after import");
+        let loaded = store::get(&second, &lead.id).unwrap();
+        assert_eq!(loaded.name, "Lead");
+        assert_eq!(loaded.tone, tone());
+        assert_eq!(loaded.source, Some(source));
+        assert_eq!(loaded.captured_at.as_deref(), Some("2026-11-29T12:00:00Z"));
     }
 
     #[test]
@@ -732,6 +762,18 @@ mod tests {
             export(&conn, &path, None, false),
             Err(LibraryError::TooLarge(_))
         ));
+    }
+
+    #[test]
+    fn export_rejects_an_empty_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let (conn, _lock) = store::open(&DbPath::Memory).unwrap();
+        let path = dir.path().join("out.json");
+        assert!(matches!(
+            export(&conn, &path, None, false),
+            Err(LibraryError::InvalidValue(_))
+        ));
+        assert!(!path.exists());
     }
 
     #[test]
