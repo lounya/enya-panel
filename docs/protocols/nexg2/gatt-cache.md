@@ -99,9 +99,10 @@ the device.
 
 Step: connect through the daemon, disconnect, connect again without a scan in between.
 
-Expected result: the second connect succeeds without a scan. The transport cache was
-cleared on disconnect, and `peripheral()` re-resolves the handle from the adapter. The
-BlueZ attribute cache is not cleared by this; a stale attribute cache is still detected
-on the next connect and reported with the text above.
-
-The hardware run and its observed result are recorded here by Task 11.
+Observed result on 2026-11-29: the second connect succeeded in 1573 ms without a new
+scan. `Service::disconnect` cleared the session and `BtleplugTransport::disconnect`
+cleared the transport cache, so `peripheral()` re-resolved the handle from the adapter.
+The service reused the cached `last_scan` snapshot, so no scan was needed. No
+`GattCacheStale` was reported. The BlueZ attribute cache was not cleared by this; a
+stale attribute cache would still be detected on the next connect and reported with the
+text above.
