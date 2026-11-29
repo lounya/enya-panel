@@ -393,8 +393,8 @@ params = [
 kind = "ack"
 
 [commands.fixture]
-request = "000000447265616400000000000000000000"
-response = "000000447265616400000000000000000000"
+request = "00000044726561640000000000000000000000"
+response = "00000044726561640000000000000000000000"
 
 # Experimental activation write from T4/Q.java a()/t(). 00/01 and persistence
 # were verified on a NEXG SE V0.0.5 on 2026-11-26, but the raw 0x2004 response

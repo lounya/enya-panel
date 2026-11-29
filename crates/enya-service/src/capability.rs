@@ -177,8 +177,8 @@ mod tests {
     use super::*;
     use crate::config::ServiceConfig;
     use enya_core::{
-        Capability, CapabilityBinding, CapabilityId, CapabilityKind, ProfileId, ProfileStore,
-        ReadoutFormat, SafetyLevel, StatePath, VisibleWhen, command_for_state_path,
+        ActionBinding, Capability, CapabilityBinding, CapabilityId, CapabilityKind, ProfileId,
+        ProfileStore, ReadoutFormat, SafetyLevel, StatePath, VisibleWhen, command_for_state_path,
         state_paths_for,
     };
     use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -442,6 +442,118 @@ fields = [
                     path.0
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_manifest_binding_resolves_to_a_command() {
+        let config = ServiceConfig::embedded();
+        let map = Nexg2CommandMap::from_toml(config.command_map_toml).unwrap();
+        let profiles = ProfileStore::from_toml(config.profiles_toml).unwrap();
+        let profile = profiles.get(&ProfileId("nexg2/0".into())).unwrap();
+        let mut seen = BTreeSet::new();
+        for capability in &profile.capabilities {
+            assert!(
+                seen.insert(capability.id.0.clone()),
+                "duplicate {}",
+                capability.id.0
+            );
+            match &capability.binding {
+                CapabilityBinding::Scalar {
+                    state_path, set, ..
+                } => {
+                    let command = command_for_state_path(&state_path.0)
+                        .unwrap_or_else(|| panic!("no read command for {}", state_path.0));
+                    assert!(map.spec(command).is_some());
+                    if let Some(set) = set {
+                        check_action(&capability.id, set, &map);
+                    }
+                }
+                CapabilityBinding::Readout { state_path } => {
+                    let command = command_for_state_path(&state_path.0)
+                        .unwrap_or_else(|| panic!("no read command for {}", state_path.0));
+                    assert!(map.spec(command).is_some());
+                }
+                CapabilityBinding::ColorPicker { command, .. } => {
+                    assert!(map.spec(*command).is_some());
+                }
+                // EqBandBinding carries a write param on SetCloneEq, not a read
+                // command; the bands are reachable as tone.eq.clone.gainN scalars.
+                CapabilityBinding::EqCurve { channels, .. } => {
+                    for channel in channels {
+                        let command =
+                            command_for_state_path(&channel.state_path.0).unwrap_or_else(|| {
+                                panic!("no read command for {}", channel.state_path.0)
+                            });
+                        assert!(map.spec(command).is_some());
+                    }
+                }
+                CapabilityBinding::PresetGrid {
+                    select,
+                    save,
+                    rename,
+                    copy,
+                    delete,
+                } => {
+                    for action in [select, save, rename, copy, delete].into_iter().flatten() {
+                        check_action(&capability.id, action, &map);
+                    }
+                }
+                CapabilityBinding::Transport {
+                    rec,
+                    play,
+                    stop,
+                    undo,
+                    clear,
+                } => {
+                    for action in [rec, play, stop, undo, clear] {
+                        check_action(&capability.id, action, &map);
+                    }
+                }
+                CapabilityBinding::DrumGrid {
+                    style,
+                    tempo,
+                    pattern,
+                    volume,
+                } => {
+                    for action in [style, tempo, pattern, volume] {
+                        check_action(&capability.id, action, &map);
+                    }
+                }
+                CapabilityBinding::Group { .. } | CapabilityBinding::LevelMeter { .. } => {}
+            }
+        }
+    }
+
+    fn check_action(id: &CapabilityId, action: &ActionBinding, map: &Nexg2CommandMap) {
+        if let Some(command) = action.command {
+            let spec = map
+                .spec(command)
+                .unwrap_or_else(|| panic!("no spec for {command:?}"));
+            if !spec.effect_verified {
+                assert!(
+                    id.0.starts_with("tools."),
+                    "{} exposes an unverified effect",
+                    id.0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clone_eq_band_params_are_reachable() {
+        let store =
+            ProfileStore::from_toml(include_str!("../../../docs/protocols/models.toml")).unwrap();
+        let profile = store.get(&ProfileId("nexg2/0".into())).unwrap();
+        for band in 0..20 {
+            let id = format!("tone.eq.clone.gain{band}");
+            assert!(
+                profile
+                    .capabilities
+                    .iter()
+                    .any(|capability| capability.id.0 == id),
+                "missing {id}"
+            );
         }
     }
 }

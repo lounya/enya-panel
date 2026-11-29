@@ -4,7 +4,9 @@ use enya_core::{
     WirelessPairState,
 };
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
-use enya_protocol::command_map::{CommandMap, CommandMapError, Correlation};
+use enya_protocol::command_map::{
+    CommandMap, CommandMapError, Correlation, EventMapping, ResponseSpec,
+};
 use enya_protocol::frame::{EncodeError, Frame, RawFrame};
 use enya_protocol::plan::ResponseMatcher;
 
@@ -1411,4 +1413,60 @@ fn other_stage3_writes_wait_for_their_proofs() {
             "unverified spec for {id:?} has no fixture"
         );
     }
+}
+
+#[test]
+fn every_verified_command_has_a_fixture_and_a_layout() {
+    let map = map();
+    let mut count = 0;
+    for (id, spec) in map.iter() {
+        count += 1;
+        assert_eq!(spec.verified, map.fixture(id).is_some(), "{id:?}");
+        if let Some(fixture) = map.fixture(id) {
+            assert_eq!(fixture.request.len(), spec.request.len(), "{id:?}");
+            for slot in &spec.request_layout.params {
+                assert!(slot.offset + slot.len <= spec.request.len(), "{id:?}");
+            }
+            match &spec.response {
+                ResponseSpec::Fields { fields } => {
+                    for field in fields {
+                        assert!(field.offset + field.len <= fixture.response.len(), "{id:?}");
+                    }
+                    if spec.event != EventMapping::None {
+                        let raw = RawFrame {
+                            opcode: spec.response_opcode,
+                            payload: fixture.response.clone(),
+                            bytes: fixture.response.clone(),
+                        };
+                        let events = map.decode(id, &raw).unwrap();
+                        assert_eq!(events.len(), 1, "{id:?}");
+                    }
+                }
+                ResponseSpec::Ack => assert_eq!(fixture.response, fixture.request, "{id:?}"),
+                ResponseSpec::None => {}
+            }
+        }
+        if spec.request_opcode == 0 {
+            assert_eq!(id, CommandId::GetVersion);
+        }
+        if spec.response_opcode == 0 {
+            assert!(matches!(spec.response, ResponseSpec::None), "{id:?}");
+        }
+    }
+    assert_eq!(count, 45);
+    assert!(!map.spec(CommandId::SetActiveState).unwrap().verified);
+    assert!(map.fixture(CommandId::SetActiveState).is_none());
+}
+
+#[test]
+fn reserved_bytes_match_the_proofs() {
+    let map = map();
+    let global = map.fixture(CommandId::SetGlobalSettings).unwrap();
+    assert_eq!(global.request[5], 0);
+    let save = map.fixture(CommandId::SaveToneName).unwrap();
+    assert_eq!(save.request[0], 0);
+    assert_eq!(save.response[0], 0);
+    let name = map.fixture(CommandId::GetToneName).unwrap();
+    assert_eq!(name.request[0], 1);
+    assert_eq!(name.response[0], 0);
 }

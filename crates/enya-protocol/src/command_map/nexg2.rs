@@ -70,6 +70,10 @@ impl Nexg2CommandMap {
         self.specs.get(&id)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (CommandId, &CommandSpec)> {
+        self.specs.iter().map(|(id, spec)| (*id, spec))
+    }
+
     pub fn fixture(&self, id: CommandId) -> Option<&CommandFixture> {
         self.fixtures.get(&id)
     }
