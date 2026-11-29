@@ -1,110 +1,176 @@
 use enya_client::{
-    ApiRequest, ApiResponse, CapabilityValue, Client, DeviceSelector, connect_or_spawn,
-    resolve_socket_path,
+    ApiError, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, CapabilityValue, Client,
+    ClientError, DeviceSelector, connect_or_spawn, resolve_socket_path,
 };
 use enya_core::CapabilityId;
+use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::State;
 
+pub struct DaemonClient {
+    socket: PathBuf,
+    client: tokio::sync::Mutex<Option<Arc<Client>>>,
+}
+
+impl DaemonClient {
+    pub fn new(socket: PathBuf) -> Self {
+        Self {
+            socket,
+            client: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    pub async fn call(&self, request: ApiRequest) -> Result<ApiResponse, ApiError> {
+        let client = self.connection().await?;
+        let error = match client.call(request.clone()).await {
+            Ok(response) => return Ok(response),
+            Err(error) => error,
+        };
+        if !matches!(error, ClientError::Closed | ClientError::Io(_)) {
+            return Err(to_api_error(error));
+        }
+
+        let mut guard = self.client.lock().await;
+        if guard
+            .as_ref()
+            .is_some_and(|stored| Arc::ptr_eq(stored, &client))
+        {
+            *guard = None;
+        }
+        drop(guard);
+
+        if !request.is_retryable() {
+            return Err(connection_lost_error());
+        }
+        self.connection()
+            .await?
+            .call(request)
+            .await
+            .map_err(to_api_error)
+    }
+
+    // Holding the mutex across the initial connect stops two calls from opening
+    // two clients; the call itself runs outside the lock.
+    async fn connection(&self) -> Result<Arc<Client>, ApiError> {
+        let mut guard = self.client.lock().await;
+        if let Some(client) = guard.as_ref() {
+            return Ok(Arc::clone(client));
+        }
+        let client = Arc::new(connect_or_spawn(&self.socket).await.map_err(to_api_error)?);
+        *guard = Some(Arc::clone(&client));
+        Ok(client)
+    }
+}
+
+fn connection_lost_error() -> ApiError {
+    ApiError {
+        code: ApiErrorCode::Unavailable,
+        message: "daemon connection lost".into(),
+        details: Some(ApiErrorDetails::Reason {
+            reason: "daemon_connection_lost".into(),
+        }),
+    }
+}
+
+fn to_api_error(error: ClientError) -> ApiError {
+    match error {
+        ClientError::Api(error) => error,
+        ClientError::Timeout => ApiError {
+            code: ApiErrorCode::Timeout,
+            message: "the daemon request timed out".into(),
+            details: None,
+        },
+        ClientError::Closed => connection_lost_error(),
+        error @ ClientError::VersionMismatch { .. } => ApiError {
+            code: ApiErrorCode::VersionMismatch,
+            message: error.to_string(),
+            details: None,
+        },
+        ClientError::Io(error) => ApiError {
+            code: ApiErrorCode::Transport,
+            message: error.to_string(),
+            details: None,
+        },
+        ClientError::Protocol(message) => ApiError {
+            code: ApiErrorCode::Internal,
+            message,
+            details: None,
+        },
+        ClientError::Unavailable(message) | ClientError::Spawn(message) => ApiError {
+            code: ApiErrorCode::Unavailable,
+            message,
+            details: None,
+        },
+    }
+}
+
 pub struct AppState {
-    pub client: tokio::sync::Mutex<Option<Client>>,
+    pub daemon: DaemonClient,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            client: tokio::sync::Mutex::new(None),
+            daemon: DaemonClient::new(resolve_socket_path(None)),
         }
     }
 }
 
-async fn forward(state: &AppState, request: ApiRequest) -> Result<ApiResponse, String> {
-    let guard = state.client.lock().await;
-    let client = guard
-        .as_ref()
-        .ok_or_else(|| "not connected to the daemon".to_string())?;
-    client
-        .call(request)
-        .await
-        .map_err(|error| error.to_string())
-}
-
-// The Connect screen scans before any guitar is connected, so the daemon itself
-// has to be opened lazily by the two commands that bootstrap it.
-async fn forward_spawning(state: &AppState, request: ApiRequest) -> Result<ApiResponse, String> {
-    let mut guard = state.client.lock().await;
-    if guard.is_none() {
-        let client = connect_or_spawn(&resolve_socket_path(None))
-            .await
-            .map_err(|error| error.to_string())?;
-        *guard = Some(client);
-    }
-    let client = guard.as_ref().expect("the client was just stored");
-    client
-        .call(request)
-        .await
-        .map_err(|error| error.to_string())
+async fn forward(daemon: &DaemonClient, request: ApiRequest) -> Result<ApiResponse, ApiError> {
+    daemon.call(request).await
 }
 
 #[tauri::command]
-async fn daemon_status(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward_spawning(&state, ApiRequest::Status).await
+async fn daemon_status(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Status).await
 }
 
 #[tauri::command]
-async fn scan(state: State<'_, AppState>, timeout_ms: u64) -> Result<ApiResponse, String> {
-    forward_spawning(&state, ApiRequest::Scan { timeout_ms }).await
+async fn scan(state: State<'_, AppState>, timeout_ms: u64) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Scan { timeout_ms }).await
 }
 
 #[tauri::command]
 async fn connect(
     state: State<'_, AppState>,
     selector: DeviceSelector,
-) -> Result<ApiResponse, String> {
-    let mut guard = state.client.lock().await;
-    let client = connect_or_spawn(&resolve_socket_path(None))
-        .await
-        .map_err(|error| error.to_string())?;
-    let response = client
-        .call(ApiRequest::Connect { selector })
-        .await
-        .map_err(|error| error.to_string());
-    *guard = Some(client);
-    response
+) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Connect { selector }).await
 }
 
 #[tauri::command]
-async fn disconnect(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::Disconnect).await
+async fn disconnect(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Disconnect).await
 }
 
 #[tauri::command]
-async fn capabilities(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::Capabilities).await
+async fn capabilities(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Capabilities).await
 }
 
 #[tauri::command]
-async fn state(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::State).await
+async fn state(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::State).await
 }
 
 #[tauri::command]
-async fn tone(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::Tone).await
+async fn tone(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Tone).await
 }
 
 #[tauri::command]
-async fn tools(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::Tools).await
+async fn tools(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Tools).await
 }
 
 #[tauri::command]
-async fn clone_eq(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::CloneEq).await
+async fn clone_eq(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::CloneEq).await
 }
 
 #[tauri::command]
-async fn presets(state: State<'_, AppState>) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::Presets).await
+async fn presets(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::Presets).await
 }
 
 #[tauri::command]
@@ -113,9 +179,9 @@ async fn set_capability(
     id: CapabilityId,
     value: CapabilityValue,
     allow_destructive: bool,
-) -> Result<ApiResponse, String> {
+) -> Result<ApiResponse, ApiError> {
     forward(
-        &state,
+        &state.daemon,
         ApiRequest::SetCapability {
             id,
             value,
@@ -130,8 +196,8 @@ async fn preset_select(
     state: State<'_, AppState>,
     bank: u8,
     preset: u8,
-) -> Result<ApiResponse, String> {
-    forward(&state, ApiRequest::PresetSelect { bank, preset }).await
+) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::PresetSelect { bank, preset }).await
 }
 
 #[tauri::command]
@@ -141,9 +207,9 @@ async fn preset_rename(
     preset: u8,
     name: String,
     allow_destructive: bool,
-) -> Result<ApiResponse, String> {
+) -> Result<ApiResponse, ApiError> {
     forward(
-        &state,
+        &state.daemon,
         ApiRequest::PresetRename {
             bank,
             preset,
@@ -179,9 +245,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use enya_client::{API_VERSION, ClientMessage, ServerMessage, read_message, write_message};
+    use enya_client::{
+        API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ClientMessage,
+        RequestId, ServerMessage, read_message, write_message,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::net::UnixListener;
+    use tokio::sync::oneshot;
 
     fn test_socket() -> std::path::PathBuf {
         let stamp = SystemTime::now()
@@ -191,11 +263,48 @@ mod tests {
         std::env::temp_dir().join(format!("enya-panel-{}-{stamp}.sock", std::process::id()))
     }
 
-    #[tokio::test]
-    async fn forward_without_a_client_reports_not_connected() {
-        let state = AppState::default();
-        let error = forward(&state, ApiRequest::Status).await.unwrap_err();
-        assert_eq!(error, "not connected to the daemon");
+    async fn next_request(stream: &mut tokio::net::UnixStream) -> (RequestId, ApiRequest) {
+        match read_message(stream).await.unwrap() {
+            ClientMessage::Request {
+                request_id,
+                request,
+            } => (request_id, request),
+        }
+    }
+
+    async fn respond(
+        stream: &mut tokio::net::UnixStream,
+        request_id: RequestId,
+        response: ApiResponse,
+    ) {
+        write_message(
+            stream,
+            &ServerMessage::Response {
+                request_id,
+                response,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn handshake(stream: &mut tokio::net::UnixStream) {
+        let (request_id, request) = next_request(stream).await;
+        assert_eq!(
+            request,
+            ApiRequest::Hello {
+                version: API_VERSION
+            }
+        );
+        respond(
+            stream,
+            request_id,
+            ApiResponse::Hello {
+                version: API_VERSION,
+                daemon_version: "test".into(),
+            },
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -204,36 +313,25 @@ mod tests {
         let listener = UnixListener::bind(&socket).unwrap();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            while let Ok(ClientMessage::Request {
+            handshake(&mut stream).await;
+            let (request_id, request) = next_request(&mut stream).await;
+            assert_eq!(request, ApiRequest::Status);
+            respond(
+                &mut stream,
                 request_id,
-                request,
-            }) = read_message(&mut stream).await
-            {
-                let response = match request {
-                    ApiRequest::Hello { .. } => ApiResponse::Hello {
-                        version: API_VERSION,
-                        daemon_version: "test".into(),
-                    },
-                    ApiRequest::Status => ApiResponse::Status {
-                        pid: 7,
-                        connected: false,
-                        device: None,
-                    },
-                    _ => ApiResponse::Ok,
-                };
-                let message = ServerMessage::Response {
-                    request_id,
-                    response,
-                };
-                write_message(&mut stream, &message).await.unwrap();
-            }
+                ApiResponse::Status {
+                    pid: 7,
+                    connected: false,
+                    device: None,
+                },
+            )
+            .await;
         });
 
-        let client = Client::connect(&socket).await.unwrap();
         let state = AppState {
-            client: tokio::sync::Mutex::new(Some(client)),
+            daemon: DaemonClient::new(socket.clone()),
         };
-        let response = forward(&state, ApiRequest::Status).await.unwrap();
+        let response = forward(&state.daemon, ApiRequest::Status).await.unwrap();
         assert!(matches!(
             response,
             ApiResponse::Status {
@@ -243,8 +341,207 @@ mod tests {
             }
         ));
 
-        drop(state);
-        server.abort();
+        server.await.unwrap();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[test]
+    fn version_mismatch_maps_to_version_mismatch() {
+        let error = to_api_error(ClientError::VersionMismatch {
+            daemon: Some(3),
+            expected: 4,
+        });
+        assert_eq!(error.code, ApiErrorCode::VersionMismatch);
+        assert!(error.message.contains("expected 4"));
+    }
+
+    #[tokio::test]
+    async fn daemon_error_keeps_code_and_details() {
+        let socket = test_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            handshake(&mut stream).await;
+            let (request_id, request) = next_request(&mut stream).await;
+            assert_eq!(request, ApiRequest::State);
+            respond(
+                &mut stream,
+                request_id,
+                ApiResponse::Error {
+                    code: ApiErrorCode::InvalidArgument,
+                    message: "bad".into(),
+                    details: Some(ApiErrorDetails::Reason {
+                        reason: "snapshot_timeout".into(),
+                    }),
+                },
+            )
+            .await;
+        });
+
+        let daemon = DaemonClient::new(socket.clone());
+        let error = daemon.call(ApiRequest::State).await.unwrap_err();
+        assert_eq!(error.code, ApiErrorCode::InvalidArgument);
+        assert_eq!(error.message, "bad");
+        assert_eq!(
+            error.details,
+            Some(ApiErrorDetails::Reason {
+                reason: "snapshot_timeout".into(),
+            })
+        );
+
+        server.await.unwrap();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[tokio::test]
+    async fn closed_status_is_retried() {
+        let socket = test_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let connections = connections.clone();
+            async move {
+                for _ in 0..2 {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let attempt = connections.fetch_add(1, Ordering::SeqCst) + 1;
+                    handshake(&mut stream).await;
+                    let (request_id, request) = next_request(&mut stream).await;
+                    assert_eq!(request, ApiRequest::Status);
+                    if attempt == 1 {
+                        continue;
+                    }
+                    respond(
+                        &mut stream,
+                        request_id,
+                        ApiResponse::Status {
+                            pid: 1,
+                            connected: false,
+                            device: None,
+                        },
+                    )
+                    .await;
+                }
+            }
+        });
+
+        let daemon = DaemonClient::new(socket.clone());
+        let response = daemon.call(ApiRequest::Status).await.unwrap();
+        assert!(matches!(response, ApiResponse::Status { pid: 1, .. }));
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+
+        server.await.unwrap();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[tokio::test]
+    async fn closed_write_is_not_retried() {
+        let socket = test_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let writes = writes.clone();
+            async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                handshake(&mut stream).await;
+                let (_request_id, request) = next_request(&mut stream).await;
+                assert!(matches!(request, ApiRequest::SetCapability { .. }));
+                writes.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        let daemon = DaemonClient::new(socket.clone());
+        let error = daemon
+            .call(ApiRequest::SetCapability {
+                id: CapabilityId("tools.loop_volume".into()),
+                value: CapabilityValue::Integer(13),
+                allow_destructive: false,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ApiErrorCode::Unavailable);
+        assert_eq!(
+            error.details,
+            Some(ApiErrorDetails::Reason {
+                reason: "daemon_connection_lost".into(),
+            })
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+        server.await.unwrap();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[tokio::test]
+    async fn slow_state_does_not_block_status() {
+        let socket = test_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (state_seen_tx, state_seen_rx) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            handshake(&mut stream).await;
+
+            let (request_id, request) = next_request(&mut stream).await;
+            assert_eq!(request, ApiRequest::Status);
+            respond(
+                &mut stream,
+                request_id,
+                ApiResponse::Status {
+                    pid: 1,
+                    connected: false,
+                    device: None,
+                },
+            )
+            .await;
+
+            let (state_id, request) = next_request(&mut stream).await;
+            assert_eq!(request, ApiRequest::State);
+            state_seen_tx.send(()).unwrap();
+
+            let (status_id, request) = next_request(&mut stream).await;
+            assert_eq!(request, ApiRequest::Status);
+            respond(
+                &mut stream,
+                status_id,
+                ApiResponse::Status {
+                    pid: 1,
+                    connected: false,
+                    device: None,
+                },
+            )
+            .await;
+            respond(
+                &mut stream,
+                state_id,
+                ApiResponse::State {
+                    state: enya_core::DeviceState::default(),
+                    missing: Vec::new(),
+                },
+            )
+            .await;
+        });
+
+        let daemon = Arc::new(DaemonClient::new(socket.clone()));
+        daemon.call(ApiRequest::Status).await.unwrap();
+
+        let state_call = tokio::spawn({
+            let daemon = daemon.clone();
+            async move { daemon.call(ApiRequest::State).await }
+        });
+        state_seen_rx.await.unwrap();
+
+        let started = std::time::Instant::now();
+        let status = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            daemon.call(ApiRequest::Status),
+        )
+        .await
+        .expect("status was blocked by the in-flight state call")
+        .unwrap();
+        assert!(matches!(status, ApiResponse::Status { pid: 1, .. }));
+        assert!(started.elapsed() < std::time::Duration::from_millis(100));
+
+        state_call.await.unwrap().unwrap();
+        server.await.unwrap();
         let _ = std::fs::remove_file(&socket);
     }
 }
