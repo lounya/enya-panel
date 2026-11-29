@@ -3063,7 +3063,22 @@ enum ToneBlock {
     Reverb,
 }
 
+#[allow(dead_code, reason = "staged for the full-tone push path")]
 impl ToneBlock {
+    const ALL: [ToneBlock; 11] = [
+        Self::GuitarEq,
+        Self::VoiceEq,
+        Self::BtEq,
+        Self::VoiceReverb,
+        Self::Comp,
+        Self::Dist,
+        Self::Octave,
+        Self::Fx,
+        Self::Dry,
+        Self::Delay,
+        Self::Reverb,
+    ];
+
     fn read_command(self) -> CommandId {
         match self {
             Self::GuitarEq => CommandId::GetGuitarEq,
@@ -3078,6 +3093,85 @@ impl ToneBlock {
             Self::Delay => CommandId::GetDelay,
             Self::Reverb => CommandId::GetReverb,
         }
+    }
+
+    fn write_command(self) -> CommandId {
+        match self {
+            Self::GuitarEq => CommandId::SetGuitarEq,
+            Self::VoiceEq => CommandId::SetVoiceEq,
+            Self::BtEq => CommandId::SetBtEq,
+            Self::VoiceReverb => CommandId::SetVoiceReverb,
+            Self::Comp => CommandId::SetComp,
+            Self::Dist => CommandId::SetDist,
+            Self::Octave => CommandId::SetOctave,
+            Self::Fx => CommandId::SetFx,
+            Self::Dry => CommandId::SetDry,
+            Self::Delay => CommandId::SetDelay,
+            Self::Reverb => CommandId::SetReverb,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::GuitarEq => "guitar_eq",
+            Self::VoiceEq => "voice_eq",
+            Self::BtEq => "bt_eq",
+            Self::VoiceReverb => "voice_reverb",
+            Self::Comp => "comp",
+            Self::Dist => "dist",
+            Self::Octave => "octave",
+            Self::Fx => "fx",
+            Self::Dry => "dry",
+            Self::Delay => "delay",
+            Self::Reverb => "reverb",
+        }
+    }
+
+    fn capability_prefix(self) -> &'static str {
+        match self {
+            Self::GuitarEq => "tone.eq.guitar.",
+            Self::VoiceEq => "tone.eq.voice.",
+            Self::BtEq => "tone.eq.bluetooth.",
+            Self::VoiceReverb => "tone.eq.voice_reverb.",
+            Self::Comp => "tone.effects.comp.",
+            Self::Dist => "tone.effects.dist.",
+            Self::Octave => "tone.effects.octave.",
+            Self::Fx => "tone.effects.fx.",
+            Self::Dry => "tone.effects.dry.",
+            Self::Delay => "tone.effects.delay.",
+            Self::Reverb => "tone.effects.reverb.",
+        }
+    }
+
+    fn from_capability_id(id: &str) -> Option<Self> {
+        // VoiceReverb must be checked before VoiceEq: "tone.eq.voice." is a
+        // prefix of "tone.eq.voice_reverb.".
+        if id.starts_with(Self::VoiceReverb.capability_prefix()) {
+            return Some(Self::VoiceReverb);
+        }
+        Self::ALL
+            .into_iter()
+            .find(|block| id.starts_with(block.capability_prefix()))
+    }
+
+    fn has_kind(self) -> bool {
+        matches!(
+            self,
+            Self::GuitarEq
+                | Self::VoiceEq
+                | Self::BtEq
+                | Self::VoiceReverb
+                | Self::Fx
+                | Self::Delay
+                | Self::Reverb
+        )
+    }
+
+    fn is_read_only_kind(self) -> bool {
+        matches!(
+            self,
+            Self::GuitarEq | Self::VoiceEq | Self::BtEq | Self::VoiceReverb
+        )
     }
 }
 
@@ -3137,6 +3231,259 @@ fn invalidate_tone_block(state: &mut DeviceState, block: ToneBlock) {
     }
     if *tone == ToneState::default() {
         state.tone = None;
+    }
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn tone_block_switch(tone: &ToneState, block: ToneBlock) -> Option<u8> {
+    match block {
+        ToneBlock::GuitarEq => tone.guitar_eq.map(|value| value.switch),
+        ToneBlock::VoiceEq => tone.voice_eq.map(|value| value.switch),
+        ToneBlock::BtEq => tone.bt_eq.map(|value| value.switch),
+        ToneBlock::VoiceReverb => tone.voice_reverb.map(|value| value.switch),
+        ToneBlock::Comp => tone.comp.map(|value| value.switch),
+        ToneBlock::Dist => tone.dist.map(|value| value.switch),
+        ToneBlock::Octave => tone.octave.map(|value| value.switch),
+        ToneBlock::Fx => tone.fx.map(|value| value.switch),
+        ToneBlock::Dry => tone.dry.map(|value| value.switch),
+        ToneBlock::Delay => tone.delay.map(|value| value.switch),
+        ToneBlock::Reverb => tone.reverb.map(|value| value.switch),
+    }
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn tone_block_kind(tone: &ToneState, block: ToneBlock) -> Option<u8> {
+    match block {
+        ToneBlock::GuitarEq => tone.guitar_eq.map(|value| value.kind),
+        ToneBlock::VoiceEq => tone.voice_eq.map(|value| value.kind),
+        ToneBlock::BtEq => tone.bt_eq.map(|value| value.kind),
+        ToneBlock::VoiceReverb => tone.voice_reverb.map(|value| value.kind),
+        ToneBlock::Fx => tone.fx.map(|value| value.kind),
+        ToneBlock::Delay => tone.delay.map(|value| value.kind),
+        ToneBlock::Reverb => tone.reverb.map(|value| value.kind),
+        ToneBlock::Comp | ToneBlock::Dist | ToneBlock::Octave | ToneBlock::Dry => None,
+    }
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn expected_block(
+    block: ToneBlock,
+    snapshot: &ToneState,
+    target_kind: Option<u8>,
+) -> Result<ToneState, ServiceError> {
+    let kind = if block.is_read_only_kind() {
+        target_kind.ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?
+    } else if block.has_kind() {
+        tone_block_kind(snapshot, block).ok_or_else(incomplete_tone)?
+    } else {
+        0
+    };
+    let mut tone = ToneState::default();
+    match block {
+        ToneBlock::GuitarEq => {
+            let value = snapshot.guitar_eq.ok_or_else(incomplete_tone)?;
+            tone.guitar_eq = Some(EqState { kind, ..value });
+        }
+        ToneBlock::VoiceEq => {
+            let value = snapshot.voice_eq.ok_or_else(incomplete_tone)?;
+            tone.voice_eq = Some(EqState { kind, ..value });
+        }
+        ToneBlock::BtEq => {
+            let value = snapshot.bt_eq.ok_or_else(incomplete_tone)?;
+            tone.bt_eq = Some(EqState { kind, ..value });
+        }
+        ToneBlock::VoiceReverb => {
+            let value = snapshot.voice_reverb.ok_or_else(incomplete_tone)?;
+            tone.voice_reverb = Some(VoiceReverbState { kind, ..value });
+        }
+        ToneBlock::Comp => {
+            tone.comp = Some(snapshot.comp.ok_or_else(incomplete_tone)?);
+        }
+        ToneBlock::Dist => {
+            tone.dist = Some(snapshot.dist.ok_or_else(incomplete_tone)?);
+        }
+        ToneBlock::Octave => {
+            tone.octave = Some(snapshot.octave.ok_or_else(incomplete_tone)?);
+        }
+        ToneBlock::Fx => {
+            let value = snapshot.fx.ok_or_else(incomplete_tone)?;
+            tone.fx = Some(FxState { kind, ..value });
+        }
+        ToneBlock::Dry => {
+            tone.dry = Some(snapshot.dry.ok_or_else(incomplete_tone)?);
+        }
+        ToneBlock::Delay => {
+            let value = snapshot.delay.ok_or_else(incomplete_tone)?;
+            tone.delay = Some(DelayState { kind, ..value });
+        }
+        ToneBlock::Reverb => {
+            let value = snapshot.reverb.ok_or_else(incomplete_tone)?;
+            tone.reverb = Some(ReverbState { kind, ..value });
+        }
+    }
+    Ok(tone)
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn tone_block_payload(block: ToneBlock, tone: &ToneState) -> Result<CommandParams, ServiceError> {
+    let params = match block {
+        ToneBlock::GuitarEq => {
+            let value = tone.guitar_eq.ok_or_else(state_missing)?;
+            CommandParams::Eq {
+                switch: value.switch,
+                kind: value.kind,
+                bands: value.bands,
+                level: value.level,
+            }
+        }
+        ToneBlock::VoiceEq => {
+            let value = tone.voice_eq.ok_or_else(state_missing)?;
+            CommandParams::Eq {
+                switch: value.switch,
+                kind: value.kind,
+                bands: value.bands,
+                level: value.level,
+            }
+        }
+        ToneBlock::BtEq => {
+            let value = tone.bt_eq.ok_or_else(state_missing)?;
+            CommandParams::Eq {
+                switch: value.switch,
+                kind: value.kind,
+                bands: value.bands,
+                level: value.level,
+            }
+        }
+        ToneBlock::VoiceReverb => {
+            let value = tone.voice_reverb.ok_or_else(state_missing)?;
+            CommandParams::VoiceReverb {
+                switch: value.switch,
+                kind: value.kind,
+                level: value.level,
+            }
+        }
+        ToneBlock::Comp => {
+            let value = tone.comp.ok_or_else(state_missing)?;
+            CommandParams::Comp {
+                switch: value.switch,
+                attack: value.attack,
+                release: value.release,
+                level: value.level,
+                ratio: value.ratio,
+                threshold: value.threshold,
+            }
+        }
+        ToneBlock::Dist => {
+            let value = tone.dist.ok_or_else(state_missing)?;
+            CommandParams::Dist {
+                switch: value.switch,
+                level: value.level,
+                gain: value.gain,
+                tone: value.tone,
+                mix: value.mix,
+            }
+        }
+        ToneBlock::Octave => {
+            let value = tone.octave.ok_or_else(state_missing)?;
+            CommandParams::Octave {
+                switch: value.switch,
+                dry: value.dry,
+                wet: value.wet,
+            }
+        }
+        ToneBlock::Fx => {
+            let value = tone.fx.ok_or_else(state_missing)?;
+            fx_command_params(&value)?
+        }
+        ToneBlock::Dry => {
+            let value = tone.dry.ok_or_else(state_missing)?;
+            CommandParams::Dry {
+                switch: value.switch,
+                level: value.level,
+            }
+        }
+        ToneBlock::Delay => {
+            let value = tone.delay.ok_or_else(state_missing)?;
+            CommandParams::Delay {
+                switch: value.switch,
+                kind: value.kind,
+                time: value.time,
+                feedback: value.feedback,
+                level: value.level,
+            }
+        }
+        ToneBlock::Reverb => {
+            let value = tone.reverb.ok_or_else(state_missing)?;
+            CommandParams::Reverb {
+                switch: value.switch,
+                kind: value.kind,
+                decay: value.decay,
+                pre_delay: value.pre_delay,
+                lp: value.lp,
+                hp: value.hp,
+                level: value.level,
+            }
+        }
+    };
+    Ok(params)
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn block_matches(
+    block: ToneBlock,
+    expected: &ToneState,
+    actual: &ToneState,
+) -> Result<(), ServiceError> {
+    let expected_switch = tone_block_switch(expected, block).ok_or_else(state_missing)?;
+    let switch = tone_block_switch(actual, block).ok_or_else(state_missing)?;
+    if switch != expected_switch {
+        return Err(block_mismatch(block));
+    }
+    if switch == 0 {
+        return Ok(());
+    }
+    if block.has_kind() && tone_block_kind(expected, block) != tone_block_kind(actual, block) {
+        return Err(block_mismatch(block));
+    }
+    for param in block_params(block, tone_block_kind(actual, block)) {
+        let expected_value = tone_block_field(expected, block, param)?;
+        let actual_value = tone_block_field(actual, block, param)?;
+        if expected_value != actual_value {
+            return Err(block_mismatch(block));
+        }
+    }
+    Ok(())
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn block_params(block: ToneBlock, kind: Option<u8>) -> &'static [&'static str] {
+    match block {
+        ToneBlock::GuitarEq | ToneBlock::VoiceEq | ToneBlock::BtEq => &[
+            "switch", "level", "band0", "band1", "band2", "band3", "band4", "band5", "band6",
+            "band7", "band8", "band9",
+        ],
+        ToneBlock::VoiceReverb => &["switch", "level"],
+        ToneBlock::Comp => &["switch", "attack", "release", "level", "ratio", "threshold"],
+        ToneBlock::Dist => &["switch", "level", "gain", "tone", "mix"],
+        ToneBlock::Octave => &["switch", "dry", "wet"],
+        ToneBlock::Fx => match kind {
+            Some(0) => &["switch", "pre_delay", "level", "depth", "rate"],
+            Some(3) => &["switch", "depth", "rate", "range", "mix"],
+            _ => &["switch", "depth", "rate"],
+        },
+        ToneBlock::Dry => &["switch", "level"],
+        ToneBlock::Delay => &["switch", "time", "feedback", "level"],
+        ToneBlock::Reverb => &["switch", "decay", "pre_delay", "lp", "hp", "level"],
+    }
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn block_mismatch(block: ToneBlock) -> ServiceError {
+    ServiceError::EffectNotApplied {
+        details: ApiErrorDetails::ToneBlock {
+            block: block.name().into(),
+            reason: "mismatch".into(),
+        },
     }
 }
 
@@ -3833,6 +4180,61 @@ fn validate_value(kind: &CapabilityKind, value: &CapabilityValue) -> Result<(), 
     }
 }
 
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn validate_snapshot_against_profile(
+    tone: &ToneState,
+    profile: &DeviceProfile,
+) -> Result<(), ServiceError> {
+    if let Some(kind) = tone.fx.map(|fx| fx.kind)
+        && kind > 3
+    {
+        return Err(library_invalid_value(format!(
+            "tone.fx.kind must be 0..=3, got {kind}"
+        )));
+    }
+    for capability in &profile.capabilities {
+        if capability.read_only {
+            continue;
+        }
+        let Some(block) = ToneBlock::from_capability_id(&capability.id.0) else {
+            continue;
+        };
+        let CapabilityBinding::Scalar { param, .. } = &capability.binding else {
+            continue;
+        };
+        if block == ToneBlock::Fx && !fx_param_applicable(tone.fx.map(|value| value.kind), &param.0)
+        {
+            continue;
+        }
+        let value = if param.0 == "switch" {
+            let switch = tone_block_switch(tone, block).ok_or_else(incomplete_tone)?;
+            if switch > 1 {
+                return Err(library_invalid_value(format!(
+                    "{} must be 0 or 1",
+                    capability.id.0
+                )));
+            }
+            CapabilityValue::Boolean(switch == 1)
+        } else {
+            tone_block_field(tone, block, &param.0).map_err(|_| {
+                library_invalid_value(format!("{} is missing from the snapshot", capability.id.0))
+            })?
+        };
+        validate_value(&capability.kind, &value)
+            .map_err(|error| library_invalid_value(format!("{}: {error}", capability.id.0)))?;
+    }
+    Ok(())
+}
+
+#[allow(dead_code, reason = "staged for the full-tone push path")]
+fn fx_param_applicable(kind: Option<u8>, param: &str) -> bool {
+    match param {
+        "pre_delay" | "level" => kind == Some(0),
+        "range" | "mix" => kind == Some(3),
+        _ => true,
+    }
+}
+
 fn build_mixer_command(
     state: &SoundConsoleState,
     param: &str,
@@ -4351,5 +4753,239 @@ mod tests {
         assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "link_busy"));
         assert!(started.elapsed() >= Duration::from_secs(5));
         pending.abort();
+    }
+
+    fn full_tone() -> ToneState {
+        ToneState {
+            guitar_eq: Some(EqState {
+                switch: 1,
+                kind: 7,
+                bands: [9; 10],
+                level: 60,
+            }),
+            voice_eq: Some(EqState {
+                switch: 1,
+                kind: 7,
+                bands: [7; 10],
+                level: 60,
+            }),
+            bt_eq: Some(EqState {
+                switch: 1,
+                kind: 7,
+                bands: [12; 10],
+                level: 60,
+            }),
+            voice_reverb: Some(VoiceReverbState {
+                switch: 1,
+                kind: 7,
+                level: 50,
+            }),
+            comp: Some(CompState {
+                switch: 1,
+                attack: 10,
+                release: 10,
+                level: 50,
+                ratio: 5,
+                threshold: 50,
+            }),
+            dist: Some(DistState {
+                switch: 1,
+                level: 75,
+                gain: 55,
+                tone: 60,
+                mix: 100,
+            }),
+            octave: Some(OctaveState {
+                switch: 1,
+                dry: 100,
+                wet: 50,
+            }),
+            fx: Some(FxState {
+                switch: 1,
+                kind: 1,
+                pre_delay: 50,
+                level: 60,
+                rate: 75,
+                depth: 13,
+                range: 0,
+                mix: 0,
+            }),
+            dry: Some(DryState {
+                switch: 1,
+                level: 100,
+            }),
+            delay: Some(DelayState {
+                switch: 1,
+                kind: 1,
+                time: 450,
+                feedback: 13,
+                level: 13,
+            }),
+            reverb: Some(ReverbState {
+                switch: 1,
+                kind: 1,
+                decay: 25,
+                pre_delay: 20,
+                lp: 75,
+                hp: 45,
+                level: 15,
+            }),
+        }
+    }
+
+    #[test]
+    fn read_only_types_come_from_the_target_slot() {
+        let snapshot = full_tone();
+        let target = full_tone();
+        let expected = expected_block(ToneBlock::GuitarEq, &snapshot, Some(3)).unwrap();
+        assert_eq!(expected.guitar_eq.unwrap().kind, 3);
+        assert_eq!(target.guitar_eq.unwrap().kind, 7);
+    }
+
+    #[test]
+    fn writable_kinds_come_from_the_snapshot() {
+        let snapshot = full_tone();
+        for block in [ToneBlock::Fx, ToneBlock::Delay, ToneBlock::Reverb] {
+            let expected = expected_block(block, &snapshot, Some(0)).unwrap();
+            let kind = tone_block_kind(&expected, block).unwrap();
+            assert_eq!(kind, 1, "{block:?}");
+        }
+    }
+
+    #[test]
+    fn fx_payload_keeps_only_the_fields_applicable_to_each_kind() {
+        for kind in 0..=3u8 {
+            let mut snapshot = full_tone();
+            snapshot.fx = Some(FxState {
+                switch: 1,
+                kind,
+                pre_delay: 11,
+                level: 12,
+                rate: 13,
+                depth: 14,
+                range: 15,
+                mix: 16,
+            });
+            let expected = expected_block(ToneBlock::Fx, &snapshot, None).unwrap();
+            match tone_block_payload(ToneBlock::Fx, &expected).unwrap() {
+                CommandParams::Fx {
+                    kind: written,
+                    pre_delay,
+                    level,
+                    range,
+                    mix,
+                    ..
+                } => {
+                    assert_eq!(written, kind);
+                    assert_eq!(pre_delay.is_some(), kind == 0);
+                    assert_eq!(level.is_some(), kind == 0);
+                    assert_eq!(range.is_some(), kind == 3);
+                    assert_eq!(mix.is_some(), kind == 3);
+                }
+                other => panic!("unexpected payload: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn switch_off_compares_only_the_switch() {
+        let mut expected = full_tone();
+        expected.comp = Some(CompState {
+            switch: 0,
+            attack: 1,
+            release: 2,
+            level: 3,
+            ratio: 4,
+            threshold: 5,
+        });
+        let mut actual = expected;
+        actual.comp = Some(CompState {
+            switch: 0,
+            attack: 99,
+            release: 99,
+            level: 99,
+            ratio: 99,
+            threshold: 99,
+        });
+        assert!(block_matches(ToneBlock::Comp, &expected, &actual).is_ok());
+    }
+
+    #[test]
+    fn an_enabled_block_compares_all_applicable_fields() {
+        let expected = full_tone();
+        let mut actual = expected;
+        actual.dist.as_mut().unwrap().gain = 54;
+        let error = block_matches(ToneBlock::Dist, &expected, &actual).unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneBlock { block, reason }
+            } if block == "dist" && reason == "mismatch"
+        ));
+    }
+
+    #[test]
+    fn capability_ids_map_to_blocks() {
+        assert_eq!(
+            ToneBlock::from_capability_id("tone.eq.guitar.band0"),
+            Some(ToneBlock::GuitarEq)
+        );
+        assert_eq!(
+            ToneBlock::from_capability_id("tone.eq.voice_reverb.level"),
+            Some(ToneBlock::VoiceReverb)
+        );
+        assert_eq!(
+            ToneBlock::from_capability_id("tone.effects.delay.type"),
+            Some(ToneBlock::Delay)
+        );
+        assert_eq!(ToneBlock::from_capability_id("global.master_volume"), None);
+    }
+
+    #[test]
+    fn tone_block_write_commands_are_distinct() {
+        let mut seen: Vec<CommandId> = Vec::new();
+        for block in ToneBlock::ALL {
+            let command = block.write_command();
+            assert!(!seen.contains(&command), "{block:?}");
+            seen.push(command);
+        }
+        assert_eq!(seen.len(), ToneBlock::ALL.len());
+    }
+
+    #[test]
+    fn validation_rejects_out_of_range_values_before_any_write() {
+        let store = ProfileStore::from_toml(ServiceConfig::embedded().profiles_toml).unwrap();
+        let profile = store.get(&enya_core::ProfileId("nexg2/0".into())).unwrap();
+        let mut tone = full_tone();
+        tone.dist.as_mut().unwrap().gain = 999;
+        let error = validate_snapshot_against_profile(&tone, profile).unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::Library { reason, .. } if reason == "library.invalid_value"
+        ));
+    }
+
+    #[test]
+    fn validation_rejects_a_switch_outside_zero_one() {
+        let store = ProfileStore::from_toml(ServiceConfig::embedded().profiles_toml).unwrap();
+        let profile = store.get(&enya_core::ProfileId("nexg2/0".into())).unwrap();
+        let mut tone = full_tone();
+        tone.comp.as_mut().unwrap().switch = 2;
+        let error = validate_snapshot_against_profile(&tone, profile).unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::Library { reason, .. } if reason == "library.invalid_value"
+        ));
+    }
+
+    #[test]
+    fn validation_ignores_inapplicable_fx_fields() {
+        let store = ProfileStore::from_toml(ServiceConfig::embedded().profiles_toml).unwrap();
+        let profile = store.get(&enya_core::ProfileId("nexg2/0".into())).unwrap();
+        let mut tone = full_tone();
+        tone.fx.as_mut().unwrap().kind = 1;
+        tone.fx.as_mut().unwrap().pre_delay = 999;
+        tone.fx.as_mut().unwrap().range = 999;
+        assert!(validate_snapshot_against_profile(&tone, profile).is_ok());
     }
 }
