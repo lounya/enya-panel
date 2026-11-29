@@ -37,6 +37,9 @@ proptest = "1"
 tempfile = "3"
 libc = "0.2"
 ts-rs = "12"
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite_migration = "2.9"
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 
 enya-core = { path = "crates/enya-core" }
 enya-protocol = { path = "crates/enya-protocol" }

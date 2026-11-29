@@ -2,8 +2,104 @@
 #![allow(dead_code, unused_imports)]
 
 mod path;
+mod store;
+mod time;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
 
 pub(crate) use path::{DbPath, resolve_db_path};
+pub(crate) use time::{now_timestamp, parse_timestamp};
+
+#[derive(Clone)]
+pub(crate) struct Library {
+    tx: Arc<Mutex<Option<mpsc::Sender<LibraryCommand>>>>,
+    thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+}
+
+pub(crate) enum LibraryCommand {
+    // Task 4 fills the CRUD variants.
+    Shutdown,
+}
+
+impl Library {
+    pub(crate) fn open(explicit: Option<PathBuf>) -> Result<Self, LibraryError> {
+        let db_path = resolve_db_path(explicit)?;
+        let (tx, mut rx) = mpsc::channel::<LibraryCommand>(32);
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("enya-library".into())
+            .spawn(move || match store::open(&db_path) {
+                Ok((mut conn, _lock)) => {
+                    let _ = ready_tx.send(Ok(()));
+                    let _ = &mut conn;
+                    while let Some(command) = rx.blocking_recv() {
+                        if matches!(command, LibraryCommand::Shutdown) {
+                            break;
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = ready_tx.send(Err(error));
+                }
+            })
+            .map_err(|error| LibraryError::Unavailable(error.to_string()))?;
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => Ok(Self {
+                tx: Arc::new(Mutex::new(Some(tx))),
+                thread: Arc::new(Mutex::new(Some(thread))),
+            }),
+            Ok(Err(error)) => {
+                let _ = thread.join();
+                Err(error)
+            }
+            Err(_) => {
+                let _ = thread.join();
+                Err(LibraryError::Unavailable(
+                    "the library thread did not start".into(),
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let tx = self.tx.lock().unwrap().take();
+        drop(tx);
+        let handle = self.thread.lock().unwrap().take();
+        let Some(handle) = handle else {
+            return;
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !handle.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+        }
+    }
+
+    async fn call<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<Result<T, LibraryError>>) -> LibraryCommand,
+    ) -> Result<T, LibraryError> {
+        let tx = self
+            .tx
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| LibraryError::Unavailable("library stopped".into()))?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(make(reply_tx))
+            .await
+            .map_err(|_| LibraryError::Unavailable("library stopped".into()))?;
+        reply_rx
+            .await
+            .map_err(|_| LibraryError::Unavailable("library stopped".into()))?
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LibraryError {

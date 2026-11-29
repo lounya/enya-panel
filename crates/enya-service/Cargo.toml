@@ -10,9 +10,17 @@ enya-ble-api.workspace = true
 enya-client.workspace = true
 enya-core.workspace = true
 enya-protocol.workspace = true
+libc.workspace = true
+rusqlite.workspace = true
+rusqlite_migration.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 enya-mock.workspace = true
-serde_json.workspace = true
