@@ -74,7 +74,6 @@ impl Client {
             while let Some(message) = request_rx.recv().await {
                 if write_message(&mut write_half, &message).await.is_err() {
                     writer_closed.store(true, Ordering::SeqCst);
-                    let message = "daemon connection closed".to_string();
                     let waiting: Vec<_> = writer_pending
                         .lock()
                         .unwrap()
@@ -82,7 +81,7 @@ impl Client {
                         .map(|(_, sender)| sender)
                         .collect();
                     for sender in waiting {
-                        let _ = sender.send(Err(ClientError::Protocol(message.clone())));
+                        let _ = sender.send(Err(ClientError::Closed));
                     }
                     break;
                 }
@@ -103,9 +102,8 @@ impl Client {
                             let _ = sender.send(Ok(response));
                         }
                     }
-                    Err(error) => {
+                    Err(_) => {
                         reader_closed.store(true, Ordering::SeqCst);
-                        let message = error.to_string();
                         let waiting: Vec<_> = reader_pending
                             .lock()
                             .unwrap()
@@ -113,7 +111,7 @@ impl Client {
                             .map(|(_, sender)| sender)
                             .collect();
                         for sender in waiting {
-                            let _ = sender.send(Err(ClientError::Protocol(message.clone())));
+                            let _ = sender.send(Err(ClientError::Closed));
                         }
                         break;
                     }
@@ -144,14 +142,19 @@ impl Client {
             Err(_) => Err(ClientError::Timeout),
             Ok(Err(error)) => Err(error),
             Ok(Ok(ApiResponse::Hello { version, .. })) if version == API_VERSION => Ok(client),
-            Ok(Ok(ApiResponse::Hello { version, .. })) => Err(ClientError::Protocol(format!(
-                "daemon API version {version}, expected {API_VERSION}"
-            ))),
+            Ok(Ok(ApiResponse::Hello { version, .. })) => Err(ClientError::VersionMismatch {
+                daemon: Some(version),
+                expected: API_VERSION,
+            }),
             Ok(Ok(ApiResponse::Error {
                 code: ApiErrorCode::VersionMismatch,
                 message,
-                ..
-            })) => Err(ClientError::Protocol(message)),
+                details,
+            })) => Err(ClientError::Api(ApiError {
+                code: ApiErrorCode::VersionMismatch,
+                message,
+                details,
+            })),
             Ok(Ok(other)) => Err(ClientError::Protocol(format!(
                 "unexpected handshake response: {other:?}"
             ))),
@@ -200,7 +203,7 @@ impl Client {
             request_id,
         };
         if self.closed.load(Ordering::SeqCst) {
-            return Err(ClientError::Protocol("daemon connection closed".into()));
+            return Err(ClientError::Closed);
         }
         if self
             .requests
@@ -211,10 +214,8 @@ impl Client {
             .await
             .is_err()
         {
-            return Err(ClientError::Protocol("daemon connection closed".into()));
+            return Err(ClientError::Closed);
         }
-        receiver
-            .await
-            .map_err(|_| ClientError::Protocol("daemon connection closed".into()))?
+        receiver.await.map_err(|_| ClientError::Closed)?
     }
 }

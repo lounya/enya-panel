@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use enya_client::api::ApiErrorDetails;
 use enya_client::{
-    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, CapabilityValue, Client,
-    ClientError, ClientMessage, DeviceSummary, RequestId, ServerMessage,
+    API_VERSION, ApiError, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, CapabilityValue,
+    Client, ClientError, ClientMessage, DeviceSummary, RequestId, ServerMessage,
     connect_or_spawn_with_daemon, read_message, resolve_daemon_path, write_message,
 };
 use enya_core::{
@@ -213,7 +213,7 @@ async fn out_of_order_responses_correlate() {
 }
 
 #[tokio::test]
-async fn version_mismatch_is_protocol_error() {
+async fn version_mismatch_is_typed() {
     let (_dir, path) = temp_socket();
     let server = start_server(&path, |stream| async move {
         let (mut reader, mut writer) = stream.into_split();
@@ -236,7 +236,46 @@ async fn version_mismatch_is_protocol_error() {
     });
 
     match Client::connect(&path).await {
-        Err(ClientError::Protocol(message)) => assert!(message.contains("99"), "{message}"),
+        Err(ClientError::VersionMismatch {
+            daemon: Some(99),
+            expected: API_VERSION,
+        }) => {}
+        Err(other) => panic!("unexpected error: {other:?}"),
+        Ok(_) => panic!("connect unexpectedly succeeded"),
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn daemon_version_error_preserves_the_message() {
+    let (_dir, path) = temp_socket();
+    let server = start_server(&path, |stream| async move {
+        let (mut reader, mut writer) = stream.into_split();
+        let (request_id, request) = next_request(&mut reader).await;
+        assert_eq!(
+            request,
+            ApiRequest::Hello {
+                version: API_VERSION
+            }
+        );
+        respond(
+            &mut writer,
+            request_id,
+            ApiResponse::Error {
+                code: ApiErrorCode::VersionMismatch,
+                message: "daemon too old".into(),
+                details: None,
+            },
+        )
+        .await;
+    });
+
+    match Client::connect(&path).await {
+        Err(ClientError::Api(ApiError {
+            code: ApiErrorCode::VersionMismatch,
+            message,
+            details: None,
+        })) => assert_eq!(message, "daemon too old"),
         Err(other) => panic!("unexpected error: {other:?}"),
         Ok(_) => panic!("connect unexpectedly succeeded"),
     }
@@ -304,7 +343,7 @@ async fn request_timeout_is_api_timeout() {
 }
 
 #[tokio::test]
-async fn call_after_server_disconnect_is_protocol_error() {
+async fn call_after_server_disconnect_is_closed() {
     let (_dir, path) = temp_socket();
     let server = start_server(&path, |stream| async move {
         let (mut reader, mut writer) = stream.into_split();
@@ -317,7 +356,7 @@ async fn call_after_server_disconnect_is_protocol_error() {
     let result =
         tokio::time::timeout(Duration::from_secs(1), client.call(ApiRequest::Status)).await;
     match result {
-        Ok(Err(ClientError::Protocol(_))) => {}
+        Ok(Err(ClientError::Closed)) => {}
         Ok(other) => panic!("unexpected result: {other:?}"),
         Err(_) => panic!("call did not fail within one second of the server disconnecting"),
     }
@@ -325,14 +364,14 @@ async fn call_after_server_disconnect_is_protocol_error() {
 }
 
 #[tokio::test]
-async fn handshake_eof_is_protocol_error() {
+async fn handshake_eof_is_closed() {
     let (_dir, path) = temp_socket();
     let server = start_server(&path, |stream| async move {
         let (_reader, _writer) = stream.into_split();
     });
 
     match Client::connect(&path).await {
-        Err(ClientError::Protocol(_)) => {}
+        Err(ClientError::Closed) => {}
         Err(other) => panic!("unexpected error: {other:?}"),
         Ok(_) => panic!("connect unexpectedly succeeded"),
     }

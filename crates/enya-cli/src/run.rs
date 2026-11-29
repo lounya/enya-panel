@@ -370,7 +370,10 @@ fn selector(device: Option<String>, name: Option<String>) -> DeviceSelector {
 
 fn client_exit(error: ClientError) -> Exit {
     let code = match &error {
-        ClientError::Unavailable(_) | ClientError::Timeout | ClientError::Spawn(_) => 3,
+        ClientError::Unavailable(_)
+        | ClientError::Closed
+        | ClientError::Timeout
+        | ClientError::Spawn(_) => 3,
         _ => 1,
     };
     Exit::new(code, error_message(&error))
@@ -409,5 +412,15 @@ fn error_message(error: &ClientError) -> String {
             api.message, expected.name, actual.name,
         ),
         None => error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_maps_to_exit_three() {
+        assert_eq!(client_exit(ClientError::Closed).code, 3);
     }
 }
