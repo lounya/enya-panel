@@ -6,7 +6,7 @@ use enya_core::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const API_VERSION: u32 = 3;
+pub const API_VERSION: u32 = 4;
 pub type RequestId = u64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -35,6 +35,7 @@ pub enum ApiRequest {
     Tools,
     CloneEq,
     Presets,
+    ToneScreen,
     SetCapability {
         id: CapabilityId,
         value: CapabilityValue,
@@ -99,6 +100,13 @@ pub enum ApiResponse {
     },
     Presets {
         names: Vec<ToneNameState>,
+    },
+    ToneScreen {
+        tone: ToneState,
+        active_state: Option<u8>,
+        tone_set: Option<ToneSetState>,
+        preset_name: Option<ToneNameState>,
+        missing: Vec<StateIssue>,
     },
     Value {
         value: ApiValue,
@@ -237,6 +245,14 @@ pub enum ApiErrorDetails {
         expected: ToneNameState,
         actual: ToneNameState,
     },
+    Reason {
+        reason: String,
+    },
+    GattCache {
+        device: String,
+        characteristic: Option<String>,
+        property: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error, TS)]
@@ -288,6 +304,33 @@ pub enum ServerMessage {
         request_id: RequestId,
         response: ApiResponse,
     },
+}
+
+impl ApiRequest {
+    /// Retrying is safe only for reads and lifecycle calls: a write may
+    /// already have been applied before the connection dropped.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::Status
+            | Self::Scan { .. }
+            | Self::Connect { .. }
+            | Self::Disconnect
+            | Self::Info
+            | Self::Get { .. }
+            | Self::Capabilities
+            | Self::State
+            | Self::Tone
+            | Self::Tools
+            | Self::CloneEq
+            | Self::Presets
+            | Self::ToneScreen => true,
+            Self::SetCapability { .. }
+            | Self::PresetSelect { .. }
+            | Self::PresetRename { .. }
+            | Self::Hello { .. }
+            | Self::Shutdown => false,
+        }
+    }
 }
 
 impl ApiValue {
@@ -364,6 +407,76 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&StateIssueReason::Timeout).unwrap(),
             "\"timeout\""
+        );
+    }
+
+    #[test]
+    fn api_version_is_four() {
+        assert_eq!(API_VERSION, 4);
+    }
+
+    #[test]
+    fn retryable_requests_are_reads_and_lifecycle_calls() {
+        for request in [
+            ApiRequest::Status,
+            ApiRequest::Scan { timeout_ms: 1 },
+            ApiRequest::Connect {
+                selector: DeviceSelector::Auto,
+            },
+            ApiRequest::Disconnect,
+            ApiRequest::Info,
+            ApiRequest::Get {
+                path: "x".into(),
+                bank: None,
+                preset: None,
+            },
+            ApiRequest::Capabilities,
+            ApiRequest::State,
+            ApiRequest::Tone,
+            ApiRequest::Tools,
+            ApiRequest::CloneEq,
+            ApiRequest::Presets,
+            ApiRequest::ToneScreen,
+        ] {
+            assert!(request.is_retryable(), "{request:?}");
+        }
+        for request in [
+            ApiRequest::SetCapability {
+                id: enya_core::CapabilityId("x".into()),
+                value: CapabilityValue::Integer(1),
+                allow_destructive: false,
+            },
+            ApiRequest::PresetSelect { bank: 0, preset: 0 },
+            ApiRequest::PresetRename {
+                bank: 0,
+                preset: 0,
+                name: "n".into(),
+                allow_destructive: false,
+            },
+            ApiRequest::Hello { version: 4 },
+            ApiRequest::Shutdown,
+        ] {
+            assert!(!request.is_retryable(), "{request:?}");
+        }
+    }
+
+    #[test]
+    fn tone_screen_round_trips() {
+        let request = ApiRequest::ToneScreen;
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(serde_json::from_str::<ApiRequest>(&json).unwrap(), request);
+
+        let response = ApiResponse::ToneScreen {
+            tone: enya_core::ToneState::default(),
+            active_state: Some(1),
+            tone_set: None,
+            preset_name: None,
+            missing: Vec::new(),
+        };
+        let json = serde_json::to_string(&response).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ApiResponse>(&json).unwrap(),
+            response
         );
     }
 }

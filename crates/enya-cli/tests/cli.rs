@@ -303,6 +303,11 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                     name: "Tone 0-0".into(),
                 }],
             },
+            ApiRequest::ToneScreen => ApiResponse::Error {
+                code: ApiErrorCode::Unsupported,
+                message: "tone_screen".into(),
+                details: None,
+            },
             ApiRequest::SetCapability { id, value, .. } => {
                 if id.0 == "mixer.line_out" {
                     ApiResponse::Error {

@@ -411,6 +411,9 @@ fn error_message(error: &ClientError) -> String {
             "{}: expected name {}, actual name {}",
             api.message, expected.name, actual.name,
         ),
+        Some(ApiErrorDetails::Reason { .. } | ApiErrorDetails::GattCache { .. }) => {
+            api.message.clone()
+        }
         None => error.to_string(),
     }
 }

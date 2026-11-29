@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use enya_client::{ApiRequest, ApiResponse};
+use enya_client::{ApiError, ApiErrorDetails, ApiRequest, ApiResponse};
 use ts_rs::{Config, TS};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -10,5 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::new().with_out_dir(out_dir).with_large_int("number");
     ApiRequest::export_all(&config)?;
     ApiResponse::export_all(&config)?;
+    ApiError::export_all(&config)?;
+    ApiErrorDetails::export_all(&config)?;
     Ok(())
 }

@@ -94,6 +94,23 @@ impl ServiceError {
     pub fn details(&self) -> Option<ApiErrorDetails> {
         match self {
             Self::EffectNotApplied { details } => Some(details.clone()),
+            Self::Unavailable(reason) => Some(ApiErrorDetails::Reason {
+                reason: reason.clone(),
+            }),
+            Self::GattCacheStale {
+                device,
+                characteristic,
+                property,
+            } => Some(ApiErrorDetails::GattCache {
+                device: device.clone(),
+                characteristic: characteristic.clone(),
+                property: property.clone(),
+            }),
+            Self::Link(LinkError::Busy) | Self::Plan(PlanError::Link(LinkError::Busy)) => {
+                Some(ApiErrorDetails::Reason {
+                    reason: "link_busy".into(),
+                })
+            }
             _ => None,
         }
     }
@@ -176,6 +193,44 @@ mod tests {
             ServiceError::Plan(PlanError::Link(LinkError::Busy)).code(),
             ApiErrorCode::Unavailable
         );
+    }
+
+    #[test]
+    fn details_expose_reason_and_gatt_cache() {
+        assert_eq!(
+            ServiceError::Unavailable("snapshot_timeout".into()).details(),
+            Some(ApiErrorDetails::Reason {
+                reason: "snapshot_timeout".into()
+            })
+        );
+        assert_eq!(
+            ServiceError::GattCacheStale {
+                device: "dev".into(),
+                characteristic: Some("char".into()),
+                property: Some("write".into()),
+            }
+            .details(),
+            Some(ApiErrorDetails::GattCache {
+                device: "dev".into(),
+                characteristic: Some("char".into()),
+                property: Some("write".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn busy_details_carry_the_reason() {
+        for error in [
+            ServiceError::Link(LinkError::Busy),
+            ServiceError::Plan(PlanError::Link(LinkError::Busy)),
+        ] {
+            assert_eq!(
+                error.details(),
+                Some(ApiErrorDetails::Reason {
+                    reason: "link_busy".into()
+                })
+            );
+        }
     }
 
     #[test]

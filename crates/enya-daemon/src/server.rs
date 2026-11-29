@@ -473,6 +473,7 @@ async fn dispatch_request(
             .presets()
             .await
             .map(|names| ApiResponse::Presets { names }),
+        ApiRequest::ToneScreen => Err(ServiceError::Unsupported("tone_screen".into())),
         ApiRequest::SetCapability {
             id,
             value,
