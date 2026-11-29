@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use enya_client::{
-    ApiResponse, ApiValue, CapabilityValue, CapabilityView, DeviceInfo, DeviceSummary, StateIssue,
+    ApiResponse, ApiValue, CapabilityValue, CapabilityView, DeviceInfo, DeviceSummary,
+    LibraryImportResult, LibraryPreset, LibraryPresetSummary, PresetPushResult, StateIssue,
 };
 use enya_core::{
     CapabilityKind, CloneEqState, DeviceState, EqState, LampState, ProfileId, SoundConsoleState,
@@ -438,6 +439,112 @@ pub fn render_presets(names: &[ToneNameState], json: bool) -> String {
         .map(|name| format!("bank {} preset {}: {}", name.bank, name.preset, name.name))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub fn render_library_list(presets: &[LibraryPresetSummary], total: u32, json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::LibraryList {
+            presets: presets.to_vec(),
+            total,
+        })
+        .expect("serialize library list");
+    }
+    let mut lines: Vec<String> = presets
+        .iter()
+        .map(|preset| {
+            format!(
+                "{} {} {} {}",
+                preset.id,
+                preset.name,
+                library_source(&preset.source),
+                preset.updated_at,
+            )
+        })
+        .collect();
+    lines.push(format!("total: {total}"));
+    lines.join("\n")
+}
+
+pub fn render_library_preset(preset: &LibraryPreset, json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::LibraryPreset {
+            preset: preset.clone(),
+        })
+        .expect("serialize library preset");
+    }
+    let mut lines = vec![
+        format!("id: {}", preset.id),
+        format!("name: {}", preset.name),
+        format!("source: {}", library_source(&preset.source)),
+        format!(
+            "captured_at: {}",
+            preset.captured_at.as_deref().unwrap_or("-")
+        ),
+        format!("updated_at: {}", preset.updated_at),
+    ];
+    lines.extend(tone_lines(&preset.tone));
+    lines.join("\n")
+}
+
+pub fn render_library_rename(preset: &LibraryPresetSummary, json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::LibraryRename {
+            preset: preset.clone(),
+        })
+        .expect("serialize library rename");
+    }
+    format!("{} {} {}", preset.id, preset.name, preset.updated_at)
+}
+
+pub fn render_library_copy(preset: &LibraryPresetSummary, json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::LibraryCopy {
+            preset: preset.clone(),
+        })
+        .expect("serialize library copy");
+    }
+    format!("{} {} {}", preset.id, preset.name, preset.updated_at)
+}
+
+pub fn render_library_import(result: &LibraryImportResult, json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::LibraryImport {
+            result: result.clone(),
+        })
+        .expect("serialize library import");
+    }
+    format!("imported: {} renamed: {}", result.imported, result.renamed)
+}
+
+pub fn render_library_export(exported: usize, json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::LibraryExport { exported })
+            .expect("serialize library export");
+    }
+    format!("exported: {exported}")
+}
+
+pub fn render_library_push(result: &PresetPushResult, json: bool) -> String {
+    if json {
+        return serde_json::to_string(&ApiResponse::PresetPush {
+            result: result.clone(),
+        })
+        .expect("serialize library push");
+    }
+    format!(
+        "pushed: {} to bank {} preset {}",
+        result.name, result.bank, result.preset
+    )
+}
+
+fn library_source(source: &Option<enya_client::LibrarySource>) -> String {
+    match source {
+        Some(source) => {
+            let device = source.device_name.as_deref().unwrap_or(&source.device_id);
+            format!("{}:{} {device}", source.bank, source.preset)
+        }
+        None => "-".into(),
+    }
 }
 
 pub fn render_capabilities(

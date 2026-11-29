@@ -3,21 +3,24 @@ use std::time::Duration;
 
 use enya_client::{
     ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, CapabilityValue, Client, ClientError,
-    DeviceSelector, connect_or_spawn, resolve_socket_path,
+    DeviceSelector, LibraryPresetSummary, connect_or_spawn, resolve_socket_path,
 };
 use enya_core::CapabilityKind;
 use tokio::time::Instant;
 
 use crate::Exit;
-use crate::args::{Cli, Command, DaemonCommand, PresetCommand};
+use crate::args::{Cli, Command, DaemonCommand, LibraryCommand, PresetCommand};
 use crate::render::{
-    format_capability_value, render_capabilities, render_clone_eq, render_info, render_not_running,
+    format_capability_value, render_capabilities, render_clone_eq, render_info,
+    render_library_copy, render_library_export, render_library_import, render_library_list,
+    render_library_preset, render_library_push, render_library_rename, render_not_running,
     render_presets, render_scan, render_started, render_state, render_status, render_stopped,
     render_tone, render_tools, render_value,
 };
 
 const STOP_POLL: Duration = Duration::from_millis(50);
 const STOP_DEADLINE: Duration = Duration::from_secs(5);
+const PRESET_TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub async fn run(cli: Cli) -> Result<(), Exit> {
     let Cli {
@@ -244,8 +247,207 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
                     _ => Err(Exit::new(1, "unexpected response")),
                 }
             }
+            PresetCommand::Pull { bank, preset } => {
+                let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+                ensure_session(&client, DeviceSelector::Auto).await?;
+                eprintln!("pull will switch the guitar to bank {bank} preset {preset}");
+                let response = client
+                    .call_with_timeout(
+                        ApiRequest::PresetPull { bank, preset },
+                        PRESET_TRANSFER_TIMEOUT,
+                    )
+                    .await
+                    .map_err(client_exit)?;
+                match response {
+                    ApiResponse::PresetPull { preset } => {
+                        println!("{}", render_library_preset(&preset, json));
+                        Ok(())
+                    }
+                    _ => Err(Exit::new(1, "unexpected response")),
+                }
+            }
+            PresetCommand::Push {
+                id,
+                bank,
+                preset,
+                allow_destructive,
+            } => {
+                let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+                ensure_session(&client, DeviceSelector::Auto).await?;
+                let response = client
+                    .call_with_timeout(
+                        ApiRequest::PresetPush {
+                            id,
+                            bank,
+                            preset,
+                            allow_destructive,
+                        },
+                        PRESET_TRANSFER_TIMEOUT,
+                    )
+                    .await
+                    .map_err(client_exit)?;
+                match response {
+                    ApiResponse::PresetPush { result } => {
+                        println!("{}", render_library_push(&result, json));
+                        Ok(())
+                    }
+                    _ => Err(Exit::new(1, "unexpected response")),
+                }
+            }
         },
+        Command::Library { command } => {
+            let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
+            run_library(&client, command, json).await
+        }
     }
+}
+
+async fn run_library(client: &Client, command: LibraryCommand, json: bool) -> Result<(), Exit> {
+    match command {
+        LibraryCommand::List { offset, limit } => {
+            let (presets, total) = match limit {
+                Some(limit) => match client
+                    .call(ApiRequest::LibraryList { offset, limit })
+                    .await
+                    .map_err(client_exit)?
+                {
+                    ApiResponse::LibraryList { presets, total } => (presets, total),
+                    _ => return Err(Exit::new(1, "unexpected response")),
+                },
+                None => library_pages(client, offset).await?,
+            };
+            println!("{}", render_library_list(&presets, total, json));
+            Ok(())
+        }
+        LibraryCommand::Get { id } => {
+            let response = client
+                .call(ApiRequest::LibraryGet { id })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::LibraryPreset { preset } => {
+                    println!("{}", render_library_preset(&preset, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        LibraryCommand::Rename { id, name } => {
+            let response = client
+                .call(ApiRequest::LibraryRename { id, name })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::LibraryRename { preset } => {
+                    println!("{}", render_library_rename(&preset, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        LibraryCommand::Copy { id } => {
+            let response = client
+                .call(ApiRequest::LibraryCopy { id })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::LibraryCopy { preset } => {
+                    println!("{}", render_library_copy(&preset, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        LibraryCommand::Delete {
+            id,
+            allow_destructive,
+        } => {
+            let response = client
+                .call(ApiRequest::LibraryDelete {
+                    id,
+                    allow_destructive,
+                })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::Ok => {
+                    println!("{}", if json { r#"{"type":"ok"}"# } else { "deleted" });
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        LibraryCommand::Import { file } => {
+            let path = absolute_path(&file)?;
+            let response = client
+                .call(ApiRequest::LibraryImport { path })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::LibraryImport { result } => {
+                    println!("{}", render_library_import(&result, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        LibraryCommand::Export { file, ids, force } => {
+            let path = absolute_path(&file)?;
+            let ids = if ids.is_empty() { None } else { Some(ids) };
+            let response = client
+                .call(ApiRequest::LibraryExport {
+                    path,
+                    ids,
+                    overwrite: force,
+                })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::LibraryExport { exported } => {
+                    println!("{}", render_library_export(exported, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+    }
+}
+
+async fn library_pages(
+    client: &Client,
+    offset: u32,
+) -> Result<(Vec<LibraryPresetSummary>, u32), Exit> {
+    let mut all = Vec::new();
+    let mut next = offset;
+    let mut fetched = 0u32;
+    loop {
+        let response = client
+            .call(ApiRequest::LibraryList {
+                offset: next,
+                limit: 500,
+            })
+            .await
+            .map_err(client_exit)?;
+        let ApiResponse::LibraryList { presets, total } = response else {
+            return Err(Exit::new(1, "unexpected response"));
+        };
+        let received = presets.len() as u32;
+        all.extend(presets);
+        fetched += received;
+        if received == 0 || offset.saturating_add(fetched) >= total {
+            return Ok((all, total));
+        }
+        next = next.saturating_add(received);
+    }
+}
+
+fn absolute_path(path: &Path) -> Result<String, Exit> {
+    let absolute = std::path::absolute(path)
+        .map_err(|error| Exit::new(1, format!("invalid path {}: {error}", path.display())))?;
+    absolute
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| Exit::new(1, "path is not valid UTF-8"))
 }
 
 fn parse_capability_value(kind: &CapabilityKind, raw: &str) -> Result<CapabilityValue, Exit> {
@@ -383,39 +585,72 @@ fn error_message(error: &ClientError) -> String {
     let ClientError::Api(api) = error else {
         return error.to_string();
     };
-    if api.code != ApiErrorCode::EffectNotApplied {
-        return error.to_string();
-    }
     match &api.details {
-        Some(ApiErrorDetails::Capability { expected, actual }) => format!(
-            "{}: expected {}, actual {}",
-            api.message,
-            format_capability_value(expected),
-            format_capability_value(actual),
-        ),
-        Some(ApiErrorDetails::ToneSet { expected, actual }) => format!(
-            "{}: expected bank {} presets [{}, {}, {}, {}], actual bank {} presets [{}, {}, {}, {}]",
-            api.message,
-            expected.bank,
-            expected.presets[0],
-            expected.presets[1],
-            expected.presets[2],
-            expected.presets[3],
-            actual.bank,
-            actual.presets[0],
-            actual.presets[1],
-            actual.presets[2],
-            actual.presets[3],
-        ),
-        Some(ApiErrorDetails::ToneName { expected, actual }) => format!(
-            "{}: expected name {}, actual name {}",
-            api.message, expected.name, actual.name,
-        ),
+        Some(ApiErrorDetails::Capability { expected, actual })
+            if api.code == ApiErrorCode::EffectNotApplied =>
+        {
+            format!(
+                "{}: expected {}, actual {}",
+                api.message,
+                format_capability_value(expected),
+                format_capability_value(actual),
+            )
+        }
+        Some(ApiErrorDetails::ToneSet { expected, actual })
+            if api.code == ApiErrorCode::EffectNotApplied =>
+        {
+            format!(
+                "{}: expected bank {} presets [{}, {}, {}, {}], actual bank {} presets [{}, {}, {}, {}]",
+                api.message,
+                expected.bank,
+                expected.presets[0],
+                expected.presets[1],
+                expected.presets[2],
+                expected.presets[3],
+                actual.bank,
+                actual.presets[0],
+                actual.presets[1],
+                actual.presets[2],
+                actual.presets[3],
+            )
+        }
+        Some(ApiErrorDetails::ToneName { expected, actual })
+            if api.code == ApiErrorCode::EffectNotApplied =>
+        {
+            format!(
+                "{}: expected name {}, actual name {}",
+                api.message, expected.name, actual.name,
+            )
+        }
+        Some(ApiErrorDetails::Reason { reason }) if api.code == ApiErrorCode::Library => {
+            format!("{}: {} ({reason})", error_code_name(api.code), api.message)
+        }
+        Some(ApiErrorDetails::ToneBlock { block, reason }) => {
+            format!("{}: block {block} ({reason})", api.message)
+        }
         Some(ApiErrorDetails::Reason { .. } | ApiErrorDetails::GattCache { .. }) => {
             api.message.clone()
         }
         Some(_) => api.message.clone(),
         None => error.to_string(),
+    }
+}
+
+fn error_code_name(code: ApiErrorCode) -> &'static str {
+    match code {
+        ApiErrorCode::VersionMismatch => "version_mismatch",
+        ApiErrorCode::NotConnected => "not_connected",
+        ApiErrorCode::DeviceNotFound => "device_not_found",
+        ApiErrorCode::UnknownPath => "unknown_path",
+        ApiErrorCode::InvalidArgument => "invalid_argument",
+        ApiErrorCode::Transport => "transport",
+        ApiErrorCode::Timeout => "timeout",
+        ApiErrorCode::Unsupported => "unsupported",
+        ApiErrorCode::ConfirmationRequired => "confirmation_required",
+        ApiErrorCode::EffectNotApplied => "effect_not_applied",
+        ApiErrorCode::Unavailable => "unavailable",
+        ApiErrorCode::Internal => "internal",
+        ApiErrorCode::Library => "library",
     }
 }
 

@@ -54,6 +54,10 @@ pub enum Command {
         #[command(subcommand)]
         command: PresetCommand,
     },
+    Library {
+        #[command(subcommand)]
+        command: LibraryCommand,
+    },
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -80,6 +84,57 @@ pub enum PresetCommand {
         name: String,
         #[arg(long)]
         allow_destructive: bool,
+    },
+    Pull {
+        #[arg(long)]
+        bank: u8,
+        #[arg(long)]
+        preset: u8,
+    },
+    Push {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        bank: u8,
+        #[arg(long)]
+        preset: u8,
+        #[arg(long)]
+        allow_destructive: bool,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum LibraryCommand {
+    List {
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    Get {
+        id: String,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Copy {
+        id: String,
+    },
+    Delete {
+        id: String,
+        #[arg(long)]
+        allow_destructive: bool,
+    },
+    Import {
+        file: PathBuf,
+    },
+    Export {
+        file: PathBuf,
+        #[arg(long = "id")]
+        ids: Vec<String>,
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -171,5 +226,69 @@ mod tests {
     fn device_and_name_conflict() {
         assert!(Cli::try_parse_from(["enya", "info", "--device", "a", "--name", "b"]).is_err());
         assert!(Cli::try_parse_from(["enya", "get", "p", "--device", "a", "--name", "b"]).is_err());
+    }
+
+    #[test]
+    fn parses_library_commands() {
+        let list =
+            Cli::try_parse_from(["enya", "library", "list", "--offset", "20", "--limit", "50"])
+                .unwrap();
+        assert!(matches!(
+            list.command,
+            Command::Library {
+                command: LibraryCommand::List {
+                    offset: 20,
+                    limit: Some(50)
+                }
+            }
+        ));
+
+        let export = Cli::try_parse_from([
+            "enya", "library", "export", "out.json", "--id", "a", "--id", "b", "--force",
+        ])
+        .unwrap();
+        assert!(matches!(
+            export.command,
+            Command::Library {
+                command: LibraryCommand::Export { ids, force: true, .. }
+            } if ids == vec!["a".to_string(), "b".to_string()]
+        ));
+    }
+
+    #[test]
+    fn parses_preset_pull_and_push() {
+        let pull = Cli::try_parse_from(["enya", "preset", "pull", "--bank", "1", "--preset", "0"])
+            .unwrap();
+        assert!(matches!(
+            pull.command,
+            Command::Preset {
+                command: PresetCommand::Pull { bank: 1, preset: 0 }
+            }
+        ));
+
+        let push = Cli::try_parse_from([
+            "enya",
+            "preset",
+            "push",
+            "--id",
+            "id-1",
+            "--bank",
+            "1",
+            "--preset",
+            "2",
+            "--allow-destructive",
+        ])
+        .unwrap();
+        assert!(matches!(
+            push.command,
+            Command::Preset {
+                command: PresetCommand::Push {
+                    id,
+                    bank: 1,
+                    preset: 2,
+                    allow_destructive: true,
+                }
+            } if id == "id-1"
+        ));
     }
 }

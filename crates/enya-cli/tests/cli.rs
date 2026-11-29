@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,8 @@ use enya_client::wire::{read_message, write_message};
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ApiValue,
     CapabilityActions, CapabilityValue, CapabilityView, ClientMessage, DeviceInfo, DeviceSummary,
-    ServerMessage, StateIssue, StateIssueReason,
+    LibraryImportResult, LibraryPreset, LibraryPresetSummary, PresetPushResult, ServerMessage,
+    StateIssue, StateIssueReason,
 };
 use enya_core::{
     Capability, CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, DeviceIdentity,
@@ -105,6 +106,28 @@ fn clone_eq_state() -> CloneEqState {
         kind: 0,
         freqs,
         gains,
+    }
+}
+
+fn library_summary(index: u32) -> LibraryPresetSummary {
+    LibraryPresetSummary {
+        id: format!("id-{index}"),
+        name: format!("Preset {index}"),
+        source: None,
+        captured_at: None,
+        updated_at: "2026-11-29T12:00:00Z".into(),
+    }
+}
+
+fn library_preset(id: &str) -> LibraryPreset {
+    LibraryPreset {
+        id: id.into(),
+        name: "Solo".into(),
+        tone: tone_state(),
+        source: None,
+        captured_at: None,
+        created_at: "2026-11-29T12:00:00Z".into(),
+        updated_at: "2026-11-29T12:00:00Z".into(),
     }
 }
 
@@ -360,11 +383,103 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
             }
             ApiRequest::Shutdown => ApiResponse::Ok,
             ApiRequest::Disconnect => ApiResponse::Ok,
-            _ => ApiResponse::Error {
+            ApiRequest::LibraryList { offset, limit } => {
+                let total = 501u32;
+                let start = offset.min(total);
+                let end = offset.saturating_add(limit).min(total);
+                let presets = (start..end).map(library_summary).collect();
+                ApiResponse::LibraryList { presets, total }
+            }
+            ApiRequest::LibraryGet { id } if id == "missing" => ApiResponse::Error {
                 code: ApiErrorCode::Library,
-                message: "not implemented".into(),
-                details: None,
+                message: "preset not found".into(),
+                details: Some(ApiErrorDetails::Reason {
+                    reason: "library.not_found".into(),
+                }),
             },
+            ApiRequest::LibraryGet { id } => ApiResponse::LibraryPreset {
+                preset: library_preset(&id),
+            },
+            ApiRequest::LibraryRename { id, name } => {
+                let mut summary = library_summary(0);
+                summary.id = id;
+                summary.name = name;
+                ApiResponse::LibraryRename { preset: summary }
+            }
+            ApiRequest::LibraryCopy { id } => {
+                let mut summary = library_summary(1);
+                summary.id = format!("{id}-copy");
+                ApiResponse::LibraryCopy { preset: summary }
+            }
+            ApiRequest::LibraryDelete {
+                allow_destructive, ..
+            } => {
+                if allow_destructive {
+                    ApiResponse::Ok
+                } else {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::ConfirmationRequired,
+                        message: "confirmation required".into(),
+                        details: None,
+                    }
+                }
+            }
+            ApiRequest::LibraryImport { .. } => ApiResponse::LibraryImport {
+                result: LibraryImportResult {
+                    imported: 2,
+                    renamed: 1,
+                },
+            },
+            ApiRequest::LibraryExport {
+                path, overwrite, ..
+            } => {
+                if !overwrite && Path::new(&path).exists() {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::Library,
+                        message: "file exists".into(),
+                        details: Some(ApiErrorDetails::Reason {
+                            reason: "library.file_exists".into(),
+                        }),
+                    }
+                } else {
+                    ApiResponse::LibraryExport { exported: 1 }
+                }
+            }
+            ApiRequest::PresetPull { .. } => ApiResponse::PresetPull {
+                preset: library_preset("id-pull"),
+            },
+            ApiRequest::PresetPush {
+                id,
+                bank,
+                preset,
+                allow_destructive,
+            } => {
+                if !allow_destructive {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::ConfirmationRequired,
+                        message: "confirmation required".into(),
+                        details: None,
+                    }
+                } else if id == "fail-push" {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::EffectNotApplied,
+                        message: "effect not applied".into(),
+                        details: Some(ApiErrorDetails::ToneBlock {
+                            block: "comp".into(),
+                            reason: "mismatch".into(),
+                        }),
+                    }
+                } else {
+                    ApiResponse::PresetPush {
+                        result: PresetPushResult {
+                            bank,
+                            preset,
+                            name: "Solo".into(),
+                            tone: tone_state(),
+                        },
+                    }
+                }
+            }
         };
         let message = ServerMessage::Response {
             request_id,
@@ -794,4 +909,304 @@ async fn stop_stops_fake_daemon() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "stopped");
     assert!(!daemon.socket.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_list_pages_until_total() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "--json",
+        "library",
+        "list",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let response: ApiResponse = serde_json::from_slice(&output.stdout).unwrap();
+    match response {
+        ApiResponse::LibraryList { presets, total } => {
+            assert_eq!(total, 501);
+            assert_eq!(presets.len(), 501);
+        }
+        other => panic!("unexpected response: {other:?}"),
+    }
+    let requests = daemon.requests();
+    let offsets: Vec<u32> = requests
+        .iter()
+        .filter_map(|request| match request {
+            ApiRequest::LibraryList { offset, limit } => {
+                assert_eq!(*limit, 500);
+                Some(*offset)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offsets, vec![0, 500]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_list_with_limit_makes_one_request() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "library",
+        "list",
+        "--offset",
+        "10",
+        "--limit",
+        "25",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let requests = daemon.requests();
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        ApiRequest::LibraryList {
+            offset: 10,
+            limit: 25
+        }
+    )));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_get_rename_copy_and_delete_round_trip() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let socket = daemon.socket.to_str().unwrap();
+
+    let get = enya(&["--socket-path", socket, "library", "get", "id-1"]);
+    assert_eq!(get.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&get.stdout);
+    assert!(stdout.contains("name: Solo"), "{stdout}");
+
+    let rename = enya(&["--socket-path", socket, "library", "rename", "id-1", "Lead"]);
+    assert_eq!(rename.status.code(), Some(0));
+
+    let copy = enya(&["--socket-path", socket, "library", "copy", "id-1"]);
+    assert_eq!(copy.status.code(), Some(0));
+
+    let delete = enya(&[
+        "--socket-path",
+        socket,
+        "library",
+        "delete",
+        "id-1",
+        "--allow-destructive",
+    ]);
+    assert_eq!(delete.status.code(), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_delete_without_confirmation_exits_1() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "library",
+        "delete",
+        "id-1",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("confirmation required"), "{stderr}");
+    assert!(daemon.requests().iter().any(|request| matches!(
+        request,
+        ApiRequest::LibraryDelete {
+            allow_destructive: false,
+            ..
+        }
+    )));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_import_sends_an_absolute_path() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "library",
+        "import",
+        "relative.json",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let requests = daemon.requests();
+    let path = requests
+        .iter()
+        .find_map(|request| match request {
+            ApiRequest::LibraryImport { path } => Some(path.clone()),
+            _ => None,
+        })
+        .expect("import request");
+    assert!(Path::new(&path).is_absolute(), "{path}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_export_passes_overwrite_from_the_force_flag() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out.json");
+    std::fs::write(&target, "{}").unwrap();
+    let socket = daemon.socket.to_str().unwrap();
+    let target = target.to_str().unwrap();
+
+    let refused = enya(&["--socket-path", socket, "library", "export", target]);
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("library.file_exists"), "{stderr}");
+
+    let forced = enya(&[
+        "--socket-path",
+        socket,
+        "library",
+        "export",
+        target,
+        "--force",
+    ]);
+    assert_eq!(forced.status.code(), Some(0));
+    assert!(
+        daemon.requests().iter().any(|request| matches!(
+            request,
+            ApiRequest::LibraryExport {
+                overwrite: true,
+                ..
+            }
+        )),
+        "the force flag must set overwrite"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_export_creates_a_missing_file_without_force() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("new.json");
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "library",
+        "export",
+        target.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        daemon.requests().iter().any(|request| matches!(
+            request,
+            ApiRequest::LibraryExport {
+                overwrite: false,
+                ..
+            }
+        )),
+        "a missing file must not require --force"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_import_keeps_a_symlink_path_for_the_daemon_to_reject() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.json");
+    std::fs::write(&real, "{}").unwrap();
+    let link = dir.path().join("link.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "library",
+        "import",
+        link.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let sent = daemon
+        .requests()
+        .iter()
+        .find_map(|request| match request {
+            ApiRequest::LibraryImport { path } => Some(path.clone()),
+            _ => None,
+        })
+        .expect("import request");
+    assert_eq!(sent, link.to_str().unwrap());
+    assert_ne!(
+        sent,
+        real.to_str().unwrap(),
+        "the CLI must not canonicalize"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preset_pull_warns_about_the_slot_switch() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "preset",
+        "pull",
+        "--bank",
+        "1",
+        "--preset",
+        "0",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("switch"), "{stderr}");
+    assert!(
+        daemon
+            .requests()
+            .iter()
+            .any(|request| matches!(request, ApiRequest::PresetPull { bank: 1, preset: 0 }))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preset_push_requires_confirmation_and_names_the_failed_block() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let socket = daemon.socket.to_str().unwrap();
+
+    let refused = enya(&[
+        "--socket-path",
+        socket,
+        "preset",
+        "push",
+        "--id",
+        "id-1",
+        "--bank",
+        "1",
+        "--preset",
+        "2",
+    ]);
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("confirmation required"), "{stderr}");
+
+    let failed = enya(&[
+        "--socket-path",
+        socket,
+        "preset",
+        "push",
+        "--id",
+        "fail-push",
+        "--bank",
+        "1",
+        "--preset",
+        "2",
+        "--allow-destructive",
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("comp"), "{stderr}");
+    assert!(stderr.contains("mismatch"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_reason_error_prints_the_code_and_reason() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "library",
+        "get",
+        "missing",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("library"), "{stderr}");
+    assert!(stderr.contains("library.not_found"), "{stderr}");
 }
