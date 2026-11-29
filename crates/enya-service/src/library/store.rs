@@ -3,10 +3,13 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use enya_client::{LibraryPreset, LibraryPresetSummary, LibrarySource};
+use enya_core::ToneState;
+use rusqlite::{Connection, OptionalExtension};
 use rusqlite_migration::{M, Migrations};
 
-use super::{DbPath, LibraryError};
+use super::name::{unique_name, validate_name};
+use super::{DbPath, LibraryError, now_timestamp, parse_timestamp};
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE library_presets (
@@ -51,6 +54,287 @@ pub(crate) fn open(path: &DbPath) -> Result<(Connection, Option<File>), LibraryE
             Ok((conn, Some(lock)))
         }
     }
+}
+
+pub(crate) struct NewLibraryPreset {
+    pub name: String,
+    pub tone: ToneState,
+    pub source: Option<LibrarySource>,
+    pub captured_at: Option<String>,
+}
+
+const SUMMARY_COLUMNS: &str = "id, name, source_device_id, source_device_name, source_bank, source_preset, captured_at, updated_at";
+const PRESET_COLUMNS: &str = "id, name, tone_json, tone_version, source_device_id, source_device_name, source_bank, source_preset, captured_at, created_at, updated_at";
+
+pub(crate) fn list(
+    conn: &Connection,
+    offset: u32,
+    limit: u32,
+) -> Result<(Vec<LibraryPresetSummary>, u32), LibraryError> {
+    let total: u32 = conn
+        .query_row("SELECT COUNT(*) FROM library_presets", [], |row| row.get(0))
+        .map_err(sqlite)?;
+    let mut statement = conn
+        .prepare(&format!(
+            "SELECT {SUMMARY_COLUMNS} FROM library_presets ORDER BY updated_at DESC, id ASC LIMIT ?1 OFFSET ?2"
+        ))
+        .map_err(sqlite)?;
+    let rows = statement
+        .query_map(
+            rusqlite::params![i64::from(limit), i64::from(offset)],
+            summary_row,
+        )
+        .map_err(sqlite)?;
+    let mut presets = Vec::new();
+    for row in rows {
+        presets.push(row.map_err(sqlite)?);
+    }
+    Ok((presets, total))
+}
+
+pub(crate) fn get(conn: &Connection, id: &str) -> Result<LibraryPreset, LibraryError> {
+    let row = conn
+        .query_row(
+            &format!("SELECT {PRESET_COLUMNS} FROM library_presets WHERE id = ?1"),
+            [id],
+            |row| {
+                let tone_json: String = row.get(2)?;
+                let tone_version: u32 = row.get(3)?;
+                let source = read_source(row, 4)?;
+                Ok((
+                    LibraryPreset {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        tone: ToneState::default(),
+                        source,
+                        captured_at: row.get(8)?,
+                        created_at: row.get(9)?,
+                        updated_at: row.get(10)?,
+                    },
+                    tone_json,
+                    tone_version,
+                ))
+            },
+        )
+        .optional()
+        .map_err(sqlite)?
+        .ok_or(LibraryError::NotFound)?;
+    if row.2 != 1 {
+        return Err(LibraryError::Unavailable(format!(
+            "unsupported tone version {}",
+            row.2
+        )));
+    }
+    let tone: ToneState = serde_json::from_str(&row.1)
+        .map_err(|error| LibraryError::Serialization(error.to_string()))?;
+    if !tone_complete(&tone) {
+        return Err(LibraryError::IncompleteTone);
+    }
+    let mut preset = row.0;
+    preset.tone = tone;
+    Ok(preset)
+}
+
+pub(crate) fn insert(
+    conn: &mut Connection,
+    preset: NewLibraryPreset,
+) -> Result<LibraryPreset, LibraryError> {
+    validate_name(&preset.name)?;
+    validate_source(preset.source.as_ref())?;
+    validate_captured_at(preset.captured_at.as_deref())?;
+    if !tone_complete(&preset.tone) {
+        return Err(LibraryError::IncompleteTone);
+    }
+    let name = unique_name(conn, &preset.name)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = now_timestamp();
+    let tone_json = serde_json::to_string(&preset.tone)
+        .map_err(|error| LibraryError::Serialization(error.to_string()))?;
+    let (device_id, device_name, bank, preset_index) = source_columns(preset.source.as_ref());
+    conn.execute(
+        "INSERT INTO library_presets
+         (id, name, tone_json, tone_version, source_device_id, source_device_name, source_bank, source_preset, captured_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        rusqlite::params![
+            id,
+            name,
+            tone_json,
+            device_id,
+            device_name,
+            bank,
+            preset_index,
+            preset.captured_at,
+            now
+        ],
+    )
+    .map_err(sqlite)?;
+    get(conn, &id)
+}
+
+pub(crate) fn rename(
+    conn: &mut Connection,
+    id: &str,
+    name: &str,
+) -> Result<LibraryPresetSummary, LibraryError> {
+    validate_name(name)?;
+    let taken: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM library_presets WHERE name = ?1 AND id <> ?2)",
+            rusqlite::params![name, id],
+            |row| row.get(0),
+        )
+        .map_err(sqlite)?;
+    if taken {
+        return Err(LibraryError::NameTaken);
+    }
+    let changed = conn
+        .execute(
+            "UPDATE library_presets SET name = ?2, updated_at = ?3 WHERE id = ?1",
+            rusqlite::params![id, name, now_timestamp()],
+        )
+        .map_err(sqlite)?;
+    if changed == 0 {
+        return Err(LibraryError::NotFound);
+    }
+    summary_by_id(conn, id)
+}
+
+pub(crate) fn copy(conn: &mut Connection, id: &str) -> Result<LibraryPresetSummary, LibraryError> {
+    let original = get(conn, id)?;
+    let name = unique_name(conn, &original.name)?;
+    let new_id = uuid::Uuid::new_v4().to_string();
+    let now = now_timestamp();
+    let tone_json = serde_json::to_string(&original.tone)
+        .map_err(|error| LibraryError::Serialization(error.to_string()))?;
+    let (device_id, device_name, bank, preset_index) = source_columns(original.source.as_ref());
+    conn.execute(
+        "INSERT INTO library_presets
+         (id, name, tone_json, tone_version, source_device_id, source_device_name, source_bank, source_preset, captured_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        rusqlite::params![
+            new_id,
+            name,
+            tone_json,
+            device_id,
+            device_name,
+            bank,
+            preset_index,
+            original.captured_at,
+            now
+        ],
+    )
+    .map_err(sqlite)?;
+    summary_by_id(conn, &new_id)
+}
+
+pub(crate) fn delete(conn: &mut Connection, id: &str) -> Result<(), LibraryError> {
+    let changed = conn
+        .execute("DELETE FROM library_presets WHERE id = ?1", [id])
+        .map_err(sqlite)?;
+    if changed == 0 {
+        return Err(LibraryError::NotFound);
+    }
+    Ok(())
+}
+
+fn summary_by_id(conn: &Connection, id: &str) -> Result<LibraryPresetSummary, LibraryError> {
+    conn.query_row(
+        &format!("SELECT {SUMMARY_COLUMNS} FROM library_presets WHERE id = ?1"),
+        [id],
+        summary_row,
+    )
+    .map_err(sqlite)
+}
+
+fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryPresetSummary> {
+    Ok(LibraryPresetSummary {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        source: read_source(row, 2)?,
+        captured_at: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
+}
+
+fn read_source(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Option<LibrarySource>> {
+    let device_id: Option<String> = row.get(offset)?;
+    let device_name: Option<String> = row.get(offset + 1)?;
+    let bank: Option<u8> = row.get(offset + 2)?;
+    let preset: Option<u8> = row.get(offset + 3)?;
+    Ok(match (device_id, bank, preset) {
+        (Some(device_id), Some(bank), Some(preset)) => Some(LibrarySource {
+            device_id,
+            device_name,
+            bank,
+            preset,
+        }),
+        _ => None,
+    })
+}
+
+fn source_columns(
+    source: Option<&LibrarySource>,
+) -> (Option<&str>, Option<&str>, Option<u8>, Option<u8>) {
+    match source {
+        Some(source) => (
+            Some(source.device_id.as_str()),
+            source.device_name.as_deref(),
+            Some(source.bank),
+            Some(source.preset),
+        ),
+        None => (None, None, None, None),
+    }
+}
+
+fn validate_source(source: Option<&LibrarySource>) -> Result<(), LibraryError> {
+    let Some(source) = source else {
+        return Ok(());
+    };
+    if !(1..=64).contains(&source.device_id.chars().count()) {
+        return Err(LibraryError::InvalidValue(
+            "source device id must be 1 to 64 characters".into(),
+        ));
+    }
+    if source
+        .device_name
+        .as_ref()
+        .is_some_and(|name| name.chars().count() > 64)
+    {
+        return Err(LibraryError::InvalidValue(
+            "source device name is longer than 64 characters".into(),
+        ));
+    }
+    if source.bank > 3 || source.preset > 4 {
+        return Err(LibraryError::InvalidValue(
+            "source bank or preset is out of range".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_captured_at(value: Option<&str>) -> Result<(), LibraryError> {
+    if let Some(value) = value
+        && parse_timestamp(value).as_deref() != Some(value)
+    {
+        return Err(LibraryError::InvalidValue(
+            "captured_at must be YYYY-MM-DDTHH:MM:SSZ".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn tone_complete(tone: &ToneState) -> bool {
+    tone.guitar_eq.is_some()
+        && tone.voice_eq.is_some()
+        && tone.bt_eq.is_some()
+        && tone.voice_reverb.is_some()
+        && tone.comp.is_some()
+        && tone.dist.is_some()
+        && tone.octave.is_some()
+        && tone.fx.is_some()
+        && tone.dry.is_some()
+        && tone.delay.is_some()
+        && tone.reverb.is_some()
 }
 
 #[cfg(test)]
@@ -217,5 +501,193 @@ mod tests {
         drop(conn);
         let error = open(&DbPath::File(path)).unwrap_err();
         assert!(matches!(error, LibraryError::NewerSchema));
+    }
+
+    fn tone() -> enya_core::ToneState {
+        enya_core::ToneState {
+            guitar_eq: Some(Default::default()),
+            voice_eq: Some(Default::default()),
+            bt_eq: Some(Default::default()),
+            voice_reverb: Some(Default::default()),
+            comp: Some(Default::default()),
+            dist: Some(Default::default()),
+            octave: Some(Default::default()),
+            fx: Some(Default::default()),
+            dry: Some(Default::default()),
+            delay: Some(Default::default()),
+            reverb: Some(Default::default()),
+        }
+    }
+
+    fn new_preset(name: &str) -> NewLibraryPreset {
+        NewLibraryPreset {
+            name: name.into(),
+            tone: tone(),
+            source: Some(enya_client::LibrarySource {
+                device_id: "dev".into(),
+                device_name: Some("ENYA_NEXG_SE".into()),
+                bank: 1,
+                preset: 0,
+            }),
+            captured_at: Some("2026-11-29T12:00:00Z".into()),
+        }
+    }
+
+    #[test]
+    fn insert_and_get_round_trip() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let inserted = insert(&mut conn, new_preset("Solo")).unwrap();
+        assert_eq!(inserted.name, "Solo");
+        assert_eq!(inserted.tone, tone());
+        assert_eq!(inserted.source.as_ref().unwrap().bank, 1);
+        assert_eq!(inserted.created_at.len(), 20);
+        assert!(uuid::Uuid::parse_str(&inserted.id).is_ok());
+        assert_eq!(get(&conn, &inserted.id).unwrap(), inserted);
+    }
+
+    #[test]
+    fn insert_duplicate_name_gets_a_suffix() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let first = insert(&mut conn, new_preset("Solo")).unwrap();
+        let second = insert(&mut conn, new_preset("Solo")).unwrap();
+        assert_eq!(first.name, "Solo");
+        assert_eq!(second.name, "Solo 2");
+    }
+
+    #[test]
+    fn list_orders_by_updated_at_desc_then_id_asc() {
+        let (conn, _lock) = open(&DbPath::Memory).unwrap();
+        for (id, updated) in [
+            ("b", "2026-11-29T12:00:00Z"),
+            ("a", "2026-11-29T12:00:00Z"),
+            ("c", "2026-11-29T11:00:00Z"),
+        ] {
+            conn.execute(
+                "INSERT INTO library_presets (id, name, tone_json, created_at, updated_at)
+                 VALUES (?1, ?2, '{}', ?3, ?3)",
+                rusqlite::params![id, format!("Preset {id}"), updated],
+            )
+            .unwrap();
+        }
+        let (presets, total) = list(&conn, 0, 10).unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(
+            presets
+                .iter()
+                .map(|preset| preset.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn list_paginates() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        for name in ["One", "Two", "Three"] {
+            insert(&mut conn, new_preset(name)).unwrap();
+        }
+        let (first, total) = list(&conn, 0, 2).unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(first.len(), 2);
+        let (second, _) = list(&conn, 2, 2).unwrap();
+        assert_eq!(second.len(), 1);
+    }
+
+    #[test]
+    fn rename_rejects_a_taken_name_and_updates_the_timestamp() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let first = insert(&mut conn, new_preset("Solo")).unwrap();
+        let second = insert(&mut conn, new_preset("Other")).unwrap();
+        assert!(matches!(
+            rename(&mut conn, &first.id, "Other"),
+            Err(LibraryError::NameTaken)
+        ));
+        // now_timestamp has second precision, so cross a second boundary.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let renamed = rename(&mut conn, &first.id, "Lead").unwrap();
+        assert_eq!(renamed.name, "Lead");
+        assert_eq!(renamed.id, first.id);
+        assert_ne!(renamed.updated_at, second.updated_at);
+    }
+
+    #[test]
+    fn copy_suffixes_and_preserves_source() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let original = insert(&mut conn, new_preset("Solo")).unwrap();
+        let copy = copy(&mut conn, &original.id).unwrap();
+        assert_eq!(copy.name, "Solo 2");
+        assert_eq!(copy.source, original.source);
+        assert_eq!(copy.captured_at, original.captured_at);
+        assert_ne!(copy.id, original.id);
+    }
+
+    #[test]
+    fn copy_rejects_an_incomplete_tone() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        conn.execute(
+            "INSERT INTO library_presets (id, name, tone_json, created_at, updated_at)
+             VALUES ('id', 'Solo', '{}', '2026-11-29T12:00:00Z', '2026-11-29T12:00:00Z')",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            copy(&mut conn, "id"),
+            Err(LibraryError::IncompleteTone)
+        ));
+    }
+
+    #[test]
+    fn delete_missing_is_not_found() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        assert!(matches!(
+            delete(&mut conn, "missing"),
+            Err(LibraryError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn get_rejects_an_incomplete_tone() {
+        let (conn, _lock) = open(&DbPath::Memory).unwrap();
+        conn.execute(
+            "INSERT INTO library_presets (id, name, tone_json, created_at, updated_at)
+             VALUES ('id', 'Solo', '{}', '2026-11-29T12:00:00Z', '2026-11-29T12:00:00Z')",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            get(&conn, "id"),
+            Err(LibraryError::IncompleteTone)
+        ));
+    }
+
+    #[test]
+    fn get_rejects_an_unknown_tone_version() {
+        let (conn, _lock) = open(&DbPath::Memory).unwrap();
+        conn.execute(
+            "INSERT INTO library_presets (id, name, tone_json, tone_version, created_at, updated_at)
+             VALUES ('id', 'Solo', ?1, 2, '2026-11-29T12:00:00Z', '2026-11-29T12:00:00Z')",
+            rusqlite::params![serde_json::to_string(&tone()).unwrap()],
+        )
+        .unwrap();
+        assert!(matches!(
+            get(&conn, "id"),
+            Err(LibraryError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn insert_rejects_an_invalid_source() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let mut preset = new_preset("Solo");
+        preset.source = Some(enya_client::LibrarySource {
+            device_id: String::new(),
+            device_name: None,
+            bank: 1,
+            preset: 0,
+        });
+        assert!(matches!(
+            insert(&mut conn, preset),
+            Err(LibraryError::InvalidValue(_))
+        ));
     }
 }

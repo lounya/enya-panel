@@ -1,6 +1,7 @@
 // Staged: the store and service tasks consume these before the branch merges.
 #![allow(dead_code, unused_imports)]
 
+mod name;
 mod path;
 mod store;
 mod time;
@@ -9,9 +10,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use enya_client::{LibraryPreset, LibraryPresetSummary};
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) use path::{DbPath, resolve_db_path};
+pub(crate) use store::NewLibraryPreset;
 pub(crate) use time::{now_timestamp, parse_timestamp};
 
 #[derive(Clone)]
@@ -20,9 +23,35 @@ pub(crate) struct Library {
     thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
+// The insert payload carries a full ToneState; boxing it would add an allocation per insert.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum LibraryCommand {
-    // Task 4 fills the CRUD variants.
-    Shutdown,
+    List {
+        offset: u32,
+        limit: u32,
+        reply: oneshot::Sender<Result<(Vec<LibraryPresetSummary>, u32), LibraryError>>,
+    },
+    Get {
+        id: String,
+        reply: oneshot::Sender<Result<LibraryPreset, LibraryError>>,
+    },
+    Insert {
+        preset: NewLibraryPreset,
+        reply: oneshot::Sender<Result<LibraryPreset, LibraryError>>,
+    },
+    Rename {
+        id: String,
+        name: String,
+        reply: oneshot::Sender<Result<LibraryPresetSummary, LibraryError>>,
+    },
+    Copy {
+        id: String,
+        reply: oneshot::Sender<Result<LibraryPresetSummary, LibraryError>>,
+    },
+    Delete {
+        id: String,
+        reply: oneshot::Sender<Result<(), LibraryError>>,
+    },
 }
 
 impl Library {
@@ -35,10 +64,30 @@ impl Library {
             .spawn(move || match store::open(&db_path) {
                 Ok((mut conn, _lock)) => {
                     let _ = ready_tx.send(Ok(()));
-                    let _ = &mut conn;
                     while let Some(command) = rx.blocking_recv() {
-                        if matches!(command, LibraryCommand::Shutdown) {
-                            break;
+                        match command {
+                            LibraryCommand::List {
+                                offset,
+                                limit,
+                                reply,
+                            } => {
+                                let _ = reply.send(store::list(&conn, offset, limit));
+                            }
+                            LibraryCommand::Get { id, reply } => {
+                                let _ = reply.send(store::get(&conn, &id));
+                            }
+                            LibraryCommand::Insert { preset, reply } => {
+                                let _ = reply.send(store::insert(&mut conn, preset));
+                            }
+                            LibraryCommand::Rename { id, name, reply } => {
+                                let _ = reply.send(store::rename(&mut conn, &id, &name));
+                            }
+                            LibraryCommand::Copy { id, reply } => {
+                                let _ = reply.send(store::copy(&mut conn, &id));
+                            }
+                            LibraryCommand::Delete { id, reply } => {
+                                let _ = reply.send(store::delete(&mut conn, &id));
+                            }
                         }
                     }
                 }
@@ -99,6 +148,64 @@ impl Library {
         reply_rx
             .await
             .map_err(|_| LibraryError::Unavailable("library stopped".into()))?
+    }
+
+    pub(crate) async fn list(
+        &self,
+        offset: u32,
+        limit: u32,
+    ) -> Result<(Vec<LibraryPresetSummary>, u32), LibraryError> {
+        self.call(|reply| LibraryCommand::List {
+            offset,
+            limit,
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn get(&self, id: &str) -> Result<LibraryPreset, LibraryError> {
+        self.call(|reply| LibraryCommand::Get {
+            id: id.into(),
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn insert(
+        &self,
+        preset: NewLibraryPreset,
+    ) -> Result<LibraryPreset, LibraryError> {
+        self.call(|reply| LibraryCommand::Insert { preset, reply })
+            .await
+    }
+
+    pub(crate) async fn rename(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<LibraryPresetSummary, LibraryError> {
+        self.call(|reply| LibraryCommand::Rename {
+            id: id.into(),
+            name: name.into(),
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn copy(&self, id: &str) -> Result<LibraryPresetSummary, LibraryError> {
+        self.call(|reply| LibraryCommand::Copy {
+            id: id.into(),
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn delete(&self, id: &str) -> Result<(), LibraryError> {
+        self.call(|reply| LibraryCommand::Delete {
+            id: id.into(),
+            reply,
+        })
+        .await
     }
 }
 
