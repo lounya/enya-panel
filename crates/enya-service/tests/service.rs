@@ -3972,6 +3972,19 @@ async fn the_transfer_guard_is_released_after_a_pull() {
 }
 
 #[tokio::test]
+async fn the_transfer_guard_is_released_after_a_failed_pull() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.drop_response_once(0x1012);
+    let error = service.preset_pull(1, 0).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.incomplete_tone"
+    ));
+    service.preset_pull(1, 0).await.unwrap();
+}
+
+#[tokio::test]
 async fn broken_database_degrades_only_the_library() {
     let transport = Arc::new(CannedTransport::nexg2());
     let config = ServiceConfig {

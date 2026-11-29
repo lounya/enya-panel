@@ -146,7 +146,7 @@ impl Service {
             .map(|_| TransferGuard(&self.transfer_in_progress))
             .map_err(|_| ServiceError::Library {
                 reason: "library.transfer_in_progress".into(),
-                message: "another pull or push is already running".into(),
+                message: "another transfer is already running".into(),
             })
     }
 }
@@ -1126,37 +1126,63 @@ impl Service {
         let _transfer = self.begin_transfer()?;
         let mut slot = self.session.lock().await;
         let prepared: Result<(ToneState, String, Option<LibrarySource>), ServiceError> = async {
-            let selected = self.preset_select_once(&mut slot, bank, preset).await?;
+            let selected = match self.preset_select_once(&mut slot, bank, preset).await {
+                Ok(selected) => selected,
+                Err(error) => {
+                    return Err(self.normalize_session_error(&mut slot, error).await);
+                }
+            };
             if selected.bank != bank || selected.presets[usize::from(bank)] != preset {
                 return Err(preset_changed());
             }
             let before = {
                 let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                Self::read_tone_set(&session.executor).await?
+                Self::read_tone_set(&session.executor).await
+            };
+            let before = match before {
+                Ok(before) => before,
+                Err(error) => {
+                    return Err(self.normalize_session_error(&mut slot, error).await);
+                }
             };
             if before != selected {
                 return Err(preset_changed());
             }
             let snapshot = self.tone_locked(&mut slot).await?;
             if !snapshot.missing.is_empty() {
+                slot.state.tone = None;
                 return Err(incomplete_tone());
             }
             let after = {
                 let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                Self::read_tone_set(&session.executor).await?
+                Self::read_tone_set(&session.executor).await
+            };
+            let after = match after {
+                Ok(after) => after,
+                Err(error) => {
+                    return Err(self.normalize_session_error(&mut slot, error).await);
+                }
             };
             if after != selected {
+                slot.state.tone = None;
                 return Err(preset_changed());
             }
-            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-            let raw_name = Self::read_tone_name(&session.executor, bank, preset)
-                .await?
-                .name;
+            let raw_name = {
+                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                Self::read_tone_name(&session.executor, bank, preset).await
+            };
+            let raw_name = match raw_name {
+                Ok(name) => name.name,
+                Err(error) => {
+                    return Err(self.normalize_session_error(&mut slot, error).await);
+                }
+            };
             let name = if validate_preset_name(&raw_name).is_ok() {
                 raw_name
             } else {
                 format!("{bank}:{preset}")
             };
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
             let source = if session.summary.id.is_empty() {
                 None
             } else {
