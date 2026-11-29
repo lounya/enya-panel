@@ -162,9 +162,16 @@ impl Client {
     }
 
     pub async fn call(&self, request: ApiRequest) -> Result<ApiResponse, ClientError> {
+        self.call_with_timeout(request, CALL_TIMEOUT).await
+    }
+
+    pub async fn call_with_timeout(
+        &self,
+        request: ApiRequest,
+        timeout: Duration,
+    ) -> Result<ApiResponse, ClientError> {
         let request_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
-        let result =
-            tokio::time::timeout(CALL_TIMEOUT, self.request_raw(request_id, request)).await;
+        let result = tokio::time::timeout(timeout, self.request_raw(request_id, request)).await;
         let response = match result {
             Ok(result) => result?,
             Err(_) => {

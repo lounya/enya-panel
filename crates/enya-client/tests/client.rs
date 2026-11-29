@@ -342,6 +342,56 @@ async fn request_timeout_is_api_timeout() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn call_with_timeout_survives_past_the_default_timeout() {
+    let (_dir, path) = temp_socket();
+    let _server = start_server(&path, |stream| async move {
+        let (mut reader, mut writer) = stream.into_split();
+        handshake(&mut reader, &mut writer).await;
+        let (request_id, request) = next_request(&mut reader).await;
+        assert_eq!(request, ApiRequest::Status);
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        respond(
+            &mut writer,
+            request_id,
+            ApiResponse::Status {
+                pid: 7,
+                connected: false,
+                device: None,
+            },
+        )
+        .await;
+    });
+
+    let client = Client::connect(&path).await.unwrap();
+    let response = client
+        .call_with_timeout(ApiRequest::Status, Duration::from_secs(600))
+        .await
+        .unwrap();
+    assert!(matches!(response, ApiResponse::Status { pid: 7, .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn call_with_timeout_expires_at_the_given_duration() {
+    let (_dir, path) = temp_socket();
+    let _server = start_server(&path, |stream| async move {
+        let (mut reader, mut writer) = stream.into_split();
+        handshake(&mut reader, &mut writer).await;
+        let _ = next_request(&mut reader).await;
+        std::future::pending::<()>().await;
+    });
+
+    let client = Client::connect(&path).await.unwrap();
+    match client
+        .call_with_timeout(ApiRequest::Status, Duration::from_secs(1))
+        .await
+        .unwrap_err()
+    {
+        ClientError::Api(error) => assert_eq!(error.code, ApiErrorCode::Timeout),
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn call_after_server_disconnect_is_closed() {
     let (_dir, path) = temp_socket();
