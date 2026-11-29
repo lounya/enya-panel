@@ -128,6 +128,15 @@ fn response_frame(opcode: u16, payload: Vec<u8>) -> Vec<u8> {
         .unwrap()
 }
 
+fn valid_response_frame(opcode: u16) -> Vec<u8> {
+    Nexg2Codec::default()
+        .encode(&Frame {
+            opcode,
+            payload: vec![0, 0],
+        })
+        .unwrap()
+}
+
 fn spawn_link(
     transport: Arc<MockTransport>,
     map: Arc<Nexg2CommandMap>,
@@ -908,4 +917,459 @@ async fn chunks_are_sent_in_order() {
         joined.extend_from_slice(&write.bytes);
     }
     assert_eq!(joined, Nexg2Codec::default().encode(&frame).unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_emits_reconnected_and_needs_resync() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    transport.emit_disconnected();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Disconnected
+    ));
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::NeedsResync
+    ));
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    assert!(transport.is_connected());
+}
+
+#[tokio::test(start_paused = true)]
+async fn needs_resync_is_emitted_once_per_dirty_transition() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    transport.emit_disconnected();
+    transport.emit_disconnected();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Disconnected
+    ));
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::NeedsResync
+    ));
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Disconnected
+    ));
+    assert!(events.try_recv().is_err());
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_checks_both_characteristics() {
+    let transport = Arc::new(MockTransport::new());
+    transport.omit_characteristic("0000ab0d-0000-1000-8000-00805f9b34fb");
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    let error = link.reconnect().await.unwrap_err();
+    assert!(
+        matches!(error, LinkError::Transport(BleError::Transport(message))
+        if message.contains("missing after reconnect"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_retries_empty_discovery_once() {
+    let transport = Arc::new(MockTransport::new());
+    transport.empty_discover_times(1);
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    link.reconnect().await.unwrap();
+    assert!(transport.is_connected());
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_rejects_new_writes() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    link.shutdown().await.unwrap();
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::Shutdown));
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_aborts_on_shutdown() {
+    let transport = Arc::new(MockTransport::new());
+    transport.delay_connect(Duration::from_secs(60));
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    let reconnect = tokio::spawn({
+        let link = link.clone();
+        async move { link.reconnect().await }
+    });
+    tokio::task::yield_now().await;
+    link.shutdown().await.unwrap();
+    let error = reconnect.await.unwrap().unwrap_err();
+    assert!(matches!(error, LinkError::Shutdown));
+    assert!(!transport.is_connected());
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn drop_handle_disconnects_transport() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    link.reconnect().await.unwrap();
+    assert!(transport.is_connected());
+    drop(link);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert!(!transport.is_connected());
+}
+
+#[tokio::test(start_paused = true)]
+async fn closed_transport_events_mark_dirty() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    transport.close_events();
+    let event = events.recv().await.unwrap();
+    assert!(matches!(event, LinkEvent::NeedsResync));
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::NeedsReconnect));
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    transport.push_notification(valid_response_frame(0x2004));
+    let event = events.recv().await.unwrap();
+    assert!(matches!(event, LinkEvent::Frame(frame) if frame.opcode == 0x2004));
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_buffered_response_does_not_confirm_after_reconnect() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    transport.push_notification(valid_response_frame(0x2004));
+    link.reconnect().await.unwrap();
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::ResponseTimeout));
+    assert_eq!(transport.writes().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn real_disconnected_after_post_subscribe_drain_reconnects_next_write() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    transport.emit_disconnected();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Disconnected
+    ));
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        LinkError::NeedsReconnect | LinkError::Disconnected
+    ));
+    transport.respond_to_next_write(valid_response_frame(0x2004));
+    link.reconnect().await.unwrap();
+    let frame = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap();
+    assert_eq!(frame.opcode, 0x2004);
+}
+
+#[tokio::test(start_paused = true)]
+async fn notification_after_reconnect_reaches_the_link() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    transport.push_notification(valid_response_frame(0x2004));
+    let event = events.recv().await.unwrap();
+    assert!(matches!(event, LinkEvent::Frame(frame) if frame.opcode == 0x2004));
+}
+
+#[tokio::test(start_paused = true)]
+async fn worker_stop_marks_dirty() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    link.test_stop_worker().await;
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::NeedsResync
+    ));
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::NeedsReconnect));
+}
+
+#[tokio::test(start_paused = true)]
+async fn worker_error_without_pending_marks_dirty() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    link.test_worker_error().await;
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::NeedsResync
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn lagged_transport_events_mark_dirty() {
+    let transport = Arc::new(MockTransport::with_event_capacity(1));
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    wait_for_event_receiver(&transport).await;
+    transport.push_notification(vec![1]);
+    transport.push_notification(vec![2]);
+    transport.push_notification(vec![3]);
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::NeedsResync
+    ));
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::NeedsReconnect));
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_hooks_fail_writes_and_emit_without_killing_the_link() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+
+    link.test_emit(LinkEvent::NeedsResync);
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::NeedsResync
+    ));
+
+    link.test_fail_next(LinkError::Gap);
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::Gap));
+    assert!(transport.writes().is_empty());
+
+    link.test_fail_on_opcode(0x0019, LinkError::Busy);
+    transport.respond_to_next_write(valid_response_frame(0x2004));
+    let frame = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap();
+    assert_eq!(frame.opcode, 0x2004);
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x0019,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2020),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::Busy));
+
+    link.test_fail_on_call(2, LinkError::Shutdown);
+    transport.respond_to_next_write(valid_response_frame(0x2004));
+    link.write(
+        Frame {
+            opcode: 0x1004,
+            payload: vec![],
+        },
+        ResponseMatcher::Opcode(0x2004),
+        Duration::from_millis(50),
+    )
+    .await
+    .unwrap();
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::Shutdown));
+}
+
+async fn wait_for_event_receiver(transport: &MockTransport) {
+    for _ in 0..200 {
+        if transport.event_receiver_count() > 0 {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("link did not subscribe to transport events");
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_drains_disconnected_from_best_effort_disconnect() {
+    let transport = Arc::new(MockTransport::new());
+    transport.disconnect_emits_disconnected();
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_does_not_write_a_queued_command() {
+    let transport = Arc::new(MockTransport::new());
+    transport.delay_connect(Duration::from_secs(60));
+    let map = test_map();
+    let (link, _events) = spawn_link(transport.clone(), map, config());
+    let reconnect = tokio::spawn({
+        let link = link.clone();
+        async move { link.reconnect().await }
+    });
+    tokio::task::yield_now().await;
+    let write = tokio::spawn({
+        let link = link.clone();
+        async move {
+            link.write(
+                Frame {
+                    opcode: 0x1004,
+                    payload: vec![],
+                },
+                ResponseMatcher::Opcode(0x2004),
+                Duration::from_millis(50),
+            )
+            .await
+        }
+    });
+    tokio::task::yield_now().await;
+    link.shutdown().await.unwrap();
+    assert!(matches!(
+        write.await.unwrap().unwrap_err(),
+        LinkError::Shutdown
+    ));
+    assert!(matches!(
+        reconnect.await.unwrap().unwrap_err(),
+        LinkError::Shutdown
+    ));
+    assert!(transport.writes().is_empty());
 }
