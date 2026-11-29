@@ -96,6 +96,8 @@ export class PanelStore {
   private refreshingCount = $state(0);
   private polling = false;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private errorEpoch = 0;
+  private statusErrorEpoch: number | null = null;
 
   get error(): string | null {
     return this.errorMessage;
@@ -155,6 +157,7 @@ export class PanelStore {
     this.errorCode = null;
     this.errorMessage = null;
     this.errorDetails = null;
+    this.statusErrorEpoch = null;
   }
 
   startStatusPolling(): void {
@@ -196,11 +199,16 @@ export class PanelStore {
     const wasConnected = this.connected;
     const response = await this.call(() => daemon.daemonStatus());
     if (!response) {
+      this.statusErrorEpoch = this.errorEpoch;
       this.connection = "offline";
       this.resetSession();
       return;
     }
     if (response.type === "status") {
+      if (this.statusErrorEpoch !== null && this.statusErrorEpoch === this.errorEpoch) {
+        this.clearError();
+      }
+      this.statusErrorEpoch = null;
       this.connection = response.data.connected ? "connected" : "online";
       this.device = response.data.device;
       if (response.data.connected) {
@@ -215,8 +223,9 @@ export class PanelStore {
     if (response.type === "error") {
       this.connection = "offline";
       this.resetSession();
+      this.fail(response);
+      this.statusErrorEpoch = this.errorEpoch;
     }
-    this.fail(response);
   }
 
   async refreshCapabilities(): Promise<void> {
@@ -543,6 +552,7 @@ export class PanelStore {
       this.errorCode = response.data.code;
       this.errorMessage = response.data.message;
       this.errorDetails = response.data.details;
+      this.errorEpoch += 1;
     }
   }
 
@@ -554,6 +564,7 @@ export class PanelStore {
       this.errorCode = error.code;
       this.errorMessage = error.message;
       this.errorDetails = error.details;
+      this.errorEpoch += 1;
       return null;
     }
   }

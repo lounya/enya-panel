@@ -334,6 +334,8 @@
   "error.reason.connected": "Гитара уже подключена.",
   "error.reason.connecting": "Гитара ещё подключается. Повторите.",
   "error.reason.active_state": "Гитара не активна.",
+  "error.reason.preset.grid.select": "Этот профиль не умеет выбирать пресеты.",
+  "error.reason.preset.grid.rename": "Этот профиль не умеет переименовывать пресеты.",
 
   "error.gatt_cache.missing": "Кэш Bluetooth для {device} устарел. Забудьте устройство и подключите его заново.",
   "error.gatt_cache.characteristic": "В кэше Bluetooth для {device} нет характеристики {characteristic}. Забудьте устройство и подключите его заново.",

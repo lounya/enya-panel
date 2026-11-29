@@ -787,6 +787,51 @@ describe("panel store errors", () => {
   });
 });
 
+describe("panel store status error recovery", () => {
+  it("status recovery clears a status error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.daemonStatus).mockRejectedValueOnce(new Error("down"));
+    await store.refreshStatus();
+    expect(store.errorText).not.toBeNull();
+    expect(store.connection).toBe("offline");
+
+    vi.mocked(daemon.daemonStatus).mockResolvedValueOnce(connectedStatus());
+    vi.mocked(daemon.capabilities).mockResolvedValueOnce({
+      type: "capabilities",
+      data: { profile_id: "nexg2/0", hardware_verified: true, capabilities: [] },
+    } as never);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshStatus();
+
+    expect(store.errorText).toBeNull();
+  });
+
+  it("status recovery keeps a newer action error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.daemonStatus).mockRejectedValueOnce(new Error("down"));
+    await store.refreshStatus();
+
+    vi.mocked(daemon.state).mockRejectedValueOnce({
+      code: "transport",
+      message: "socket gone",
+      details: null,
+    });
+    await store.refreshState();
+    const actionError = store.errorText;
+    expect(actionError).not.toBeNull();
+
+    vi.mocked(daemon.daemonStatus).mockResolvedValueOnce(connectedStatus());
+    vi.mocked(daemon.capabilities).mockResolvedValueOnce({
+      type: "capabilities",
+      data: { profile_id: "nexg2/0", hardware_verified: true, capabilities: [] },
+    } as never);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshStatus();
+
+    expect(store.errorText).toBe(actionError);
+  });
+});
+
 describe("panel store status polling", () => {
   beforeEach(() => {
     vi.useFakeTimers();

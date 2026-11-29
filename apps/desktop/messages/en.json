@@ -334,6 +334,8 @@
   "error.reason.connected": "The guitar is already connected.",
   "error.reason.connecting": "The guitar is still connecting. Try again.",
   "error.reason.active_state": "The guitar is not active.",
+  "error.reason.preset.grid.select": "This profile cannot select presets.",
+  "error.reason.preset.grid.rename": "This profile cannot rename presets.",
 
   "error.gatt_cache.missing": "The Bluetooth cache for {device} is stale. Forget the device and pair it again.",
   "error.gatt_cache.characteristic": "The Bluetooth cache for {device} has no characteristic {characteristic}. Forget the device and pair it again.",

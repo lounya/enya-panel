@@ -1,4 +1,4 @@
-# Test copy of mock_commands.toml with a write-only mixer command. The
+# Stage-2 command map with a write-only mixer command. The
 # prologue records silent 0x0020 writes on some firmware, so this map proves the
 # service still reads the mixer back through 0x1020 instead of trusting an ack.
 # Mock command map for the stage 2 service tests. Every read is verified with a

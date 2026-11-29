@@ -64,6 +64,7 @@ const errorReasons = [
   "device_identity", "hardware_verified", "tone_mode", "state_missing",
   "command_missing", "read_only", "resync", "ambiguous_read_back",
   "not_applicable", "set_missing", "connected", "connecting", "active_state",
+  "preset.grid.select", "preset.grid.rename",
 ];
 
 const gattCacheKeys = [
