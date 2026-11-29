@@ -439,6 +439,7 @@ label_key = "capability.global.screen_light"
 read_only = false
 safety = "state_changing"
 visible_when = "always"
+default = 60
 
 [capability_sets.nexg2_stage2.capabilities.kind]
 kind = "slider"
@@ -461,6 +462,7 @@ label_key = "capability.global.auto_close_time"
 read_only = false
 safety = "state_changing"
 visible_when = "always"
+default = 30
 
 [capability_sets.nexg2_stage2.capabilities.kind]
 kind = "enum"
@@ -486,6 +488,7 @@ label_key = "capability.global.language"
 read_only = false
 safety = "state_changing"
 visible_when = "always"
+default = 0
 
 [capability_sets.nexg2_stage2.capabilities.kind]
 kind = "enum"
@@ -509,6 +512,7 @@ label_key = "capability.global.tuner_sound"
 read_only = false
 safety = "state_changing"
 visible_when = "always"
+default = 1
 
 [capability_sets.nexg2_stage2.capabilities.kind]
 kind = "enum"

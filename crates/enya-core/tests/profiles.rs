@@ -424,6 +424,43 @@ fn rejects_zero_step_without_panic() {
 }
 
 #[test]
+fn loads_documented_global_defaults() {
+    let store = ProfileStore::from_toml(MODELS).unwrap();
+    let profile = store.get(&ProfileId("nexg2/0".into())).unwrap();
+    let default = |id: &str| {
+        profile
+            .capabilities
+            .iter()
+            .find(|c| c.id.0 == id)
+            .unwrap()
+            .default
+    };
+    assert_eq!(default("global.screen_light"), Some(60));
+    assert_eq!(default("global.auto_close_time"), Some(30));
+    assert_eq!(default("global.language"), Some(0));
+    assert_eq!(default("global.tuner_sound"), Some(1));
+    assert_eq!(default("global.master_volume"), None);
+    assert_eq!(default("tone.eq.guitar.band0"), None);
+}
+
+#[test]
+fn only_four_capabilities_have_defaults() {
+    let store = ProfileStore::from_toml(MODELS).unwrap();
+    for id in ["nexg_se/0", "nexg2/0", "nexg2n/0", "nexg2n/1"] {
+        let profile = store.get(&ProfileId(id.into())).unwrap();
+        assert_eq!(
+            profile
+                .capabilities
+                .iter()
+                .filter(|c| c.default.is_some())
+                .count(),
+            4,
+            "{id}"
+        );
+    }
+}
+
+#[test]
 fn ble_set_without_command_is_binding_error() {
     let input = profile_with_capability(&scalar_capability(
         "test.cap",

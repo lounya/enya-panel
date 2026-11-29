@@ -487,6 +487,7 @@ dependencies = [
  "enya-core",
  "enya-mock",
  "enya-protocol",
+ "serde_json",
  "thiserror",
  "tokio",
 ]

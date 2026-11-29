@@ -558,4 +558,25 @@ fields = [
             );
         }
     }
+
+    #[test]
+    fn global_auto_close_default_is_exposed() {
+        let store =
+            ProfileStore::from_toml(include_str!("../../../docs/protocols/models.toml")).unwrap();
+        let profile = store.get(&ProfileId("nexg2/0".into())).unwrap();
+        let map = Nexg2CommandMap::from_toml(include_str!("mock_commands.toml")).unwrap();
+        let views = build_capability_views(profile, &map);
+        let view = views
+            .iter()
+            .find(|view| view.capability.id.0 == "global.auto_close_time")
+            .unwrap();
+        assert_eq!(view.capability.default, Some(30));
+        let json = serde_json::to_value(&view.capability).unwrap();
+        assert_eq!(json["default"], 30);
+        let eq = views
+            .iter()
+            .find(|view| view.capability.id.0 == "tone.eq.guitar.band0")
+            .unwrap();
+        assert_eq!(eq.capability.default, None);
+    }
 }
