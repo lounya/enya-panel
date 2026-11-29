@@ -73,6 +73,26 @@ const gattCacheKeys = [
   "error.gatt_cache.property",
 ];
 
+const libraryLabels = [
+  "library_title", "library_empty", "library_pull", "library_pull_confirm",
+  "library_pull_confirm_active", "library_push", "library_push_to",
+  "library_push_confirm", "library_push_failed", "library_push_rename_failed",
+  "library_rename",
+  "library_copy", "library_delete", "library_import", "library_export",
+  "library_load_more", "library_confirm_delete", "library_name",
+  "library_save", "library_cancel", "library_source", "library_updated",
+  "library_export_selected", "library_export_all", "library_export_too_large",
+  "library_busy", "library_select_for_export", "library_imported",
+  "library_exported",
+  "library.not_found", "library.invalid_format", "library.invalid_name",
+  "library.name_taken", "library.invalid_value", "library.incomplete_tone",
+  "library.too_large", "library.too_many_names", "library.newer_schema",
+  "library.locked", "library.unavailable", "library.io", "library.invalid_path",
+  "library.file_exists", "library.preset_changed",
+  "library.transfer_in_progress", "library.reason.mismatch",
+  "library.reason.read_back_failed",
+];
+
 const required = [
   "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets", "enum.value",
   "control_reset", "control_reset_default", "control_reset_undo",
@@ -84,6 +104,7 @@ const required = [
   ...errorCodes.map((id) => `error.${id}`),
   ...errorReasons.map((id) => `error.reason.${id}`),
   ...gattCacheKeys,
+  ...libraryLabels,
 ];
 
 describe("i18n catalogs", () => {

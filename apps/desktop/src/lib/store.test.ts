@@ -3,6 +3,7 @@ import { formatBpm, parseBpm } from "./bpm";
 import * as daemon from "./daemon";
 import { labelFor } from "./i18n";
 import { PanelStore } from "./store.svelte";
+import { errorText } from "./store.svelte";
 
 vi.mock("./daemon", () => ({
   setCapability: vi.fn(),
@@ -784,6 +785,63 @@ describe("panel store errors", () => {
     expect(store.errorMessage).toBeNull();
     expect(store.errorDetails).toBeNull();
     expect(store.errorText).toBeNull();
+  });
+});
+
+function errorResponse(details: unknown) {
+  return {
+    type: "error",
+    data: {
+      code: "library",
+      message: "daemon message",
+      details,
+    },
+  } as never;
+}
+
+describe("library error text", () => {
+  it("translates a known library reason", () => {
+    expect(
+      errorText(errorResponse({ type: "reason", data: { reason: "library.not_found" } })),
+    ).toBe("Preset not found.");
+  });
+
+  it("falls back to the daemon message for an unknown reason", () => {
+    expect(
+      errorText(errorResponse({ type: "reason", data: { reason: "library.unknown" } })),
+    ).toBe("daemon message");
+  });
+
+  it("names the tone block and the reason", () => {
+    const text = errorText(
+      errorResponse({ type: "tone_block", data: { block: "comp", reason: "mismatch" } }),
+    );
+    expect(text).toContain("Compressor");
+    expect(text).toContain("did not stick");
+    expect(text).toContain("partially updated");
+  });
+
+  it("explains a failed slot rename after the tone was written", () => {
+    const text = errorText(
+      errorResponse({ type: "tone_name", data: { expected: {}, actual: {} } }),
+    );
+    expect(text).toContain("slot name");
+  });
+
+  it("maps every tone block to a label", () => {
+    for (const block of [
+      "guitar_eq", "voice_eq", "bt_eq", "voice_reverb", "comp", "dist",
+      "octave", "fx", "dry", "delay", "reverb",
+    ]) {
+      const text = errorText(
+        errorResponse({ type: "tone_block", data: { block, reason: "read_back_failed" } }),
+      );
+      expect(text).not.toContain(block);
+    }
+  });
+
+  it("returns null for a non-error response", () => {
+    expect(errorText({ type: "ok" } as never)).toBeNull();
   });
 });
 

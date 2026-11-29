@@ -31,9 +31,31 @@ function labelForOrNull(id: string, params?: Record<string, string>): string | n
   return text === id ? null : text;
 }
 
+const toneBlockKeys: Record<string, string> = {
+  guitar_eq: "capability.tone.eq.guitar",
+  voice_eq: "capability.tone.eq.voice",
+  bt_eq: "capability.tone.eq.bluetooth",
+  voice_reverb: "capability.tone.eq.voice_reverb",
+  comp: "capability.tone.comp",
+  dist: "capability.tone.dist",
+  octave: "capability.tone.octave",
+  fx: "capability.tone.fx",
+  dry: "capability.tone.dry",
+  delay: "capability.tone.delay",
+  reverb: "capability.tone.reverb",
+};
+
+function translated(key: string, fallback: string): string {
+  const text = labelFor(key);
+  return text === key ? fallback : text;
+}
+
 function detailText(details: ApiErrorDetails): string | null {
   if (details.type === "reason") {
-    return labelForOrNull(`error.reason.${details.data.reason}`);
+    return (
+      labelForOrNull(`error.reason.${details.data.reason}`) ??
+      labelForOrNull(details.data.reason)
+    );
   }
   if (details.type === "gatt_cache") {
     const { device, characteristic, property } = details.data;
@@ -45,7 +67,37 @@ function detailText(details: ApiErrorDetails): string | null {
     }
     return labelForOrNull("error.gatt_cache.property", { device, characteristic, property });
   }
+  if (details.type === "tone_block") {
+    const block = labelFor(toneBlockKeys[details.data.block] ?? details.data.block);
+    const reason = translated(
+      `library.reason.${details.data.reason}`,
+      details.data.reason,
+    );
+    return labelFor("library_push_failed", { block, reason });
+  }
+  if (details.type === "tone_name") {
+    return labelFor("library_push_rename_failed");
+  }
   return null;
+}
+
+export function errorText(response: ApiResponse): string | null {
+  if (response.type !== "error") {
+    return null;
+  }
+  const { code, message, details } = response.data;
+  if (details) {
+    const detail = detailText(details);
+    if (detail) {
+      return detail;
+    }
+    if (details.type === "reason" || details.type === "gatt_cache") {
+      return message;
+    }
+  }
+  const key = `error.${code}`;
+  const text = labelFor(key);
+  return text === key ? message : text;
 }
 
 export function emptyDeviceState(): DeviceState {
@@ -111,18 +163,14 @@ export class PanelStore {
     if (this.errorCode === null) {
       return null;
     }
-    const details = this.errorDetails;
-    const detailFirst = this.errorCode === "unavailable" || this.errorCode === "transport";
-    if (
-      detailFirst &&
-      details &&
-      (details.type === "reason" || details.type === "gatt_cache")
-    ) {
-      return detailText(details) ?? this.errorMessage;
-    }
-    const key = `error.${this.errorCode}`;
-    const text = labelFor(key);
-    return text === key ? this.errorMessage : text;
+    return errorText({
+      type: "error",
+      data: {
+        code: this.errorCode,
+        message: this.errorMessage ?? "",
+        details: this.errorDetails,
+      },
+    });
   }
 
   get connected(): boolean {
