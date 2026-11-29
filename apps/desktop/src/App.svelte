@@ -137,8 +137,8 @@
       </nav>
 
       <main>
-        {#if store.error}
-          <p class="error" role="alert">{store.error}</p>
+        {#if store.errorText}
+          <p class="error" role="alert">{store.errorText}</p>
         {/if}
 
         {#if screen === "connect"}

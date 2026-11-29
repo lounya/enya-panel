@@ -1,3 +1,6 @@
+import type { ApiError } from "./api/ApiError";
+import type { ApiErrorCode } from "./api/ApiErrorCode";
+import type { ApiErrorDetails } from "./api/ApiErrorDetails";
 import type { ApiResponse } from "./api/ApiResponse";
 import type { CapabilityValue } from "./api/CapabilityValue";
 import type { CapabilityView } from "./api/CapabilityView";
@@ -10,9 +13,39 @@ import type { ToneNameState } from "./api/ToneNameState";
 import type { ToneState } from "./api/ToneState";
 import type { ToolsState } from "./api/ToolsState";
 import * as daemon from "./daemon";
-import { applyLocale, initialLocale, type PanelLocale } from "./i18n";
+import { applyLocale, initialLocale, labelFor, type PanelLocale } from "./i18n";
 
 export type ConnectionState = "offline" | "online" | "connected";
+
+function asApiError(failure: unknown): ApiError {
+  if (typeof failure === "object" && failure !== null && "code" in failure && "message" in failure) {
+    const error = failure as ApiError;
+    return { code: error.code, message: error.message, details: error.details ?? null };
+  }
+  return { code: "internal", message: String(failure), details: null };
+}
+
+function labelForOrNull(id: string, params?: Record<string, string>): string | null {
+  const text = labelFor(id, params);
+  return text === id ? null : text;
+}
+
+function detailText(details: ApiErrorDetails): string | null {
+  if (details.type === "reason") {
+    return labelForOrNull(`error.reason.${details.data.reason}`);
+  }
+  if (details.type === "gatt_cache") {
+    const { device, characteristic, property } = details.data;
+    if (characteristic === null) {
+      return labelForOrNull("error.gatt_cache.missing", { device });
+    }
+    if (property === null) {
+      return labelForOrNull("error.gatt_cache.characteristic", { device, characteristic });
+    }
+    return labelForOrNull("error.gatt_cache.property", { device, characteristic, property });
+  }
+  return null;
+}
 
 export function emptyDeviceState(): DeviceState {
   return {
@@ -52,12 +85,40 @@ export class PanelStore {
   baselines = $state<Partial<Record<string, number>>>({});
   presets = $state<ToneNameState[]>([]);
   devices = $state<DeviceSummary[]>([]);
-  error = $state<string | null>(null);
+  errorCode = $state<ApiErrorCode | null>(null);
+  errorMessage = $state<string | null>(null);
+  errorDetails = $state<ApiErrorDetails | null>(null);
   busy = $state(false);
   scanning = $state(false);
 
   private lastPresetKey: string | null = null;
   private refreshingCount = $state(0);
+
+  get error(): string | null {
+    return this.errorMessage;
+  }
+
+  set error(value: string | null) {
+    this.errorMessage = value;
+  }
+
+  get errorText(): string | null {
+    if (this.errorCode === null) {
+      return null;
+    }
+    const details = this.errorDetails;
+    const detailFirst = this.errorCode === "unavailable" || this.errorCode === "transport";
+    if (
+      detailFirst &&
+      details &&
+      (details.type === "reason" || details.type === "gatt_cache")
+    ) {
+      return detailText(details) ?? this.errorMessage;
+    }
+    const key = `error.${this.errorCode}`;
+    const text = labelFor(key);
+    return text === key ? this.errorMessage : text;
+  }
 
   get connected(): boolean {
     return this.connection === "connected";
@@ -88,7 +149,9 @@ export class PanelStore {
   }
 
   clearError(): void {
-    this.error = null;
+    this.errorCode = null;
+    this.errorMessage = null;
+    this.errorDetails = null;
   }
 
   async refreshStatus(): Promise<void> {
@@ -225,7 +288,7 @@ export class PanelStore {
   }
 
   async scan(): Promise<void> {
-    this.error = null;
+    this.clearError();
     this.scanning = true;
     const response = await this.call(() => daemon.scan(5000));
     this.scanning = false;
@@ -244,7 +307,7 @@ export class PanelStore {
   }
 
   async connectTo(selector: DeviceSelector): Promise<boolean> {
-    this.error = null;
+    this.clearError();
     this.busy = true;
     const response = await this.call(() => daemon.connect(selector));
     this.busy = false;
@@ -264,7 +327,7 @@ export class PanelStore {
   }
 
   async disconnect(): Promise<void> {
-    this.error = null;
+    this.clearError();
     const response = await this.call(() => daemon.disconnect());
     if (!response) {
       return;
@@ -283,7 +346,7 @@ export class PanelStore {
     value: CapabilityValue,
     allowDestructive: boolean,
   ): Promise<boolean> {
-    this.error = null;
+    this.clearError();
     this.busy = true;
     let response: ApiResponse | null = null;
     try {
@@ -316,7 +379,7 @@ export class PanelStore {
   }
 
   async selectPreset(bank: number, preset: number): Promise<boolean> {
-    this.error = null;
+    this.clearError();
     this.busy = true;
     const response = await this.call(() => daemon.presetSelect(bank, preset));
     this.busy = false;
@@ -334,7 +397,7 @@ export class PanelStore {
   }
 
   async renamePreset(bank: number, preset: number, name: string): Promise<boolean> {
-    this.error = null;
+    this.clearError();
     this.busy = true;
     const response = await this.call(() => daemon.presetRename(bank, preset, name, true));
     this.busy = false;
@@ -392,7 +455,9 @@ export class PanelStore {
 
   private fail(response: ApiResponse): void {
     if (response.type === "error") {
-      this.error = response.data.message;
+      this.errorCode = response.data.code;
+      this.errorMessage = response.data.message;
+      this.errorDetails = response.data.details;
     }
   }
 
@@ -400,7 +465,10 @@ export class PanelStore {
     try {
       return await request();
     } catch (failure) {
-      this.error = String(failure);
+      const error = asApiError(failure);
+      this.errorCode = error.code;
+      this.errorMessage = error.message;
+      this.errorDetails = error.details;
       return null;
     }
   }

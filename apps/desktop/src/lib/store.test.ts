@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { formatBpm, parseBpm } from "./bpm";
 import * as daemon from "./daemon";
+import { labelFor } from "./i18n";
 import { PanelStore } from "./store.svelte";
 
 vi.mock("./daemon", () => ({
   setCapability: vi.fn(),
   state: vi.fn(),
+  scan: vi.fn(),
   tone: vi.fn(),
   presetSelect: vi.fn(),
   tools: vi.fn(),
@@ -543,5 +545,181 @@ describe("panel store refresh guard", () => {
     read.resolve(stateRead(0) as never);
     await pending;
     expect(store.refreshing).toBe(false);
+  });
+});
+
+describe("panel store errors", () => {
+  it("maps a rejected invoke to a typed error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockRejectedValue({
+      code: "transport",
+      message: "socket gone",
+      details: null,
+    });
+    await store.refreshState();
+    expect(store.errorCode).toBe("transport");
+    expect(labelFor("error.transport")).not.toBe("error.transport");
+    expect(store.errorText).toBe(labelFor("error.transport"));
+  });
+
+  it("prefers a known reason over the generic code text", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "unavailable",
+        message: "snapshot timed out",
+        details: { type: "reason", data: { reason: "snapshot_timeout" } },
+      },
+    } as never);
+    await store.refreshState();
+    expect(labelFor("error.reason.snapshot_timeout")).not.toBe("error.reason.snapshot_timeout");
+    expect(store.errorText).toBe(labelFor("error.reason.snapshot_timeout"));
+  });
+
+  it("a new action clears the previous error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockRejectedValue({
+      code: "transport",
+      message: "socket gone",
+      details: null,
+    });
+    await store.refreshState();
+    expect(store.errorText).not.toBeNull();
+
+    vi.mocked(daemon.scan).mockResolvedValue({ type: "devices", data: { devices: [] } } as never);
+    await store.scan();
+    expect(store.errorText).toBeNull();
+    expect(store.errorCode).toBeNull();
+  });
+
+  it("unknown_reason_falls_back_to_the_daemon_message", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "unavailable",
+        message: "vendor detail",
+        details: { type: "reason", data: { reason: "not_translated" } },
+      },
+    } as never);
+    await store.refreshState();
+    expect(store.errorText).toBe("vendor detail");
+  });
+
+  it("formats a gatt cache error with its characteristic", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "transport",
+        message: "gatt cache stale",
+        details: {
+          type: "gatt_cache",
+          data: { device: "nexg", characteristic: "ab0d", property: null },
+        },
+      },
+    } as never);
+    await store.refreshState();
+    expect(store.errorText).toBe(
+      labelFor("error.gatt_cache.characteristic", {
+        device: "nexg",
+        characteristic: "ab0d",
+      }),
+    );
+  });
+
+  it("formats the missing gatt cache detail with the device", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "transport",
+        message: "gatt cache stale",
+        details: {
+          type: "gatt_cache",
+          data: { device: "nexg", characteristic: null, property: null },
+        },
+      },
+    } as never);
+    await store.refreshState();
+    expect(store.errorText).toBe(labelFor("error.gatt_cache.missing", { device: "nexg" }));
+  });
+
+  it("formats the gatt cache property detail", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "transport",
+        message: "gatt cache stale",
+        details: {
+          type: "gatt_cache",
+          data: { device: "nexg", characteristic: "ab0d", property: "write" },
+        },
+      },
+    } as never);
+    await store.refreshState();
+    expect(store.errorText).toBe(
+      labelFor("error.gatt_cache.property", {
+        device: "nexg",
+        characteristic: "ab0d",
+        property: "write",
+      }),
+    );
+  });
+
+  it("uses the localized code text for a mismatch detail", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "write-back mismatch",
+        details: {
+          type: "capability",
+          data: {
+            expected: { type: "integer", data: 30 },
+            actual: { type: "integer", data: 31 },
+          },
+        },
+      },
+    } as never);
+    await store.refreshState();
+    expect(labelFor("error.effect_not_applied")).not.toBe("error.effect_not_applied");
+    expect(store.errorText).toBe(labelFor("error.effect_not_applied"));
+    expect(store.errorText).not.toBe("write-back mismatch");
+  });
+
+  it("falls through to the code text for a non-reason detail on unavailable", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "unavailable",
+        message: "write-back mismatch",
+        details: {
+          type: "capability",
+          data: {
+            expected: { type: "integer", data: 30 },
+            actual: { type: "integer", data: 31 },
+          },
+        },
+      },
+    } as never);
+    await store.refreshState();
+    expect(store.errorText).toBe(labelFor("error.unavailable"));
+  });
+
+  it("clearError resets every error field", () => {
+    const store = new PanelStore();
+    store.errorCode = "timeout";
+    store.errorMessage = "x";
+    store.errorDetails = { type: "reason", data: { reason: "snapshot_timeout" } };
+    store.clearError();
+    expect(store.errorCode).toBeNull();
+    expect(store.errorMessage).toBeNull();
+    expect(store.errorDetails).toBeNull();
+    expect(store.errorText).toBeNull();
   });
 });

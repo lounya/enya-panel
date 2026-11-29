@@ -53,6 +53,25 @@ const reasonIds = [
   "command_missing", "profile_unverified", "effect_unverified", "state_missing", "inactive", "read_only", "unsupported",
 ];
 
+const errorCodes = [
+  "version_mismatch", "not_connected", "device_not_found", "unknown_path",
+  "invalid_argument", "transport", "timeout", "unsupported",
+  "confirmation_required", "effect_not_applied", "unavailable", "internal",
+];
+
+const errorReasons = [
+  "effect_verified", "snapshot_timeout", "link_busy", "daemon_connection_lost",
+  "device_identity", "hardware_verified", "tone_mode", "state_missing",
+  "command_missing", "read_only", "resync", "ambiguous_read_back",
+  "not_applicable", "set_missing", "connected", "connecting", "active_state",
+];
+
+const gattCacheKeys = [
+  "error.gatt_cache.missing",
+  "error.gatt_cache.characteristic",
+  "error.gatt_cache.property",
+];
+
 const required = [
   "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets", "enum.value",
   "control_reset", "control_reset_default", "control_reset_undo",
@@ -61,6 +80,9 @@ const required = [
   ...toneToolsLabels,
   ...settingsLabels,
   ...reasonIds.map((id) => `reason.${id}`),
+  ...errorCodes.map((id) => `error.${id}`),
+  ...errorReasons.map((id) => `error.reason.${id}`),
+  ...gattCacheKeys,
 ];
 
 describe("i18n catalogs", () => {
@@ -75,5 +97,13 @@ describe("i18n catalogs", () => {
   });
   it("renders message parameters", () => {
     expect(labelFor("enum.value", { value: "45" })).toBe("Value 45");
+  });
+  it("renders the gatt cache parameters", () => {
+    const text = labelFor("error.gatt_cache.characteristic", {
+      device: "nexg",
+      characteristic: "ab0d",
+    });
+    expect(text).toContain("nexg");
+    expect(text).toContain("ab0d");
   });
 });

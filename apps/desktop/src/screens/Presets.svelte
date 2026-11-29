@@ -185,8 +185,8 @@
       {#if draftName.length > 0 && !validPresetName(draftName)}
         <p class="reason">{m.preset_invalid_name()}</p>
       {/if}
-      {#if store.error}
-        <p class="reason">{store.error}</p>
+      {#if store.errorText}
+        <p class="reason">{store.errorText}</p>
       {/if}
       <div class="actions">
         <button onclick={closeRename}>{m.preset_cancel()}</button>
