@@ -222,6 +222,80 @@ async fn scan_survives_lagged_events() {
     assert!(devices.iter().any(|device| device.id == NEXG_SE_DEVICE_ID));
 }
 
+#[tokio::test(start_paused = true)]
+async fn scan_while_connected_is_unavailable() {
+    let (service, _transport) = nexg_se_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.scan(Duration::from_millis(100)).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "connected"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn scan_while_connecting_is_unavailable() {
+    let (service, transport) = nexg_se_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    transport.delay_connect(Duration::from_secs(30));
+    let connect = tokio::spawn({
+        let service = service.clone();
+        async move { service.connect(DeviceSelector::Auto).await }
+    });
+    tokio::task::yield_now().await;
+    let error = service.scan(Duration::from_millis(100)).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "connecting"));
+    tokio::time::advance(Duration::from_secs(31)).await;
+    connect.await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn scan_waiting_on_the_guard_sees_connecting() {
+    let (service, transport) = nexg_se_service().await;
+    transport.delay_connect(Duration::from_secs(60));
+    let first = tokio::spawn({
+        let service = service.clone();
+        async move { service.scan(Duration::from_secs(30)).await }
+    });
+    tokio::task::yield_now().await;
+    let connect = tokio::spawn({
+        let service = service.clone();
+        async move { service.connect(DeviceSelector::Auto).await }
+    });
+    tokio::task::yield_now().await;
+    let second = tokio::spawn({
+        let service = service.clone();
+        async move { service.scan(Duration::from_secs(30)).await }
+    });
+    tokio::time::advance(Duration::from_secs(31)).await;
+    first.await.unwrap().unwrap();
+    let error = second.await.unwrap().unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "connecting"));
+    tokio::time::advance(Duration::from_secs(60)).await;
+    connect.await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn long_scan_blocks_connect_until_it_finishes() {
+    let (service, _transport) = nexg_se_service().await;
+    let scan = tokio::spawn({
+        let service = service.clone();
+        async move { service.scan(Duration::from_secs(30)).await }
+    });
+    tokio::task::yield_now().await;
+    let connect = tokio::spawn({
+        let service = service.clone();
+        async move { service.connect(DeviceSelector::Auto).await }
+    });
+    tokio::time::advance(Duration::from_secs(31)).await;
+    scan.await.unwrap().unwrap();
+    connect.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn connect_without_prior_scan_succeeds() {
+    let (service, _transport) = nexg_se_service().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
 #[tokio::test]
 async fn connect_by_id_fills_device_info() {
     let (service, _transport) = nexg_se_service().await;

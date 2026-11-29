@@ -22,6 +22,7 @@ use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
 use enya_protocol::link::{LinkConfig, LinkError, LinkHandle, LinkTask};
 use enya_protocol::plan::{CommandPlan, PlanError, PlanOutcome, PlanStep};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
@@ -46,6 +47,7 @@ pub struct Service {
     profiles: ProfileStore,
     session: AsyncMutex<SessionSlot>,
     scan_guard: AsyncMutex<()>,
+    connecting: AtomicBool,
     last_scan: Mutex<Vec<DeviceSummary>>,
     status: Mutex<ServiceStatus>,
 }
@@ -99,6 +101,14 @@ struct DeviceSession {
     profile: DeviceProfile,
 }
 
+struct ConnectingGuard<'a>(&'a AtomicBool);
+
+impl Drop for ConnectingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 impl Service {
     pub fn new(
         transport: Arc<dyn BleTransport>,
@@ -113,6 +123,7 @@ impl Service {
             profiles,
             session: AsyncMutex::new(SessionSlot::default()),
             scan_guard: AsyncMutex::new(()),
+            connecting: AtomicBool::new(false),
             last_scan: Mutex::new(Vec::new()),
             status: Mutex::new(ServiceStatus {
                 connected: false,
@@ -126,12 +137,29 @@ impl Service {
     }
 
     pub async fn scan(&self, timeout: Duration) -> Result<Vec<DeviceSummary>, ServiceError> {
+        let _guard = self.scan_guard.lock().await;
+        if self.connecting.load(Ordering::SeqCst) {
+            return Err(ServiceError::Unavailable("connecting".into()));
+        }
+        if self.status.lock().unwrap().connected {
+            return Err(ServiceError::Unavailable("connected".into()));
+        }
+        self.scan_locked(timeout).await
+    }
+
+    // The connect retry calls this without the public state checks.
+    #[allow(dead_code)]
+    async fn scan_inner(&self, timeout: Duration) -> Result<Vec<DeviceSummary>, ServiceError> {
+        let _guard = self.scan_guard.lock().await;
+        self.scan_locked(timeout).await
+    }
+
+    async fn scan_locked(&self, timeout: Duration) -> Result<Vec<DeviceSummary>, ServiceError> {
         if timeout.is_zero() || timeout > MAX_SCAN_TIMEOUT {
             return Err(ServiceError::InvalidArgument(format!(
                 "scan timeout out of range: {timeout:?}"
             )));
         }
-        let _guard = self.scan_guard.lock().await;
         let mut events = self.transport.events();
         self.transport.scan(ScanFilter::default()).await?;
         let deadline = tokio::time::Instant::now() + timeout;
@@ -185,15 +213,24 @@ impl Service {
 
     pub async fn connect(&self, selector: DeviceSelector) -> Result<DeviceSummary, ServiceError> {
         let mut slot = self.session.lock().await;
-        if let Some(session) = slot.session.as_ref() {
-            if selector_matches(&selector, session) {
-                return Ok(session.summary.clone());
+        let early = match slot.session.as_ref() {
+            Some(session) if selector_matches(&selector, session) => Some(session.summary.clone()),
+            Some(_) => {
+                return Err(ServiceError::InvalidArgument(
+                    "already connected to a different device".into(),
+                ));
             }
-            return Err(ServiceError::InvalidArgument(
-                "already connected to a different device".into(),
-            ));
+            None => None,
+        };
+        if let Some(summary) = early {
+            return Ok(summary);
         }
-        let summary = self.resolve_selector(&selector).await?;
+        self.connecting.store(true, Ordering::SeqCst);
+        let _connecting = ConnectingGuard(&self.connecting);
+        let summary = {
+            let _scan_guard = self.scan_guard.lock().await;
+            self.resolve_selector(&selector).await?
+        };
         let profile = self.profile_for(&summary)?.clone();
         let device_id = DeviceId(summary.id.clone());
         let characteristics: Result<(CharacteristicId, CharacteristicId), ServiceError> = async {
@@ -1947,7 +1984,8 @@ impl Service {
         if let Some(summary) = self.match_selector(selector, &snapshot)? {
             return Ok(summary);
         }
-        self.scan(self.config.default_scan_timeout).await?;
+        // The caller holds scan_guard; connect holds it across this call.
+        self.scan_locked(self.config.default_scan_timeout).await?;
         let snapshot = self.scan_snapshot();
         self.match_selector(selector, &snapshot)?
             .ok_or(ServiceError::DeviceNotFound)
