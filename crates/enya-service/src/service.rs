@@ -4911,6 +4911,20 @@ mod tests {
     }
 
     #[test]
+    fn an_enabled_snapshot_does_not_match_a_disabled_block() {
+        let expected = full_tone();
+        let mut actual = full_tone();
+        actual.comp.as_mut().unwrap().switch = 0;
+        let error = block_matches(ToneBlock::Comp, &expected, &actual).unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneBlock { block, reason }
+            } if block == "comp" && reason == "mismatch"
+        ));
+    }
+
+    #[test]
     fn an_enabled_block_compares_all_applicable_fields() {
         let expected = full_tone();
         let mut actual = expected;
