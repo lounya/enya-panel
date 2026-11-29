@@ -6,6 +6,9 @@
   "app_online": "Демон запущен",
   "app_language": "Язык",
   "app_refresh": "Обновить",
+  "control_reset": "Сброс",
+  "control_reset_default": "Сброс к значению по умолчанию",
+  "control_reset_undo": "Сброс к значению до первого изменения",
 
   "nav_connect": "Подключение",
   "nav_device": "Устройство",

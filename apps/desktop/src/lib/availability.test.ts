@@ -19,6 +19,7 @@ const readView = {
     visible_when: "always",
     read_only: true,
     safety: "safe",
+    default: null,
   },
   required_state_paths: ["global.battery"],
   actions: { set: null, select: null, rename: null },
@@ -68,6 +69,7 @@ function toneView(id: string): CapabilityView {
       visible_when: "always",
       read_only: false,
       safety: "state_changing",
+      default: null,
     },
     required_state_paths: ["tone.dist.gain"],
     actions: { set: null, select: null, rename: null },
@@ -86,7 +88,7 @@ describe("grouping", () => {
   const groupView = (id: string, children: string[]): CapabilityView => ({
     capability: {
       id, kind: { kind: "group" }, binding: { kind: "group", children },
-      label_key: `capability.${id}`, visible_when: "always", read_only: true, safety: "safe",
+      label_key: `capability.${id}`, visible_when: "always", read_only: true, safety: "safe", default: null,
     },
     required_state_paths: [],
     actions: { set: null, select: null, rename: null },
@@ -94,7 +96,7 @@ describe("grouping", () => {
   const leafView = (id: string): CapabilityView => ({
     capability: {
       id, kind: { kind: "readout", format: "text" }, binding: { kind: "readout", state_path: id },
-      label_key: `capability.${id}`, visible_when: "always", read_only: true, safety: "safe",
+      label_key: `capability.${id}`, visible_when: "always", read_only: true, safety: "safe", default: null,
     },
     required_state_paths: [id],
     actions: { set: null, select: null, rename: null },

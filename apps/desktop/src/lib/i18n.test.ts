@@ -55,6 +55,7 @@ const reasonIds = [
 
 const required = [
   "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets", "enum.value",
+  "control_reset", "control_reset_default", "control_reset_undo",
   "tone_title", "tone_missing", "tone_preset_bank", "tone_preset_slot", "tone_preset_name", "tone_apply_notice", "tone_eq_curve", "tools_title", "tools_missing",
   ...capabilityIds.map((id) => `capability.${id}`),
   ...toneToolsLabels,

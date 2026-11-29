@@ -6,6 +6,9 @@
   "app_online": "Daemon online",
   "app_language": "Language",
   "app_refresh": "Refresh",
+  "control_reset": "Reset",
+  "control_reset_default": "Reset to default",
+  "control_reset_undo": "Reset to the value before your first change",
 
   "nav_connect": "Connect",
   "nav_device": "Device",

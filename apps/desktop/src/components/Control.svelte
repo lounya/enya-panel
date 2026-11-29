@@ -3,6 +3,8 @@
   import { capabilityAvailability } from "../lib/availability";
   import { formatControlValue, missingEnumValue } from "../lib/control_value";
   import { labelFor } from "../lib/i18n";
+  import { m } from "../lib/paraglide/messages.js";
+  import { resetTarget, resetValue } from "../lib/reset";
   import { getPath } from "../lib/state_paths";
   import type { PanelStore } from "../lib/store.svelte";
 
@@ -17,6 +19,16 @@
   );
   const disabled = $derived(!availability.available || store.busy);
   const label = $derived(labelFor(view.capability.label_key));
+  const baseline = $derived(store.baselineFor(view.capability.id));
+  const target = $derived(resetTarget(view, baseline));
+  const resetDisabled = $derived(
+    target === null ||
+      !availability.available ||
+      store.busy ||
+      store.refreshing ||
+      current === null ||
+      current === target.value,
+  );
 
   function readNumber(): number | null {
     const raw = path ? getPath(store.state, path) : undefined;
@@ -36,6 +48,7 @@
     const value = Number(input.value);
     let sent = false;
     if (availability.available) {
+      store.rememberBaseline(view.capability.id, current);
       sent = await store.setCapability(view.capability.id, { type: "integer", data: value }, false);
     }
     draft = null;
@@ -49,6 +62,7 @@
     const input = event.currentTarget as HTMLInputElement;
     let sent = false;
     if (availability.available) {
+      store.rememberBaseline(view.capability.id, current);
       sent = await store.setCapability(
         view.capability.id,
         { type: "boolean", data: input.checked },
@@ -64,6 +78,7 @@
     const select = event.currentTarget as HTMLSelectElement;
     let sent = false;
     if (availability.available) {
+      store.rememberBaseline(view.capability.id, current);
       sent = await store.setCapability(
         view.capability.id,
         { type: "text", data: select.value },
@@ -74,6 +89,13 @@
       select.value = current === null ? "" : String(current);
     }
   }
+
+  async function reset(): Promise<void> {
+    const fresh = resetTarget(view, store.baselineFor(view.capability.id));
+    if (!fresh || !availability.available || store.busy || store.refreshing) return;
+    if (current === null || current === fresh.value) return;
+    await store.setCapability(view.capability.id, resetValue(view, fresh.value), false);
+  }
 </script>
 
 <div class="control" class:unavailable={!availability.available}>
@@ -81,7 +103,19 @@
     {@const id = `control-${view.capability.id}`}
     <div class="control-head">
       <label for={id}>{label}</label>
-      <span class="value">{current ?? "-"}</span>
+      <span class="control-actions">
+        <span class="value">{current ?? "-"}</span>
+        {#if target}
+          <button
+            type="button"
+            class="reset"
+            disabled={resetDisabled}
+            title={target.source === "default" ? m.control_reset_default() : m.control_reset_undo()}
+            aria-label={`${m.control_reset()} ${label}: ${target.source === "default" ? m.control_reset_default() : m.control_reset_undo()}`}
+            onclick={reset}
+          >{m.control_reset()}</button>
+        {/if}
+      </span>
     </div>
     <input id={id} type="checkbox" checked={current === 1} disabled={disabled} onchange={commitToggle} />
   {:else if view.capability.kind.kind === "slider"}
@@ -89,7 +123,19 @@
     {@const id = `control-${view.capability.id}`}
     <div class="control-head">
       <label for={id}>{label}</label>
-      <span class="value">{shown(draft ?? current, kind.unit ?? undefined)}</span>
+      <span class="control-actions">
+        <span class="value">{shown(draft ?? current, kind.unit ?? undefined)}</span>
+        {#if target}
+          <button
+            type="button"
+            class="reset"
+            disabled={resetDisabled}
+            title={target.source === "default" ? m.control_reset_default() : m.control_reset_undo()}
+            aria-label={`${m.control_reset()} ${label}: ${target.source === "default" ? m.control_reset_default() : m.control_reset_undo()}`}
+            onclick={reset}
+          >{m.control_reset()}</button>
+        {/if}
+      </span>
     </div>
     <input
       id={id}
@@ -108,6 +154,18 @@
     {@const extra = missingEnumValue(kind.options, current)}
     <div class="control-head">
       <label for={id}>{label}</label>
+      <span class="control-actions">
+        {#if target}
+          <button
+            type="button"
+            class="reset"
+            disabled={resetDisabled}
+            title={target.source === "default" ? m.control_reset_default() : m.control_reset_undo()}
+            aria-label={`${m.control_reset()} ${label}: ${target.source === "default" ? m.control_reset_default() : m.control_reset_undo()}`}
+            onclick={reset}
+          >{m.control_reset()}</button>
+        {/if}
+      </span>
     </div>
     <select
       id={id}
@@ -153,6 +211,12 @@
     gap: 0.75rem;
   }
 
+  .control-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
   label {
     font-weight: 500;
   }
@@ -160,6 +224,22 @@
   .value {
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
+  }
+
+  .reset {
+    font: inherit;
+    font-size: 0.72rem;
+    padding: 0.1rem 0.35rem;
+    color: var(--text-muted);
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+  }
+
+  .reset:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 
   input[type="range"] {
