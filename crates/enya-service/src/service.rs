@@ -2562,12 +2562,16 @@ impl Service {
         executor: &Executor,
         plan: &CommandPlan,
     ) -> Result<PlanOutcome, ServiceError> {
-        let mut retries = 0;
+        // A canceled read leaves its pending in the link until the worker
+        // settles, so wait it out instead of replaying into Busy.
+        let deadline = Instant::now() + enya_protocol::link::DEFAULT_WRITE_TIMEOUT;
         loop {
             match executor.execute(plan).await {
                 // Busy means LinkTask rejected the step before writing; read-only replays are safe
-                Err(PlanError::Link(LinkError::Busy)) if retries < BUSY_RETRIES => {
-                    retries += 1;
+                Err(PlanError::Link(LinkError::Busy)) => {
+                    if Instant::now() >= deadline {
+                        return Err(ServiceError::Unavailable("link_busy".into()));
+                    }
                     tokio::time::sleep(BUSY_RETRY_DELAY).await;
                 }
                 result => return result.map_err(Into::into),
@@ -3841,6 +3845,52 @@ mod tests {
             error,
             ServiceError::Plan(PlanError::Link(LinkError::Busy))
         ));
+        pending.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn execute_read_reports_link_busy_after_the_budget() {
+        let transport = Arc::new(CannedTransport::nexg_se_identity());
+        let service = Service::new(transport.clone(), ServiceConfig::embedded()).unwrap();
+        service.connect(DeviceSelector::Auto).await.unwrap();
+        let (link, executor) = {
+            let slot = service.session.lock().await;
+            let session = slot.session.as_ref().unwrap();
+            (session.link.clone(), session.executor.clone())
+        };
+        transport.drop_response_once(0x1004);
+        let pending = tokio::spawn({
+            let link = link.clone();
+            async move {
+                link.write(
+                    Frame {
+                        opcode: 0x1004,
+                        payload: vec![],
+                    },
+                    ResponseMatcher::Opcode(0x2004),
+                    Duration::from_secs(60),
+                )
+                .await
+            }
+        });
+        let before = transport.writes().len();
+        for _ in 0..200 {
+            if transport.writes()[before..]
+                .iter()
+                .any(|write| write.bytes.get(4..6) == Some(&[0x10, 0x04]))
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let plan = Service::read_plan(Command {
+            id: CommandId::GetActiveState,
+            params: CommandParams::None,
+        });
+        let started = tokio::time::Instant::now();
+        let error = Service::execute_read(&executor, &plan).await.unwrap_err();
+        assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "link_busy"));
+        assert!(started.elapsed() >= Duration::from_secs(5));
         pending.abort();
     }
 }

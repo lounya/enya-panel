@@ -115,6 +115,7 @@ struct Inner {
     silent_mixer_writes: bool,
     delay_mixer_echo: Option<Duration>,
     delay_mixer_read: Option<Duration>,
+    delay_write_chunk_once: Option<Duration>,
     fail_next_write: Option<BleError>,
 }
 
@@ -181,6 +182,7 @@ impl Inner {
             silent_mixer_writes: false,
             delay_mixer_echo: None,
             delay_mixer_read: None,
+            delay_write_chunk_once: None,
             fail_next_write: None,
         }
     }
@@ -523,6 +525,10 @@ impl CannedTransport {
         self.inner.lock().unwrap().delay_mixer_read = Some(delay);
     }
 
+    pub fn delay_write_chunk_once(&self, delay: Duration) {
+        self.inner.lock().unwrap().delay_write_chunk_once = Some(delay);
+    }
+
     pub fn fail_next_write(&self) {
         self.fail_next_write_with(BleError::Transport("write failed".into()));
     }
@@ -712,6 +718,12 @@ impl BleTransport for CannedTransport {
             }
             (responses, disconnects, disconnect_after_write)
         };
+        // One-shot: the write is already recorded, so the caller can observe the
+        // chunk in flight while the worker sleeps.
+        let delay = self.inner.lock().unwrap().delay_write_chunk_once.take();
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
         for (response, delay, disconnect_after) in responses {
             let inner = Arc::clone(&self.inner);
             let events = self.events.clone();

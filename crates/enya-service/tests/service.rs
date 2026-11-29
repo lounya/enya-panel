@@ -856,6 +856,32 @@ async fn a_waiting_snapshot_includes_the_lock_wait_in_its_budget() {
 }
 
 #[tokio::test]
+async fn second_snapshot_succeeds_after_a_timeout() {
+    let (service, transport) =
+        stage3_service_with_snapshot_timeout(Duration::from_millis(500)).await;
+    transport.set_response_delay(Duration::from_secs(10));
+    let error = service.state().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "snapshot_timeout"));
+
+    transport.set_response_delay(Duration::ZERO);
+    let snapshot = service.state().await.unwrap();
+    assert_eq!(snapshot.state.active_state, Some(1));
+}
+
+#[tokio::test]
+async fn second_snapshot_waits_for_a_busy_worker() {
+    let (service, transport) = stage3_service_with_snapshot_timeout(Duration::from_secs(1)).await;
+    transport.delay_write_chunk_once(Duration::from_millis(1500));
+    let error = service.state().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "snapshot_timeout"));
+
+    let started = std::time::Instant::now();
+    let snapshot = service.state().await.unwrap();
+    assert_eq!(snapshot.state.active_state, Some(1));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
 async fn scan_timeout_above_limit_is_invalid_argument() {
     let (service, _transport) = nexg_se_service().await;
     let error = service.scan(Duration::from_secs(31)).await.unwrap_err();

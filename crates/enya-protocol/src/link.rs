@@ -24,12 +24,14 @@ pub struct LinkConfig {
     pub stale_window: Duration,
 }
 
+pub const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
 impl Default for LinkConfig {
     fn default() -> Self {
         Self {
             chunk_size: 20,
             write_mode: WriteMode::WithResponse,
-            write_timeout: Duration::from_secs(5),
+            write_timeout: DEFAULT_WRITE_TIMEOUT,
             stale_window: Duration::from_secs(2),
         }
     }
@@ -268,6 +270,13 @@ impl PendingReply {
     fn complete_write_only(self) {
         if let Self::WriteOnly(reply) = self {
             let _ = reply.send(Ok(WriteOutcome::Complete));
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        match self {
+            Self::Response(reply) => reply.is_closed(),
+            Self::WriteOnly(reply) => reply.is_closed(),
         }
     }
 }
@@ -534,6 +543,16 @@ impl LinkTask {
         if self.dirty {
             reply.fail(LinkError::NeedsReconnect);
             return;
+        }
+        // A canceled caller left this pending behind. Keep it while a chunk is
+        // queued or in flight: dropping it now would let the late response match
+        // the next request or leak as an unsolicited frame.
+        let stale = self.pending.as_ref().is_some_and(|pending| {
+            pending.reply.is_closed() && pending.chunks.is_empty() && !self.worker_busy
+        });
+        if stale {
+            self.pending = None;
+            self.codec.reset();
         }
         if self.pending.is_some() || self.worker_busy || self.worker_gone {
             reply.fail(LinkError::Busy);

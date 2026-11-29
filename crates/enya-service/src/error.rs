@@ -62,6 +62,7 @@ impl ServiceError {
             Self::EffectNotApplied { .. } => ApiErrorCode::EffectNotApplied,
             Self::Ble(_) => ApiErrorCode::Transport,
             Self::Link(LinkError::ResponseTimeout) => ApiErrorCode::Timeout,
+            Self::Link(LinkError::Busy) => ApiErrorCode::Unavailable,
             Self::Link(
                 LinkError::Transport(_)
                 | LinkError::Disconnected
@@ -72,6 +73,7 @@ impl ServiceError {
             ) => ApiErrorCode::Transport,
             Self::Link(_) => ApiErrorCode::Internal,
             Self::Plan(PlanError::Link(LinkError::ResponseTimeout)) => ApiErrorCode::Timeout,
+            Self::Plan(PlanError::Link(LinkError::Busy)) => ApiErrorCode::Unavailable,
             Self::Plan(PlanError::Link(
                 LinkError::Transport(_)
                 | LinkError::Disconnected
@@ -161,6 +163,18 @@ mod tests {
         assert_eq!(
             ServiceError::Plan(PlanError::Link(LinkError::PartialWrite)).code(),
             ApiErrorCode::Transport
+        );
+    }
+
+    #[test]
+    fn busy_maps_to_unavailable() {
+        assert_eq!(
+            ServiceError::Link(LinkError::Busy).code(),
+            ApiErrorCode::Unavailable
+        );
+        assert_eq!(
+            ServiceError::Plan(PlanError::Link(LinkError::Busy)).code(),
+            ApiErrorCode::Unavailable
         );
     }
 

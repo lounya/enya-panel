@@ -1,6 +1,6 @@
-use enya_ble_api::{BleError, CharacteristicId, DeviceId, WriteMode, WriteOutcome};
+use enya_ble_api::{BleError, BleTransport, CharacteristicId, DeviceId, WriteMode, WriteOutcome};
 use enya_core::{Command, CommandId, CommandParams, Event, MixerChannels, SoundConsoleState};
-use enya_mock::MockTransport;
+use enya_mock::{CannedTransport, MockTransport};
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
 use enya_protocol::executor::{Executor, ExecutorConfig, PlanExecutor};
@@ -138,7 +138,7 @@ fn valid_response_frame(opcode: u16) -> Vec<u8> {
 }
 
 fn spawn_link(
-    transport: Arc<MockTransport>,
+    transport: Arc<dyn BleTransport>,
     map: Arc<Nexg2CommandMap>,
     config: LinkConfig,
 ) -> (LinkHandle, broadcast::Receiver<LinkEvent>) {
@@ -1402,4 +1402,72 @@ async fn shutdown_does_not_write_a_queued_command() {
         LinkError::Shutdown
     ));
     assert!(transport.writes().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closed_pending_survives_while_the_worker_is_busy() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    transport.delay_write_chunk_once(Duration::from_millis(20));
+    let (link, mut events) = spawn_link(transport.clone(), test_map(), config());
+
+    let first = tokio::spawn({
+        let link = link.clone();
+        async move {
+            link.write(
+                Frame {
+                    opcode: 0x1004,
+                    payload: vec![],
+                },
+                ResponseMatcher::Opcode(0x2004),
+                Duration::from_secs(5),
+            )
+            .await
+        }
+    });
+    for _ in 0..200 {
+        if !transport.writes().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(transport.writes().len(), 1);
+    first.abort();
+    let _ = first.await;
+
+    let error = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, LinkError::Busy));
+
+    tokio::time::advance(Duration::from_millis(21)).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_millis(10)).await;
+    tokio::task::yield_now().await;
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, LinkEvent::Frame(frame) if frame.opcode == 0x2004),
+            "the canceled read leaked its response as an unsolicited frame"
+        );
+    }
+
+    let response = link
+        .write(
+            Frame {
+                opcode: 0x1004,
+                payload: vec![],
+            },
+            ResponseMatcher::Opcode(0x2004),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.opcode, 0x2004);
 }
