@@ -32,6 +32,10 @@ export function tone(): Promise<ApiResponse> {
   return invoke<ApiResponse>("tone");
 }
 
+export function toneScreen(): Promise<ApiResponse> {
+  return invoke<ApiResponse>("tone_screen");
+}
+
 export function tools(): Promise<ApiResponse> {
   return invoke<ApiResponse>("tools");
 }

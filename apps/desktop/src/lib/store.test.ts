@@ -9,6 +9,7 @@ vi.mock("./daemon", () => ({
   state: vi.fn(),
   scan: vi.fn(),
   tone: vi.fn(),
+  toneScreen: vi.fn(),
   presetSelect: vi.fn(),
   tools: vi.fn(),
   cloneEq: vi.fn(),
@@ -553,6 +554,60 @@ describe("panel store refresh guard", () => {
     read.resolve(stateRead(0) as never);
     await pending;
     expect(store.refreshing).toBe(false);
+  });
+});
+
+function toneScreenRead(overrides: Record<string, unknown> = {}) {
+  return {
+    type: "tone_screen",
+    data: {
+      tone: { dist: { gain: 30 } },
+      active_state: 1,
+      tone_set: { bank: 0, presets: [0, 0, 0, 0] },
+      preset_name: { bank: 0, preset: 0, name: "Lead" },
+      missing: [],
+      ...overrides,
+    },
+  } as never;
+}
+
+describe("panel store tone screen", () => {
+  it("refreshToneScreen makes one request and updates the fields", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.toneScreen).mockResolvedValueOnce(toneScreenRead());
+    await store.refreshToneScreen();
+    expect(daemon.toneScreen).toHaveBeenCalledTimes(1);
+    expect(store.state?.tone?.dist?.gain).toBe(30);
+    expect(store.state?.active_state).toBe(1);
+    expect(store.presets).toEqual([{ bank: 0, preset: 0, name: "Lead" }]);
+  });
+
+  it("refreshToneScreen resets baselines on a preset change", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+    vi.mocked(daemon.toneScreen).mockResolvedValueOnce(
+      toneScreenRead({
+        tone_set: { bank: 0, presets: [1, 0, 0, 0] },
+        preset_name: { bank: 0, preset: 1, name: "Crunch" },
+      }),
+    );
+    await store.refreshToneScreen();
+    expect(store.baselineFor("a")).toBeUndefined();
+  });
+
+  it("refreshToneScreen_drops_a_missing_name", async () => {
+    const store = new PanelStore();
+    store.presets = [{ bank: 0, preset: 1, name: "Stale" }];
+    vi.mocked(daemon.toneScreen).mockResolvedValueOnce(
+      toneScreenRead({
+        tone_set: { bank: 0, presets: [1, 0, 0, 0] },
+        preset_name: null,
+      }),
+    );
+    await store.refreshToneScreen();
+    expect(store.presets.find((entry) => entry.bank === 0 && entry.preset === 1)).toBeUndefined();
   });
 });
 

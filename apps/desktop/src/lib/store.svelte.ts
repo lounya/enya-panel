@@ -10,6 +10,7 @@ import type { DeviceState } from "./api/DeviceState";
 import type { DeviceSummary } from "./api/DeviceSummary";
 import type { StateIssue } from "./api/StateIssue";
 import type { ToneNameState } from "./api/ToneNameState";
+import type { ToneSetState } from "./api/ToneSetState";
 import type { ToneState } from "./api/ToneState";
 import type { ToolsState } from "./api/ToolsState";
 import * as daemon from "./daemon";
@@ -242,10 +243,50 @@ export class PanelStore {
       if (response.type === "state") {
         this.state = response.data.state;
         this.missing = response.data.missing;
-        this.syncPresetEpoch(response.data.state, response.data.missing);
+        this.syncPresetEpoch(response.data.state.tone_set, response.data.missing);
         return;
       }
       this.fail(response);
+    } finally {
+      this.refreshingCount -= 1;
+    }
+  }
+
+  async refreshToneScreen(): Promise<void> {
+    this.refreshingCount += 1;
+    try {
+      const response = await this.call(() => daemon.toneScreen());
+      if (!response) {
+        return;
+      }
+      if (response.type !== "tone_screen") {
+        this.fail(response);
+        return;
+      }
+      const { tone, active_state, tone_set, preset_name, missing } = response.data;
+      this.state = {
+        ...emptyDeviceState(),
+        ...(this.state ?? {}),
+        tone,
+        active_state,
+        tone_set,
+      };
+      if (preset_name !== null) {
+        const at = this.presets.findIndex(
+          (entry) => entry.bank === preset_name.bank && entry.preset === preset_name.preset,
+        );
+        this.presets =
+          at === -1
+            ? [...this.presets, preset_name]
+            : this.presets.map((entry, index) => (index === at ? preset_name : entry));
+      } else if (tone_set !== null) {
+        const preset = tone_set.presets[tone_set.bank];
+        this.presets = this.presets.filter(
+          (entry) => !(entry.bank === tone_set.bank && entry.preset === preset),
+        );
+      }
+      this.replaceMissing(["tone.", "active_state", "tone_set."], missing);
+      this.syncPresetEpoch(tone_set, missing);
     } finally {
       this.refreshingCount -= 1;
     }
@@ -459,16 +500,18 @@ export class PanelStore {
     return true;
   }
 
-  private replaceMissing(prefix: string, missing: StateIssue[]): void {
+  private replaceMissing(prefixes: string | string[], missing: StateIssue[]): void {
+    const list = Array.isArray(prefixes) ? prefixes : [prefixes];
     this.missing = [
-      ...this.missing.filter((issue) => !issue.paths.some((path) => path.startsWith(prefix))),
+      ...this.missing.filter(
+        (issue) => !issue.paths.some((path) => list.some((prefix) => path.startsWith(prefix))),
+      ),
       ...missing,
     ];
   }
 
-  private syncPresetEpoch(state: DeviceState, missing: StateIssue[]): void {
-    const toneSet = state.tone_set;
-    if (toneSet === null) {
+  private syncPresetEpoch(toneSet: ToneSetState | null, missing: StateIssue[]): void {
+    if (!toneSet) {
       return;
     }
     if (toneSet.presets[toneSet.bank] === undefined) {

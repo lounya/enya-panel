@@ -46,9 +46,7 @@
   const curve = $derived(buildCurve());
 
   onMount(() => {
-    void store.refreshTone();
-    void store.refreshPresets();
-    void store.refreshState();
+    void store.refreshToneScreen();
   });
 
   function label(view: CapabilityView): string {
