@@ -8,6 +8,8 @@ import type { CloneEqState } from "./api/CloneEqState";
 import type { DeviceSelector } from "./api/DeviceSelector";
 import type { DeviceState } from "./api/DeviceState";
 import type { DeviceSummary } from "./api/DeviceSummary";
+import type { LibraryImportResult } from "./api/LibraryImportResult";
+import type { LibraryPresetSummary } from "./api/LibraryPresetSummary";
 import type { StateIssue } from "./api/StateIssue";
 import type { ToneNameState } from "./api/ToneNameState";
 import type { ToneSetState } from "./api/ToneSetState";
@@ -137,6 +139,10 @@ export class PanelStore {
   missing = $state<StateIssue[]>([]);
   baselines = $state<Partial<Record<string, number>>>({});
   presets = $state<ToneNameState[]>([]);
+  library = $state<LibraryPresetSummary[]>([]);
+  libraryTotal = $state(0);
+  libraryFetched = $state(0);
+  libraryLoading = $state(false);
   devices = $state<DeviceSummary[]>([]);
   errorCode = $state<ApiErrorCode | null>(null);
   errorMessage = $state<string | null>(null);
@@ -171,6 +177,11 @@ export class PanelStore {
         details: this.errorDetails,
       },
     });
+  }
+
+  get errorReason(): string | null {
+    const details = this.errorDetails;
+    return details?.type === "reason" ? details.data.reason : null;
   }
 
   get connected(): boolean {
@@ -425,6 +436,230 @@ export class PanelStore {
       return;
     }
     this.fail(response);
+  }
+
+  async refreshLibrary(): Promise<void> {
+    this.clearError();
+    const response = await this.call(() => daemon.libraryList(0, 200));
+    if (!response) {
+      return;
+    }
+    if (response.type === "library_list") {
+      this.library = response.data.presets;
+      this.libraryTotal = response.data.total;
+      this.libraryFetched = response.data.presets.length;
+      return;
+    }
+    this.fail(response);
+  }
+
+  async loadMoreLibrary(): Promise<void> {
+    if (this.libraryLoading || this.libraryFetched >= this.libraryTotal) {
+      return;
+    }
+    this.clearError();
+    this.libraryLoading = true;
+    const response = await this.call(() =>
+      daemon.libraryList(this.libraryFetched, 200),
+    );
+    this.libraryLoading = false;
+    if (!response) {
+      return;
+    }
+    if (response.type !== "library_list") {
+      this.fail(response);
+      return;
+    }
+    if (response.data.presets.length === 0) {
+      this.libraryTotal = this.libraryFetched;
+      return;
+    }
+    const known = new Set(this.library.map((preset) => preset.id));
+    this.library = [
+      ...this.library,
+      ...response.data.presets.filter((preset) => !known.has(preset.id)),
+    ];
+    // A repeated id means the record moved between offset pages; the skipped
+    // record is only recoverable by refreshing the first page. The offset still
+    // advances by the page length, not by the number of new records.
+    this.libraryFetched += response.data.presets.length;
+    this.libraryTotal = response.data.total;
+  }
+
+  async pullPreset(bank: number, preset: number): Promise<boolean> {
+    this.clearError();
+    this.busy = true;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() => daemon.presetPull(bank, preset));
+    } finally {
+      this.busy = false;
+    }
+    if (!response) {
+      return false;
+    }
+    if (response.type !== "preset_pull") {
+      this.fail(response);
+      // The guitar may have switched even when the library insert failed.
+      await Promise.all([
+        this.refreshState(),
+        this.refreshTone(),
+        this.refreshPresets(),
+      ]);
+      return false;
+    }
+    this.baselines = {};
+    this.lastPresetKey = null;
+    await Promise.all([
+      this.refreshLibrary(),
+      this.refreshState(),
+      this.refreshTone(),
+      this.refreshPresets(),
+    ]);
+    return true;
+  }
+
+  async pushPreset(id: string, bank: number, preset: number): Promise<boolean> {
+    this.clearError();
+    this.busy = true;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() =>
+        daemon.presetPush(id, bank, preset, true),
+      );
+    } finally {
+      this.busy = false;
+    }
+    if (!response) {
+      return false;
+    }
+    if (response.type !== "preset_push") {
+      this.fail(response);
+      // A failed push may still have written some blocks or the tone.
+      await Promise.all([
+        this.refreshState(),
+        this.refreshTone(),
+        this.refreshPresets(),
+      ]);
+      return false;
+    }
+    this.baselines = {};
+    this.lastPresetKey = null;
+    await Promise.all([
+      this.refreshLibrary(),
+      this.refreshState(),
+      this.refreshTone(),
+      this.refreshPresets(),
+    ]);
+    return true;
+  }
+
+  async renameLibraryPreset(id: string, name: string): Promise<boolean> {
+    this.clearError();
+    this.busy = true;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() => daemon.libraryRename(id, name));
+    } finally {
+      this.busy = false;
+    }
+    if (!response) {
+      return false;
+    }
+    if (response.type !== "library_rename") {
+      this.fail(response);
+      return false;
+    }
+    const renamed = response.data.preset;
+    this.library = this.library.map((preset) =>
+      preset.id === renamed.id ? renamed : preset,
+    );
+    return true;
+  }
+
+  async copyLibraryPreset(id: string): Promise<boolean> {
+    this.clearError();
+    this.busy = true;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() => daemon.libraryCopy(id));
+    } finally {
+      this.busy = false;
+    }
+    if (!response) {
+      return false;
+    }
+    if (response.type !== "library_copy") {
+      this.fail(response);
+      return false;
+    }
+    await this.refreshLibrary();
+    return true;
+  }
+
+  async deleteLibraryPreset(id: string): Promise<boolean> {
+    this.clearError();
+    this.busy = true;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() => daemon.libraryDelete(id, true));
+    } finally {
+      this.busy = false;
+    }
+    if (!response) {
+      return false;
+    }
+    if (response.type !== "ok") {
+      this.fail(response);
+      return false;
+    }
+    await this.refreshLibrary();
+    return true;
+  }
+
+  async importLibrary(path: string): Promise<LibraryImportResult | null> {
+    this.clearError();
+    this.busy = true;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() => daemon.libraryImport(path));
+    } finally {
+      this.busy = false;
+    }
+    if (!response) {
+      return null;
+    }
+    if (response.type !== "library_import") {
+      this.fail(response);
+      return null;
+    }
+    await this.refreshLibrary();
+    return response.data.result;
+  }
+
+  async exportLibrary(
+    path: string,
+    ids: string[] | null,
+    overwrite: boolean,
+  ): Promise<number | null> {
+    this.clearError();
+    this.busy = true;
+    let response: ApiResponse | null = null;
+    try {
+      response = await this.call(() =>
+        daemon.libraryExport(path, ids, overwrite),
+      );
+    } finally {
+      this.busy = false;
+    }
+    if (!response) {
+      return null;
+    }
+    if (response.type !== "library_export") {
+      this.fail(response);
+      return null;
+    }
+    return response.data.exported;
   }
 
   async scan(): Promise<void> {

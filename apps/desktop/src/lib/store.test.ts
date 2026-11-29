@@ -18,6 +18,16 @@ vi.mock("./daemon", () => ({
   capabilities: vi.fn(),
   daemonStatus: vi.fn(),
   disconnect: vi.fn(),
+  presets: vi.fn(),
+  libraryList: vi.fn(),
+  libraryGet: vi.fn(),
+  libraryRename: vi.fn(),
+  libraryCopy: vi.fn(),
+  libraryDelete: vi.fn(),
+  libraryImport: vi.fn(),
+  libraryExport: vi.fn(),
+  presetPull: vi.fn(),
+  presetPush: vi.fn(),
 }));
 
 const writeOk = {
@@ -959,5 +969,191 @@ describe("panel store status polling", () => {
     store.stopStatusPolling();
     await vi.advanceTimersByTimeAsync(30000);
     expect(daemon.daemonStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
+function librarySummary(id: string, name = "Solo") {
+  return {
+    id,
+    name,
+    source: null,
+    captured_at: null,
+    updated_at: "2026-11-29T12:00:00Z",
+  };
+}
+
+function libraryList(presets: unknown[], total: number) {
+  return { type: "library_list", data: { presets, total } } as never;
+}
+
+describe("panel store library", () => {
+  it("loads the first page and the total", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryList).mockResolvedValue(
+      libraryList([librarySummary("a"), librarySummary("b")], 2),
+    );
+    await store.refreshLibrary();
+    expect(store.library.map((preset) => preset.id)).toEqual(["a", "b"]);
+    expect(store.libraryTotal).toBe(2);
+    expect(daemon.libraryList).toHaveBeenCalledWith(0, 200);
+  });
+
+  it("loads more with the fetched offset and deduplicates by id", async () => {
+    const store = new PanelStore();
+    store.library = [librarySummary("a"), librarySummary("b")] as never;
+    store.libraryTotal = 4;
+    store.libraryFetched = 2;
+    vi.mocked(daemon.libraryList).mockResolvedValue(
+      libraryList([librarySummary("b"), librarySummary("c")], 4),
+    );
+    await store.loadMoreLibrary();
+    expect(store.library.map((preset) => preset.id)).toEqual(["a", "b", "c"]);
+    expect(store.libraryTotal).toBe(4);
+    expect(daemon.libraryList).toHaveBeenCalledWith(2, 200);
+  });
+
+  it("does not load more when the total is reached", async () => {
+    const store = new PanelStore();
+    store.library = [librarySummary("a")] as never;
+    store.libraryTotal = 1;
+    store.libraryFetched = 1;
+    await store.loadMoreLibrary();
+    expect(daemon.libraryList).not.toHaveBeenCalled();
+  });
+
+  it("works without a guitar", async () => {
+    const store = new PanelStore();
+    store.connection = "offline";
+    vi.mocked(daemon.libraryList).mockResolvedValue(libraryList([], 0));
+    await store.refreshLibrary();
+    expect(daemon.libraryList).toHaveBeenCalled();
+  });
+
+  it("pulls a slot and refreshes the library and the guitar", async () => {
+    const store = new PanelStore();
+    const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
+    const presets = vi.spyOn(store, "refreshPresets").mockResolvedValue(undefined);
+    const library = vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
+    vi.mocked(daemon.presetPull).mockResolvedValue({
+      type: "preset_pull",
+      data: { preset: { id: "a", name: "Solo" } },
+    } as never);
+    expect(await store.pullPreset(1, 0)).toBe(true);
+    expect(daemon.presetPull).toHaveBeenCalledWith(1, 0);
+    expect(state).toHaveBeenCalled();
+    expect(presets).toHaveBeenCalled();
+    expect(library).toHaveBeenCalled();
+  });
+
+  it("pushes a preset and refreshes the library and the guitar", async () => {
+    const store = new PanelStore();
+    const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
+    const presets = vi.spyOn(store, "refreshPresets").mockResolvedValue(undefined);
+    const library = vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
+    vi.mocked(daemon.presetPush).mockResolvedValue({
+      type: "preset_push",
+      data: { result: { bank: 1, preset: 2, name: "Solo", tone: {} } },
+    } as never);
+    expect(await store.pushPreset("a", 1, 2)).toBe(true);
+    expect(daemon.presetPush).toHaveBeenCalledWith("a", 1, 2, true);
+    expect(state).toHaveBeenCalled();
+    expect(presets).toHaveBeenCalled();
+    expect(library).toHaveBeenCalled();
+  });
+
+  it("holds busy until the push returns", async () => {
+    const store = new PanelStore();
+    let release!: (value: unknown) => void;
+    vi.mocked(daemon.presetPush).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }) as never,
+    );
+    const push = store.pushPreset("a", 1, 2);
+    expect(store.busy).toBe(true);
+    release({
+      type: "preset_push",
+      data: { result: { bank: 1, preset: 2, name: "Solo", tone: {} } },
+    });
+    await push;
+    expect(store.busy).toBe(false);
+  });
+
+  it("keeps the failed push block in the error text", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.presetPush).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "comp", reason: "mismatch" },
+        },
+      },
+    } as never);
+    expect(await store.pushPreset("a", 1, 2)).toBe(false);
+    expect(store.errorText).toContain("Compressor");
+    expect(store.errorText).toContain("partially updated");
+  });
+
+  it("updates one entry after a rename", async () => {
+    const store = new PanelStore();
+    store.library = [librarySummary("a"), librarySummary("b")] as never;
+    vi.mocked(daemon.libraryRename).mockResolvedValue({
+      type: "library_rename",
+      data: { preset: librarySummary("a", "Lead") },
+    } as never);
+    expect(await store.renameLibraryPreset("a", "Lead")).toBe(true);
+    expect(store.library.map((preset) => preset.name)).toEqual(["Lead", "Solo"]);
+  });
+
+  it("refreshes the list after copy, delete and import", async () => {
+    const store = new PanelStore();
+    const refresh = vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
+    vi.mocked(daemon.libraryCopy).mockResolvedValue({
+      type: "library_copy",
+      data: { preset: librarySummary("a-copy") },
+    } as never);
+    vi.mocked(daemon.libraryDelete).mockResolvedValue({ type: "ok" } as never);
+    vi.mocked(daemon.libraryImport).mockResolvedValue({
+      type: "library_import",
+      data: { result: { imported: 1, renamed: 0 } },
+    } as never);
+
+    expect(await store.copyLibraryPreset("a")).toBe(true);
+    expect(await store.deleteLibraryPreset("a")).toBe(true);
+    expect(await store.importLibrary("/tmp/in.json")).toEqual({
+      imported: 1,
+      renamed: 0,
+    });
+    expect(refresh).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns the exported count", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryExport).mockResolvedValue({
+      type: "library_export",
+      data: { exported: 3 },
+    } as never);
+    expect(await store.exportLibrary("/tmp/out.json", ["a"], true)).toBe(3);
+    expect(daemon.libraryExport).toHaveBeenCalledWith("/tmp/out.json", ["a"], true);
+  });
+
+  it("keeps the reason of a library error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "library",
+        message: "too much data",
+        details: {
+          type: "reason",
+          data: { reason: "library.too_large" },
+        },
+      },
+    } as never);
+    await store.refreshLibrary();
+    expect(store.errorReason).toBe("library.too_large");
   });
 });

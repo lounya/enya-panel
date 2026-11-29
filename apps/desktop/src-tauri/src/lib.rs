@@ -5,7 +5,10 @@ use enya_client::{
 use enya_core::CapabilityId;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::State;
+
+const PRESET_TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub struct DaemonClient {
     socket: PathBuf,
@@ -45,6 +48,18 @@ impl DaemonClient {
         self.connection()
             .await?
             .call(request)
+            .await
+            .map_err(to_api_error)
+    }
+
+    pub async fn call_with_timeout(
+        &self,
+        request: ApiRequest,
+        timeout: Duration,
+    ) -> Result<ApiResponse, ApiError> {
+        let client = self.connection().await?;
+        client
+            .call_with_timeout(request, timeout)
             .await
             .map_err(to_api_error)
     }
@@ -225,8 +240,117 @@ async fn preset_rename(
     .await
 }
 
+#[tauri::command]
+async fn library_list(
+    state: State<'_, AppState>,
+    offset: u32,
+    limit: u32,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call(ApiRequest::LibraryList { offset, limit })
+        .await
+}
+
+#[tauri::command]
+async fn library_get(state: State<'_, AppState>, id: String) -> Result<ApiResponse, ApiError> {
+    state.daemon.call(ApiRequest::LibraryGet { id }).await
+}
+
+#[tauri::command]
+async fn library_rename(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call(ApiRequest::LibraryRename { id, name })
+        .await
+}
+
+#[tauri::command]
+async fn library_copy(state: State<'_, AppState>, id: String) -> Result<ApiResponse, ApiError> {
+    state.daemon.call(ApiRequest::LibraryCopy { id }).await
+}
+
+#[tauri::command]
+async fn library_delete(
+    state: State<'_, AppState>,
+    id: String,
+    allow_destructive: bool,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call(ApiRequest::LibraryDelete {
+            id,
+            allow_destructive,
+        })
+        .await
+}
+
+#[tauri::command]
+async fn library_import(state: State<'_, AppState>, path: String) -> Result<ApiResponse, ApiError> {
+    state.daemon.call(ApiRequest::LibraryImport { path }).await
+}
+
+#[tauri::command]
+async fn library_export(
+    state: State<'_, AppState>,
+    path: String,
+    ids: Option<Vec<String>>,
+    overwrite: bool,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call(ApiRequest::LibraryExport {
+            path,
+            ids,
+            overwrite,
+        })
+        .await
+}
+
+#[tauri::command]
+async fn preset_pull(
+    state: State<'_, AppState>,
+    bank: u8,
+    preset: u8,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call_with_timeout(
+            ApiRequest::PresetPull { bank, preset },
+            PRESET_TRANSFER_TIMEOUT,
+        )
+        .await
+}
+
+#[tauri::command]
+async fn preset_push(
+    state: State<'_, AppState>,
+    id: String,
+    bank: u8,
+    preset: u8,
+    allow_destructive: bool,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call_with_timeout(
+            ApiRequest::PresetPush {
+                id,
+                bank,
+                preset,
+                allow_destructive,
+            },
+            PRESET_TRANSFER_TIMEOUT,
+        )
+        .await
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             daemon_status,
@@ -243,6 +367,15 @@ pub fn run() {
             set_capability,
             preset_select,
             preset_rename,
+            library_list,
+            library_get,
+            library_rename,
+            library_copy,
+            library_delete,
+            library_import,
+            library_export,
+            preset_pull,
+            preset_push,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run the Enya panel");
@@ -548,6 +681,60 @@ mod tests {
 
         state_call.await.unwrap().unwrap();
         server.await.unwrap();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[tokio::test]
+    async fn daemon_client_keeps_a_structured_api_error() {
+        let socket = test_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            while let Ok(ClientMessage::Request {
+                request_id,
+                request,
+            }) = read_message(&mut stream).await
+            {
+                let response = match request {
+                    ApiRequest::Hello { .. } => ApiResponse::Hello {
+                        version: API_VERSION,
+                        daemon_version: "test".into(),
+                    },
+                    ApiRequest::LibraryGet { .. } => ApiResponse::Error {
+                        code: ApiErrorCode::Library,
+                        message: "preset not found".into(),
+                        details: Some(ApiErrorDetails::Reason {
+                            reason: "library.not_found".into(),
+                        }),
+                    },
+                    _ => ApiResponse::Ok,
+                };
+                let message = ServerMessage::Response {
+                    request_id,
+                    response,
+                };
+                write_message(&mut stream, &message).await.unwrap();
+            }
+        });
+
+        let state = AppState {
+            daemon: DaemonClient::new(socket.clone()),
+        };
+        let error = state
+            .daemon
+            .call(ApiRequest::LibraryGet {
+                id: "missing".into(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ApiErrorCode::Library);
+        assert!(matches!(
+            error.details,
+            Some(ApiErrorDetails::Reason { reason }) if reason == "library.not_found"
+        ));
+
+        drop(state);
+        server.abort();
         let _ = std::fs::remove_file(&socket);
     }
 }

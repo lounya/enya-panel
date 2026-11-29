@@ -73,3 +73,56 @@ export function presetRename(
     allowDestructive,
   });
 }
+
+export function libraryList(offset: number, limit: number): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_list", { offset, limit });
+}
+
+export function libraryGet(id: string): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_get", { id });
+}
+
+export function libraryRename(id: string, name: string): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_rename", { id, name });
+}
+
+export function libraryCopy(id: string): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_copy", { id });
+}
+
+export function libraryDelete(
+  id: string,
+  allowDestructive: boolean,
+): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_delete", { id, allowDestructive });
+}
+
+export function libraryImport(path: string): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_import", { path });
+}
+
+export function libraryExport(
+  path: string,
+  ids: string[] | null,
+  overwrite: boolean,
+): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_export", { path, ids, overwrite });
+}
+
+export function presetPull(bank: number, preset: number): Promise<ApiResponse> {
+  return invoke<ApiResponse>("preset_pull", { bank, preset });
+}
+
+export function presetPush(
+  id: string,
+  bank: number,
+  preset: number,
+  allowDestructive: boolean,
+): Promise<ApiResponse> {
+  return invoke<ApiResponse>("preset_push", {
+    id,
+    bank,
+    preset,
+    allowDestructive,
+  });
+}
