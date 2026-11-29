@@ -3485,11 +3485,12 @@ fn selector_matches(selector: &DeviceSelector, session: &DeviceSession) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use enya_ble_api::chunk::ChunkError;
     use enya_client::ApiErrorCode;
     use enya_core::{CapabilityKind, MixerChannels, SoundConsoleState};
     use enya_mock::CannedTransport;
     use enya_protocol::command_map::{SwitchPolicy, ToneMode};
-    use enya_protocol::frame::Frame;
+    use enya_protocol::frame::{EncodeError, Frame};
     use enya_protocol::plan::ResponseMatcher;
     use std::sync::Arc;
 
@@ -3660,6 +3661,8 @@ mod tests {
             LinkError::ResponseTimeout,
             LinkError::Transport(BleError::Transport("x".into())),
             LinkError::Transport(BleError::DeviceNotFound(DeviceId("x".into()))),
+            LinkError::Encode(EncodeError::TooLarge(1)),
+            LinkError::Chunk(ChunkError::ZeroChunkSize),
             LinkError::Shutdown,
         ] {
             assert!(
@@ -3719,7 +3722,13 @@ mod tests {
             }],
             allow_destructive: false,
         };
-        let error = Service::execute_write(&executor, &plan).await.unwrap_err();
+        let started = Instant::now();
+        let result = Service::execute_write(&executor, &plan).await;
+        assert!(
+            started.elapsed() < BUSY_RETRY_DELAY,
+            "a fresh-state plan slept through a Busy retry"
+        );
+        let error = result.unwrap_err();
         assert!(matches!(
             error,
             ServiceError::Plan(PlanError::Link(LinkError::Busy))
