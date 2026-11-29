@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatBpm, parseBpm } from "./bpm";
 import * as daemon from "./daemon";
 import { labelFor } from "./i18n";
@@ -41,6 +41,14 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function connectedStatus() {
+  return { type: "status", data: { pid: 1, connected: true, device: null } } as never;
+}
+
+function offlineStatus() {
+  return { type: "status", data: { pid: 1, connected: false, device: null } } as never;
 }
 
 beforeEach(() => {
@@ -721,5 +729,77 @@ describe("panel store errors", () => {
     expect(store.errorMessage).toBeNull();
     expect(store.errorDetails).toBeNull();
     expect(store.errorText).toBeNull();
+  });
+});
+
+describe("panel store status polling", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("does not refresh state on every connected tick", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.daemonStatus).mockResolvedValue(connectedStatus());
+    store.startStatusPolling();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(daemon.state).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(daemon.state).toHaveBeenCalledTimes(1);
+  });
+
+  it("startStatusPolling is idempotent", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.daemonStatus).mockResolvedValue(offlineStatus());
+    store.startStatusPolling();
+    store.startStatusPolling();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(daemon.daemonStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop_during_an_in_flight_poll_does_not_reschedule", async () => {
+    const store = new PanelStore();
+    const pending = deferred<never>();
+    vi.mocked(daemon.daemonStatus).mockReturnValue(pending.promise);
+    store.startStatusPolling();
+    await vi.advanceTimersByTimeAsync(3000);
+    store.stopStatusPolling();
+    pending.resolve(offlineStatus() as never);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(daemon.daemonStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("backs off to ten seconds after an error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.daemonStatus).mockRejectedValue(new Error("down"));
+    store.startStatusPolling();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(daemon.daemonStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(daemon.daemonStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(daemon.daemonStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("status_error_resets_the_session", async () => {
+    const store = new PanelStore();
+    store.state = { mixer: { switch: 1 } } as never;
+    vi.mocked(daemon.daemonStatus).mockRejectedValue(new Error("down"));
+    await store.refreshStatus();
+    expect(store.connection).toBe("offline");
+    expect(store.state).toBeNull();
+  });
+
+  it("stops scheduling after stopStatusPolling", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.daemonStatus).mockResolvedValue(offlineStatus());
+    store.startStatusPolling();
+    await vi.advanceTimersByTimeAsync(3000);
+    store.stopStatusPolling();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(daemon.daemonStatus).toHaveBeenCalledTimes(1);
   });
 });

@@ -93,6 +93,8 @@ export class PanelStore {
 
   private lastPresetKey: string | null = null;
   private refreshingCount = $state(0);
+  private polling = false;
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   get error(): string | null {
     return this.errorMessage;
@@ -154,17 +156,56 @@ export class PanelStore {
     this.errorDetails = null;
   }
 
+  startStatusPolling(): void {
+    if (this.polling) {
+      return;
+    }
+    this.polling = true;
+    this.schedulePoll(3000);
+  }
+
+  stopStatusPolling(): void {
+    this.polling = false;
+    this.clearPollTimer();
+  }
+
+  private schedulePoll(delay: number): void {
+    this.pollTimer = setTimeout(() => {
+      void this.pollOnce();
+    }, delay);
+  }
+
+  private clearPollTimer(): void {
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  private async pollOnce(): Promise<void> {
+    this.clearPollTimer();
+    await this.refreshStatus();
+    if (!this.polling) {
+      return;
+    }
+    this.schedulePoll(this.connection === "offline" ? 10000 : 3000);
+  }
+
   async refreshStatus(): Promise<void> {
+    const wasConnected = this.connected;
     const response = await this.call(() => daemon.daemonStatus());
     if (!response) {
       this.connection = "offline";
+      this.resetSession();
       return;
     }
     if (response.type === "status") {
       this.connection = response.data.connected ? "connected" : "online";
       this.device = response.data.device;
       if (response.data.connected) {
-        await Promise.all([this.refreshCapabilities(), this.refreshState()]);
+        if (!wasConnected) {
+          await Promise.all([this.refreshCapabilities(), this.refreshState()]);
+        }
       } else {
         this.resetSession();
       }
@@ -172,6 +213,7 @@ export class PanelStore {
     }
     if (response.type === "error") {
       this.connection = "offline";
+      this.resetSession();
     }
     this.fail(response);
   }

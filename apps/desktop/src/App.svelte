@@ -32,11 +32,20 @@
   });
 
   onMount(() => {
+    let active = true;
     void store.refreshStatus().then(() => {
+      if (!active) {
+        return;
+      }
       if (store.connected) {
         screen = "device";
       }
+      store.startStatusPolling();
     });
+    return () => {
+      active = false;
+      store.stopStatusPolling();
+    };
   });
 
   function batteryLabel(): string {
