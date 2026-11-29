@@ -11,15 +11,17 @@
 
 ## Reads
 
-30 iterations per command, after one warm-up call.
+30 measured calls per command. Before the loop, one `enya get <path> >/dev/null`
+call per command was made as a warm-up; its timing was not recorded. Percentiles
+are nearest-rank.
 
 | Command | N | min ms | p50 ms | p95 ms | max ms |
 |---|---:|---:|---:|---:|---:|
 | `enya get settings.global` | 30 | 86 | 132 | 134 | 135 |
 | `enya get mixer.console` | 30 | 88 | 89 | 134 | 136 |
 
-The values are bimodal around 88 ms and 134 ms. The gap is CLI process and daemon
-scheduling, not a change in the BLE exchange.
+The values are bimodal around 88 ms and 134 ms. The gap is consistent with CLI
+process and daemon scheduling; it was not isolated further.
 
 ## Write cycle
 
@@ -40,10 +42,13 @@ No write error occurred, so no restore path was needed.
 The executor timeout is 15 s. 10% is 1500 ms. The observed p95 for both reads is
 134 ms, well below 10%, so no timeout or transport change is indicated.
 
+The write timeout is 5 s. 10% is 500 ms. The write max is 365 ms (7.3%), also
+below 10%, so the write path does not need a timeout change either.
+
 ## Notes
 
-- The write commands are slower than reads because they include the pre-read, the
-  write and the read-back inside one CLI invocation.
+- The write commands are slower than reads because they include a conditional
+  pre-read, the write and two read-backs inside one CLI invocation.
 - The guitar reported battery 1 for the whole run. The user explicitly approved
   proceeding below the plan's >= 3 precondition. The run completed without a power
   loss; a power loss during the write could have left the master at 10.
