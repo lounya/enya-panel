@@ -10,8 +10,8 @@ use enya_ble_api::{
 use enya_client::{
     ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CloneEqSnapshot, DeviceInfo,
     DeviceSelector, DeviceSummary, LibraryImportResult, LibraryPreset, LibraryPresetSummary,
-    LibrarySource, StateIssue, StateIssueReason, StateSnapshot, ToneScreenSnapshot, ToneSnapshot,
-    ToolsSnapshot,
+    LibrarySource, PresetPushResult, StateIssue, StateIssueReason, StateSnapshot,
+    ToneScreenSnapshot, ToneSnapshot, ToolsSnapshot,
 };
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, Command, CommandId,
@@ -1243,6 +1243,18 @@ impl Service {
     ) -> Result<ToneNameState, ServiceError> {
         validate_preset_index(bank, preset)?;
         let mut slot = self.session.lock().await;
+        self.preset_rename_locked(&mut slot, bank, preset, name, allow_destructive)
+            .await
+    }
+
+    async fn preset_rename_locked(
+        &self,
+        slot: &mut SessionSlot,
+        bank: u8,
+        preset: u8,
+        name: &str,
+        allow_destructive: bool,
+    ) -> Result<ToneNameState, ServiceError> {
         let result: Result<ToneNameState, ServiceError> = async {
             let SessionSlot {
                 session,
@@ -1306,8 +1318,166 @@ impl Service {
         .await;
         match result {
             Ok(actual) => Ok(actual),
+            Err(error) => Err(self.normalize_session_error(slot, error).await),
+        }
+    }
+
+    pub async fn preset_push(
+        &self,
+        id: &str,
+        bank: u8,
+        preset: u8,
+        allow_destructive: bool,
+    ) -> Result<PresetPushResult, ServiceError> {
+        if !allow_destructive {
+            return Err(ServiceError::ConfirmationRequired);
+        }
+        validate_preset_index(bank, preset)?;
+        self.library()?;
+        let _transfer = self.begin_transfer()?;
+        let mut slot = self.session.lock().await;
+        let outcome: Result<PresetPushResult, ServiceError> = async {
+            let (executor, profile) = {
+                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                if !session.profile.hardware_verified {
+                    return Err(ServiceError::Unavailable("hardware_verified".into()));
+                }
+                (session.executor.clone(), session.profile.clone())
+            };
+            let record = self.library_get(id).await?;
+            validate_preset_name(&record.name).map_err(|error| ServiceError::Library {
+                reason: "library.invalid_name".into(),
+                message: error.to_string(),
+            })?;
+            ensure_complete_tone(&record.tone)?;
+            validate_snapshot_against_profile(&record.tone, &profile)?;
+            for block in ToneBlock::ALL {
+                let spec = self
+                    .command_map
+                    .spec(block.write_command())
+                    .ok_or_else(|| {
+                        ServiceError::Unavailable(format!("{}.command_missing", block.name()))
+                    })?;
+                if !spec.effect_verified {
+                    return Err(ServiceError::Unavailable("effect_verified".into()));
+                }
+            }
+            let expected_set = self.preset_select_once(&mut slot, bank, preset).await?;
+            let actual_set = Self::read_tone_set(&executor).await?;
+            if actual_set != expected_set {
+                return Err(preset_changed());
+            }
+            let record_name = record.name.clone();
+            let mut final_tone = record.tone;
+            for block in ToneBlock::ALL {
+                let current = Self::read_tone_set(&executor).await?;
+                if current != expected_set {
+                    return Err(preset_changed());
+                }
+                let actual = self
+                    .commit_full_tone_block(&mut slot, block, &final_tone)
+                    .await?;
+                merge_tone(&mut final_tone, &actual);
+            }
+            let current = Self::read_tone_set(&executor).await?;
+            if current != expected_set {
+                return Err(preset_changed());
+            }
+            let name = self
+                .preset_rename_locked(&mut slot, bank, preset, &record_name, true)
+                .await?;
+            Ok(PresetPushResult {
+                bank,
+                preset,
+                name: name.name,
+                tone: final_tone,
+            })
+        }
+        .await;
+        match outcome {
+            Ok(result) => Ok(result),
             Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
         }
+    }
+
+    async fn write_full_tone_block(
+        &self,
+        slot: &mut SessionSlot,
+        block: ToneBlock,
+        tone: &ToneState,
+    ) -> Result<(), ServiceError> {
+        let (executor, hardware_verified) = {
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+            (session.executor.clone(), session.profile.hardware_verified)
+        };
+        if !hardware_verified {
+            return Err(ServiceError::Unavailable("hardware_verified".into()));
+        }
+        let spec = self
+            .command_map
+            .spec(block.write_command())
+            .ok_or_else(|| {
+                ServiceError::Unavailable(format!("{}.command_missing", block.name()))
+            })?;
+        if !spec.effect_verified {
+            return Err(ServiceError::Unavailable("effect_verified".into()));
+        }
+        let params = tone_block_payload(block, tone)?;
+        let plan = CommandPlan {
+            steps: vec![PlanStep {
+                command: Command {
+                    id: block.write_command(),
+                    params,
+                },
+                timeout: None,
+                requires_fresh_state: true,
+            }],
+            allow_destructive: true,
+        };
+        Self::execute_write(&executor, &plan).await.map(|_| ())
+    }
+
+    async fn commit_full_tone_block(
+        &self,
+        slot: &mut SessionSlot,
+        block: ToneBlock,
+        snapshot: &ToneState,
+    ) -> Result<ToneState, ServiceError> {
+        let executor = {
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+            session.executor.clone()
+        };
+        let target_kind = if block.is_read_only_kind() {
+            let target = Self::read_tone_block(&executor, block).await?;
+            Some(
+                tone_block_kind(&target, block)
+                    .ok_or_else(|| ServiceError::Unavailable("state_missing".into()))?,
+            )
+        } else {
+            None
+        };
+        let expected = expected_block(block, snapshot, target_kind)?;
+        if block == ToneBlock::Fx {
+            // The four FX value slots change meaning with the type.
+            let mut type_only = expected;
+            zero_fx_fields(&mut type_only);
+            self.write_full_tone_block(slot, block, &type_only).await?;
+        }
+        self.write_full_tone_block(slot, block, &expected).await?;
+        let first = Self::read_tone_block(&executor, block)
+            .await
+            .map_err(|error| read_back_failed(block, read_back_error(error)))?;
+        let second = Self::read_tone_block(&executor, block)
+            .await
+            .map_err(|error| read_back_failed(block, read_back_error(error)))?;
+        if first != second {
+            return Err(read_back_failed(
+                block,
+                ServiceError::Unavailable("ambiguous_read_back".into()),
+            ));
+        }
+        block_matches(block, &expected, &first)?;
+        Ok(first)
     }
 
     pub async fn wireless_pair(
@@ -3063,7 +3233,6 @@ enum ToneBlock {
     Reverb,
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 impl ToneBlock {
     const ALL: [ToneBlock; 11] = [
         Self::GuitarEq,
@@ -3212,6 +3381,42 @@ fn merge_tone(target: &mut ToneState, source: &ToneState) {
     target.reverb = source.reverb.or(target.reverb);
 }
 
+fn read_back_failed(block: ToneBlock, error: ServiceError) -> ServiceError {
+    match error {
+        ServiceError::Unavailable(reason)
+            if reason == "state_missing" || reason == "ambiguous_read_back" =>
+        {
+            ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneBlock {
+                    block: block.name().into(),
+                    reason: "read_back_failed".into(),
+                },
+            }
+        }
+        error => error,
+    }
+}
+
+fn ensure_complete_tone(tone: &ToneState) -> Result<(), ServiceError> {
+    for block in ToneBlock::ALL {
+        if tone_block_switch(tone, block).is_none() {
+            return Err(incomplete_tone());
+        }
+    }
+    Ok(())
+}
+
+fn zero_fx_fields(tone: &mut ToneState) {
+    if let Some(fx) = tone.fx.as_mut() {
+        fx.pre_delay = 0;
+        fx.level = 0;
+        fx.depth = 0;
+        fx.rate = 0;
+        fx.range = 0;
+        fx.mix = 0;
+    }
+}
+
 fn invalidate_tone_block(state: &mut DeviceState, block: ToneBlock) {
     let Some(tone) = state.tone.as_mut() else {
         return;
@@ -3234,7 +3439,6 @@ fn invalidate_tone_block(state: &mut DeviceState, block: ToneBlock) {
     }
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn tone_block_switch(tone: &ToneState, block: ToneBlock) -> Option<u8> {
     match block {
         ToneBlock::GuitarEq => tone.guitar_eq.map(|value| value.switch),
@@ -3251,7 +3455,6 @@ fn tone_block_switch(tone: &ToneState, block: ToneBlock) -> Option<u8> {
     }
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn tone_block_kind(tone: &ToneState, block: ToneBlock) -> Option<u8> {
     match block {
         ToneBlock::GuitarEq => tone.guitar_eq.map(|value| value.kind),
@@ -3265,7 +3468,6 @@ fn tone_block_kind(tone: &ToneState, block: ToneBlock) -> Option<u8> {
     }
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn expected_block(
     block: ToneBlock,
     snapshot: &ToneState,
@@ -3324,7 +3526,6 @@ fn expected_block(
     Ok(tone)
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn tone_block_payload(block: ToneBlock, tone: &ToneState) -> Result<CommandParams, ServiceError> {
     let params = match block {
         ToneBlock::GuitarEq => {
@@ -3428,7 +3629,6 @@ fn tone_block_payload(block: ToneBlock, tone: &ToneState) -> Result<CommandParam
     Ok(params)
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn block_matches(
     block: ToneBlock,
     expected: &ToneState,
@@ -3455,7 +3655,6 @@ fn block_matches(
     Ok(())
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn block_params(block: ToneBlock, kind: Option<u8>) -> &'static [&'static str] {
     match block {
         ToneBlock::GuitarEq | ToneBlock::VoiceEq | ToneBlock::BtEq => &[
@@ -3477,7 +3676,6 @@ fn block_params(block: ToneBlock, kind: Option<u8>) -> &'static [&'static str] {
     }
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn block_mismatch(block: ToneBlock) -> ServiceError {
     ServiceError::EffectNotApplied {
         details: ApiErrorDetails::ToneBlock {
@@ -4180,7 +4378,6 @@ fn validate_value(kind: &CapabilityKind, value: &CapabilityValue) -> Result<(), 
     }
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn validate_snapshot_against_profile(
     tone: &ToneState,
     profile: &DeviceProfile,
@@ -4226,7 +4423,6 @@ fn validate_snapshot_against_profile(
     Ok(())
 }
 
-#[allow(dead_code, reason = "staged for the full-tone push path")]
 fn fx_param_applicable(kind: Option<u8>, param: &str) -> bool {
     match param {
         "pre_delay" | "level" => kind == Some(0),
@@ -5001,5 +5197,15 @@ mod tests {
         tone.fx.as_mut().unwrap().pre_delay = 999;
         tone.fx.as_mut().unwrap().range = 999;
         assert!(validate_snapshot_against_profile(&tone, profile).is_ok());
+    }
+
+    #[test]
+    fn ensure_complete_tone_rejects_a_missing_block() {
+        let mut tone = full_tone();
+        tone.comp = None;
+        assert!(matches!(
+            ensure_complete_tone(&tone),
+            Err(ServiceError::Library { reason, .. }) if reason == "library.incomplete_tone"
+        ));
     }
 }

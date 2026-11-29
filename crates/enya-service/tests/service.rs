@@ -98,10 +98,10 @@ async fn service_with_memory_library() -> (Arc<Service>, Arc<CannedTransport>) {
     let transport = Arc::new(CannedTransport::nexg2());
     let config = ServiceConfig {
         command_map_toml: TEST_COMMANDS,
+        profiles_toml: ServiceConfig::embedded().profiles_toml,
         default_scan_timeout: Duration::from_millis(100),
         db_path: Some(":memory:".into()),
         executor_timeout: Duration::from_millis(100),
-        // mock() carries the verified nexg2 profile the pull/push tests need.
         ..ServiceConfig::mock()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
@@ -4058,4 +4058,561 @@ async fn newer_schema_degrades_only_the_library() {
         error,
         ServiceError::Library { reason, .. } if reason == "library.newer_schema"
     ));
+}
+
+#[tokio::test]
+async fn push_writes_all_blocks_and_renames_the_slot() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let pulled = service.preset_pull(1, 0).await.unwrap();
+    let result = service.preset_push(&pulled.id, 1, 2, true).await.unwrap();
+    assert_eq!(result.bank, 1);
+    assert_eq!(result.preset, 2);
+    assert_eq!(result.name, pulled.name);
+    assert!(result.tone.comp.is_some());
+    for opcode in [
+        0x0011, 0x0012, 0x0013, 0x0014, 0x0015, 0x0016, 0x0017, 0x0018, 0x0025, 0x0026, 0x0027,
+    ] {
+        assert!(
+            transport
+                .writes()
+                .iter()
+                .any(|write| write.bytes.get(4..6) == Some(&[0x00, opcode])),
+            "missing write for {opcode:#06x}"
+        );
+    }
+    assert!(
+        transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x32]))
+    );
+}
+
+#[tokio::test]
+async fn push_reports_a_rename_failure_after_the_tone_is_written() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.ignore_write_once(0x0032);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::ToneName { expected, actual }
+        } if expected.name == "Solo" && actual.name != "Solo"
+    ));
+    assert!(
+        transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x11])),
+        "the tone blocks were written before the rename failed"
+    );
+}
+
+#[tokio::test]
+async fn push_normalizes_a_dead_session_on_the_select_write() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.fail_next_write_with(BleError::DeviceNotFound(DeviceId(NEXG2_DEVICE_ID.into())));
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(error, ServiceError::NotConnected));
+    assert!(!service.status().connected);
+}
+
+#[tokio::test]
+async fn push_requires_confirmation() {
+    let (service, _transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let pulled = service.preset_pull(1, 0).await.unwrap();
+    assert!(matches!(
+        service
+            .preset_push(&pulled.id, 1, 2, false)
+            .await
+            .unwrap_err(),
+        ServiceError::ConfirmationRequired
+    ));
+}
+
+#[tokio::test]
+async fn push_without_a_session_is_not_connected() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.preset_push(&id, 1, 2, true).await.unwrap_err(),
+        ServiceError::NotConnected
+    ));
+}
+
+#[tokio::test]
+async fn push_without_hardware_verification_is_unavailable() {
+    let (service, _transport) = nexg_se_service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.preset_push(&id, 1, 2, true).await.unwrap_err(),
+        ServiceError::Unavailable(reason) if reason == "hardware_verified"
+    ));
+}
+
+#[tokio::test]
+async fn insert_rejects_an_incomplete_record_before_a_push_can_start() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let before = transport.writes().len();
+    let mut tone = complete_tone();
+    tone.comp = None;
+    let error = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.incomplete_tone"
+    ));
+    assert_eq!(transport.writes().len(), before);
+}
+
+#[tokio::test]
+async fn push_rejects_an_invalid_fx_kind_before_writing() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let before = transport.writes().len();
+    let mut tone = complete_tone();
+    tone.fx.as_mut().unwrap().kind = 7;
+    let id = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap();
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.invalid_value"
+    ));
+    assert_eq!(transport.writes().len(), before);
+}
+
+#[tokio::test]
+async fn push_rejects_an_out_of_range_value_before_writing() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let before = transport.writes().len();
+    let mut tone = complete_tone();
+    tone.dist.as_mut().unwrap().gain = 999;
+    let id = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap();
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.invalid_value"
+    ));
+    assert_eq!(transport.writes().len(), before);
+}
+
+#[tokio::test]
+async fn push_rejects_an_unverified_tone_command_before_writing() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let config = ServiceConfig {
+        command_map_toml: include_str!("fixtures/stage3-commands-unverified-comp.toml"),
+        profiles_toml: VERIFIED_PROFILES,
+        db_path: Some(":memory:".into()),
+        ..ServiceConfig::mock()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let before = transport.writes().len();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Unavailable(reason) if reason == "effect_verified"
+    ));
+    assert_eq!(transport.writes().len(), before);
+}
+
+#[tokio::test]
+async fn push_reports_the_block_that_did_not_stick() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let mut tone = complete_tone();
+    tone.comp = Some(enya_core::CompState {
+        switch: 1,
+        attack: 10,
+        release: 20,
+        level: 30,
+        ratio: 5,
+        threshold: 40,
+    });
+    let original = tone;
+    let id = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap();
+    // The ignored write is acknowledged but does not update the stored payload.
+    transport.ignore_write_once(0x0012);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::ToneBlock { block, reason }
+        } if block == "comp" && reason == "mismatch"
+    ));
+    assert_eq!(
+        service.library_get(&id).await.unwrap().tone,
+        original,
+        "a failed push must not change the local record"
+    );
+}
+
+#[tokio::test]
+async fn push_reports_an_ambiguous_read_back_with_the_block() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.queue_tone_payload(0x1012, vec![0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5]);
+    transport.queue_tone_payload(0x1012, vec![0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 6]);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::ToneBlock { block, reason }
+        } if block == "comp" && reason == "read_back_failed"
+    ));
+}
+
+#[tokio::test]
+async fn push_reports_a_read_back_failure_with_the_block() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    let next = transport.response_count(0x1012) + 2;
+    transport.drop_nth_response(0x1012, next);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::ToneBlock { block, reason }
+        } if block == "comp" && reason == "read_back_failed"
+    ));
+}
+
+#[tokio::test]
+async fn push_uses_the_target_type_for_read_only_blocks() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.set_tone_payload(0x1011, eq_payload(1, 3, [9; 10], 60));
+    let mut tone = complete_tone_with_eq_kind(7);
+    tone.guitar_eq.as_mut().unwrap().switch = 1;
+    let id = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap();
+    service.preset_push(&id, 1, 2, true).await.unwrap();
+    let write = transport
+        .writes()
+        .into_iter()
+        .find(|write| write.bytes.get(4..6) == Some(&[0x00, 0x11]))
+        .expect("set_guitar_eq write");
+    assert_eq!(write.bytes[7], 3, "target type");
+}
+
+#[tokio::test]
+async fn push_uses_the_snapshot_kind_for_delay_reverb_and_fx() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let mut tone = complete_tone();
+    tone.fx.as_mut().unwrap().switch = 1;
+    tone.fx.as_mut().unwrap().kind = 3;
+    tone.fx.as_mut().unwrap().rate = 75;
+    tone.fx.as_mut().unwrap().depth = 13;
+    tone.delay.as_mut().unwrap().switch = 1;
+    tone.delay.as_mut().unwrap().kind = 1;
+    tone.reverb.as_mut().unwrap().switch = 1;
+    tone.reverb.as_mut().unwrap().kind = 1;
+    let id = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap();
+    service.preset_push(&id, 1, 2, true).await.unwrap();
+    let fx_writes: Vec<_> = transport
+        .writes()
+        .into_iter()
+        .filter(|write| write.bytes.get(4..6) == Some(&[0x00, 0x15]))
+        .collect();
+    assert_eq!(fx_writes.len(), 2, "type write then payload write");
+    assert_eq!(fx_writes[0].bytes[7], 3, "fx kind");
+    assert_eq!(
+        u16::from_be_bytes([fx_writes[0].bytes[14], fx_writes[0].bytes[15]]),
+        0,
+        "the type write zeroes the value slots"
+    );
+    assert_eq!(
+        u16::from_be_bytes([fx_writes[1].bytes[10], fx_writes[1].bytes[11]]),
+        75,
+        "rate from the snapshot"
+    );
+    assert_eq!(
+        u16::from_be_bytes([fx_writes[1].bytes[12], fx_writes[1].bytes[13]]),
+        13,
+        "depth from the snapshot"
+    );
+    assert_eq!(
+        u16::from_be_bytes([fx_writes[1].bytes[14], fx_writes[1].bytes[15]]),
+        0,
+        "mix from the snapshot"
+    );
+    let delay = transport
+        .writes()
+        .into_iter()
+        .find(|write| write.bytes.get(4..6) == Some(&[0x00, 0x17]))
+        .expect("set_delay write");
+    assert_eq!(delay.bytes[7], 1, "delay kind");
+    let reverb = transport
+        .writes()
+        .into_iter()
+        .find(|write| write.bytes.get(4..6) == Some(&[0x00, 0x18]))
+        .expect("set_reverb write");
+    assert_eq!(reverb.bytes[7], 1, "reverb kind");
+}
+
+#[tokio::test]
+async fn push_writes_only_the_applicable_fx_fields_for_kinds_zero_to_two() {
+    for kind in 0..=2u8 {
+        let (service, transport) = service_with_memory_library().await;
+        service.connect(DeviceSelector::Auto).await.unwrap();
+        let mut tone = complete_tone();
+        {
+            let fx = tone.fx.as_mut().unwrap();
+            fx.switch = 1;
+            fx.kind = kind;
+            fx.pre_delay = 11;
+            fx.level = 12;
+            fx.depth = 14;
+            fx.rate = 13;
+            fx.range = 15;
+            fx.mix = 16;
+        }
+        let id = service
+            .test_insert_library_preset("Solo", tone)
+            .await
+            .unwrap();
+        service.preset_push(&id, 1, 2, true).await.unwrap();
+        let writes: Vec<_> = transport
+            .writes()
+            .into_iter()
+            .filter(|write| write.bytes.get(4..6) == Some(&[0x00, 0x15]))
+            .collect();
+        assert_eq!(
+            writes.len(),
+            2,
+            "kind {kind}: type write then payload write"
+        );
+        let payload = &writes[1].bytes;
+        let word = |offset: usize| u16::from_be_bytes([payload[offset], payload[offset + 1]]);
+        assert_eq!(payload[7], kind, "fx kind");
+        match kind {
+            0 => {
+                assert_eq!(word(8), 11, "pre_delay");
+                assert_eq!(word(10), 12, "level");
+                assert_eq!(word(12), 14, "depth");
+                assert_eq!(word(14), 13, "rate");
+            }
+            1 | 2 => {
+                // Types 1 and 2 take the 8-byte form; the device echoes ten
+                // bytes but the trailing slot is not part of the write.
+                assert_eq!(payload.len(), 15, "8-byte fx payload");
+                assert_eq!(word(8), 14, "depth");
+                assert_eq!(word(10), 13, "rate");
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn push_accepts_a_disabled_block_with_different_values() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let mut tone = complete_tone();
+    tone.comp.as_mut().unwrap().switch = 0;
+    let id = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap();
+    let disabled = vec![0, 0, 0, 99, 0, 99, 0, 99, 0, 99, 0, 99];
+    transport.queue_tone_payload(0x1012, disabled.clone());
+    transport.queue_tone_payload(0x1012, disabled);
+    service.preset_push(&id, 1, 2, true).await.unwrap();
+}
+
+#[tokio::test]
+async fn push_aborts_when_the_preset_changes_before_a_block() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.set_tone_set_payload_after_reads(3, vec![1, 0, 0, 2, 0]);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.preset_changed"
+    ));
+    assert!(
+        !transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x12])),
+        "no comp write after the preset changed"
+    );
+}
+
+#[tokio::test]
+async fn push_aborts_before_rename_when_the_preset_changes() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.set_tone_set_payload_after_reads(14, vec![1, 0, 0, 2, 0]);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.preset_changed"
+    ));
+    assert!(
+        !transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x32])),
+        "no name write after the preset changed"
+    );
+}
+
+#[tokio::test]
+async fn concurrent_rename_and_delete_do_not_corrupt_a_push() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    let other = service
+        .test_insert_library_preset("Other", complete_tone())
+        .await
+        .unwrap();
+    transport.set_response_delay(Duration::from_millis(10));
+    let push = tokio::spawn({
+        let service = service.clone();
+        let id = id.clone();
+        async move { service.preset_push(&id, 1, 2, true).await }
+    });
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    service.library_rename(&id, "Lead").await.unwrap();
+    service.library_delete(&other, true).await.unwrap();
+    push.await.unwrap().unwrap();
+    let loaded = service.library_get(&id).await.unwrap();
+    assert_eq!(loaded.name, "Lead");
+}
+
+#[tokio::test]
+async fn a_second_push_fails_fast_with_transfer_in_progress() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.set_response_delay(Duration::from_millis(50));
+    let first = tokio::spawn({
+        let service = service.clone();
+        let id = id.clone();
+        async move { service.preset_push(&id, 1, 2, true).await }
+    });
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let second = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        second,
+        ServiceError::Library { reason, .. } if reason == "library.transfer_in_progress"
+    ));
+    first.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn pull_during_push_fails_fast_with_transfer_in_progress() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.set_response_delay(Duration::from_millis(50));
+    let first = tokio::spawn({
+        let service = service.clone();
+        let id = id.clone();
+        async move { service.preset_push(&id, 1, 2, true).await }
+    });
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let second = service.preset_pull(1, 0).await.unwrap_err();
+    assert!(matches!(
+        second,
+        ServiceError::Library { reason, .. } if reason == "library.transfer_in_progress"
+    ));
+    first.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn pull_and_push_do_not_deadlock() {
+    let (service, _transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let pulled = tokio::time::timeout(Duration::from_secs(5), async {
+        let pulled = service.preset_pull(1, 0).await.unwrap();
+        service.preset_push(&pulled.id, 1, 2, true).await.unwrap();
+    })
+    .await;
+    assert!(pulled.is_ok());
+}
+
+fn complete_tone_with_eq_kind(kind: u8) -> ToneState {
+    let mut tone = complete_tone();
+    tone.guitar_eq.as_mut().unwrap().kind = kind;
+    tone
+}
+
+fn eq_payload(switch: u8, kind: u8, bands: [u16; 10], level: u16) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(24);
+    payload.push(switch);
+    payload.push(kind);
+    for band in bands {
+        payload.extend_from_slice(&band.to_be_bytes());
+    }
+    payload.extend_from_slice(&level.to_be_bytes());
+    payload
 }
