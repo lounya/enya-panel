@@ -105,3 +105,45 @@ proptest! {
         prop_assert_eq!(&frames[0].payload, &frame.payload);
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn arbitrary_bytes_do_not_panic(bytes in prop::collection::vec(any::<u8>(), 0..1024)) {
+        let mut codec = Nexg2Codec::default();
+        if let Ok(frames) = codec.decode(&bytes) {
+            for frame in frames {
+                prop_assert!(frame.bytes.len() <= 5 + MAX_FRAME_LEN);
+            }
+        }
+    }
+
+    #[test]
+    fn arbitrary_chunking_keeps_one_frame(
+        chunks in prop::collection::vec(1usize..8, 1..64),
+    ) {
+        let bytes = one_frame();
+        let mut codec = Nexg2Codec::default();
+        let mut offset = 0;
+        let mut frames = Vec::new();
+        for size in chunks {
+            if offset >= bytes.len() {
+                break;
+            }
+            let end = (offset + size).min(bytes.len());
+            frames.extend(codec.decode(&bytes[offset..end]).unwrap());
+            offset = end;
+        }
+        frames.extend(codec.decode(&bytes[offset..]).unwrap());
+        prop_assert_eq!(frames.len(), 1);
+        prop_assert_eq!(frames[0].opcode, 0x0001);
+    }
+
+    #[test]
+    fn oversized_payload_is_rejected(payload in prop::collection::vec(any::<u8>(), MAX_FRAME_LEN - 1..MAX_FRAME_LEN + 8)) {
+        let codec = Nexg2Codec::default();
+        let frame = Frame { opcode: 0x0001, payload };
+        prop_assert!(codec.encode(&frame).is_err());
+    }
+}
