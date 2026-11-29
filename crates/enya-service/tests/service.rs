@@ -20,11 +20,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
-const TEST_COMMANDS: &str = include_str!("../src/mock_commands.toml");
+const TEST_COMMANDS: &str = include_str!("../../../docs/protocols/nexg2/commands.toml");
+const TEST_OVERRIDES: &str = include_str!("fixtures/test-overrides.toml");
 const PARTIAL_COMMANDS: &str = include_str!("fixtures/stage2-commands-partial.toml");
 const VERIFIED_PROFILES: &str = include_str!("fixtures/stage2-models-verified.toml");
-const STAGE3_COMMANDS_WITHOUT_DIST: &str =
-    include_str!("fixtures/stage3-commands-without-dist.toml");
 
 async fn test_service(
     devices: Vec<(String, Option<String>)>,
@@ -122,7 +121,10 @@ async fn stage3_service_with_name(device_name: &str) -> (Arc<Service>, Arc<Canne
 }
 
 async fn stage3_service_without_dist() -> (Arc<Service>, Arc<CannedTransport>) {
-    stage3_service_with_map(STAGE3_COMMANDS_WITHOUT_DIST).await
+    let command_map = Nexg2CommandMap::from_toml(TEST_COMMANDS)
+        .unwrap()
+        .without_commands(&[CommandId::GetDist]);
+    stage3_service_with_command_map(command_map, ServiceConfig::embedded().executor_timeout).await
 }
 
 async fn connected_service_with_dist() -> (Arc<Service>, Arc<CannedTransport>) {
@@ -131,16 +133,43 @@ async fn connected_service_with_dist() -> (Arc<Service>, Arc<CannedTransport>) {
     (service, transport)
 }
 
+async fn stage3_service_with_overrides() -> (Arc<Service>, Arc<CannedTransport>) {
+    stage3_service_with_command_map(
+        test_command_map_with_overrides(),
+        ServiceConfig::embedded().executor_timeout,
+    )
+    .await
+}
+
+async fn stage3_service_with_overrides_and_timeout(
+    executor_timeout: Duration,
+) -> (Arc<Service>, Arc<CannedTransport>) {
+    stage3_service_with_command_map(test_command_map_with_overrides(), executor_timeout).await
+}
+
+fn test_command_map_with_overrides() -> Nexg2CommandMap {
+    Nexg2CommandMap::from_toml_with_overrides(TEST_COMMANDS, TEST_OVERRIDES).unwrap()
+}
+
 async fn stage3_service_with_map(
     command_map_toml: &'static str,
 ) -> (Arc<Service>, Arc<CannedTransport>) {
+    let command_map = Nexg2CommandMap::from_toml(command_map_toml).unwrap();
+    stage3_service_with_command_map(command_map, ServiceConfig::embedded().executor_timeout).await
+}
+
+async fn stage3_service_with_command_map(
+    command_map: Nexg2CommandMap,
+    executor_timeout: Duration,
+) -> (Arc<Service>, Arc<CannedTransport>) {
     let transport = Arc::new(CannedTransport::nexg_se_identity());
     let config = ServiceConfig {
-        command_map_toml,
         profiles_toml: ServiceConfig::embedded().profiles_toml,
+        executor_timeout,
         ..ServiceConfig::embedded()
     };
-    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    let service =
+        Arc::new(Service::new_with_command_map(transport.clone(), config, command_map).unwrap());
     service.connect(DeviceSelector::Auto).await.unwrap();
     (service, transport)
 }
@@ -2686,8 +2715,56 @@ async fn lamp_write_ambiguous_read_back_is_rejected() {
 }
 
 #[tokio::test]
-async fn tools_write_preserves_bpm_wire_value() {
+async fn production_manifest_rejects_tools_write() {
     let (service, _transport) = connected_service_with_dist().await;
+    let error = service
+        .set_capability(
+            &cap("tools.loop_volume"),
+            CapabilityValue::Integer(13),
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "effect_verified"));
+}
+
+#[tokio::test]
+async fn override_manifest_allows_tools_write() {
+    let (service, _transport) = stage3_service_with_overrides().await;
+    service
+        .set_capability(
+            &cap("tools.loop_volume"),
+            CapabilityValue::Integer(13),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(service.tools().await.unwrap().tools.loop_volume, 13);
+}
+
+#[test]
+fn overrides_change_only_the_listed_field() {
+    let production = Nexg2CommandMap::from_toml(TEST_COMMANDS).unwrap();
+    let overridden =
+        Nexg2CommandMap::from_toml_with_overrides(TEST_COMMANDS, TEST_OVERRIDES).unwrap();
+    let mut expected = production.spec(CommandId::SetTools).unwrap().clone();
+    assert!(!expected.effect_verified);
+    expected.effect_verified = true;
+    assert_eq!(overridden.spec(CommandId::SetTools), Some(&expected));
+    assert_eq!(
+        overridden.fixture(CommandId::SetTools),
+        production.fixture(CommandId::SetTools)
+    );
+    for (id, spec) in production.iter() {
+        if id != CommandId::SetTools {
+            assert_eq!(overridden.spec(id), Some(spec), "{id:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn tools_write_preserves_bpm_wire_value() {
+    let (service, _transport) = stage3_service_with_overrides().await;
     service
         .set_capability(
             &cap("tools.loop_volume"),
@@ -2704,7 +2781,7 @@ async fn tools_write_preserves_bpm_wire_value() {
 
 #[tokio::test]
 async fn tools_toggle_is_written_as_a_number() {
-    let (service, transport) = connected_service_with_dist().await;
+    let (service, transport) = stage3_service_with_overrides().await;
     let value = service
         .set_capability(
             &cap("tools.drum_follow"),
@@ -2727,7 +2804,8 @@ async fn tools_toggle_is_written_as_a_number() {
 
 #[tokio::test]
 async fn tools_write_timeout_invalidates_the_block() {
-    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    let (service, transport) =
+        stage3_service_with_overrides_and_timeout(Duration::from_millis(50)).await;
     transport.drop_response_once(0x1028);
     let error = service
         .set_capability(
@@ -3118,7 +3196,7 @@ async fn set_guitar_eq_missing_tone_and_shutdown_on_pre_read_cleans_up() {
 
 #[tokio::test]
 async fn set_tools_shutdown_on_pre_read_cleans_up() {
-    let (service, _transport) = stage3_service().await;
+    let (service, _transport) = stage3_service_with_overrides().await;
     service.test_fail_next_link_error(LinkError::Shutdown).await;
     let error = service
         .set_capability(
@@ -3226,7 +3304,8 @@ async fn dropped_response_invalidates_every_write_branch() {
         ),
     ];
     for (id, value, opcode, block) in cases {
-        let (service, transport) = connected_service_with_dist().await;
+        let (service, transport) = stage3_service_with_overrides().await;
+        service.tone().await.unwrap();
         transport.drop_response_once(opcode);
         let _ = service.set_capability(&cap(id), value, false).await;
         let snapshot = service.test_snapshot().await;

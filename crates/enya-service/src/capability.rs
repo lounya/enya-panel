@@ -202,7 +202,9 @@ mod tests {
             safety: SafetyLevel::Safe,
             default: None,
         }];
-        let map = Nexg2CommandMap::from_toml(include_str!("mock_commands.toml")).unwrap();
+        let map =
+            Nexg2CommandMap::from_toml(include_str!("../../../docs/protocols/nexg2/commands.toml"))
+                .unwrap();
         assert!(build_capability_views(&profile, &map).is_empty());
     }
 
@@ -564,7 +566,9 @@ fields = [
         let store =
             ProfileStore::from_toml(include_str!("../../../docs/protocols/models.toml")).unwrap();
         let profile = store.get(&ProfileId("nexg2/0".into())).unwrap();
-        let map = Nexg2CommandMap::from_toml(include_str!("mock_commands.toml")).unwrap();
+        let map =
+            Nexg2CommandMap::from_toml(include_str!("../../../docs/protocols/nexg2/commands.toml"))
+                .unwrap();
         let views = build_capability_views(profile, &map);
         let view = views
             .iter()

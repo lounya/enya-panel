@@ -24,6 +24,22 @@ struct CommandFile {
     commands: Vec<CommandSpec>,
 }
 
+#[derive(Deserialize)]
+struct OverrideFile {
+    commands: Vec<CommandOverride>,
+}
+
+#[derive(Deserialize)]
+struct CommandOverride {
+    id: CommandId,
+    #[serde(default)]
+    verified: Option<bool>,
+    #[serde(default)]
+    effect_verified: Option<bool>,
+    #[serde(default)]
+    response_opcode: Option<u16>,
+}
+
 impl Nexg2CommandMap {
     pub fn from_toml(input: &str) -> Result<Self, CommandMapError> {
         let file: CommandFile = toml::from_str(input)?;
@@ -64,6 +80,62 @@ impl Nexg2CommandMap {
             }
         }
         Ok(Self { specs, fixtures })
+    }
+
+    pub fn from_toml_with_overrides(
+        production: &str,
+        overrides: &str,
+    ) -> Result<Self, CommandMapError> {
+        let mut map = Self::from_toml(production)?;
+        let file: OverrideFile = toml::from_str(overrides)?;
+        for entry in file.commands {
+            let spec = map
+                .specs
+                .get_mut(&entry.id)
+                .ok_or(CommandMapError::UnknownOverride(entry.id))?;
+            let mut changed = false;
+            let mut first_field = None;
+            if let Some(verified) = entry.verified {
+                first_field.get_or_insert("verified");
+                changed |= spec.verified != verified;
+                spec.verified = verified;
+                if verified {
+                    map.fixtures
+                        .entry(entry.id)
+                        .or_insert_with(|| CommandFixture {
+                            request: Vec::new(),
+                            response: Vec::new(),
+                        });
+                } else {
+                    map.fixtures.remove(&entry.id);
+                }
+            }
+            if let Some(effect_verified) = entry.effect_verified {
+                first_field.get_or_insert("effect_verified");
+                changed |= spec.effect_verified != effect_verified;
+                spec.effect_verified = effect_verified;
+            }
+            if let Some(response_opcode) = entry.response_opcode {
+                first_field.get_or_insert("response_opcode");
+                changed |= spec.response_opcode != response_opcode;
+                spec.response_opcode = response_opcode;
+            }
+            if !changed {
+                return Err(CommandMapError::DeadOverride(
+                    entry.id,
+                    first_field.unwrap_or("no fields"),
+                ));
+            }
+        }
+        Ok(map)
+    }
+
+    pub fn without_commands(mut self, ids: &[CommandId]) -> Self {
+        for id in ids {
+            self.specs.remove(id);
+            self.fixtures.remove(id);
+        }
+        self
     }
 
     pub fn spec(&self, id: CommandId) -> Option<&CommandSpec> {

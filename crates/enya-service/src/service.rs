@@ -128,6 +128,23 @@ impl Service {
         config: ServiceConfig,
     ) -> Result<Self, ServiceError> {
         let command_map = Nexg2CommandMap::from_toml(config.command_map_toml)?;
+        Self::with_command_map(transport, config, command_map)
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn new_with_command_map(
+        transport: Arc<dyn BleTransport>,
+        config: ServiceConfig,
+        command_map: Nexg2CommandMap,
+    ) -> Result<Self, ServiceError> {
+        Self::with_command_map(transport, config, command_map)
+    }
+
+    fn with_command_map(
+        transport: Arc<dyn BleTransport>,
+        config: ServiceConfig,
+        command_map: Nexg2CommandMap,
+    ) -> Result<Self, ServiceError> {
         let profiles = ProfileStore::from_toml(config.profiles_toml)?;
         let transport: Arc<dyn BleTransport> =
             Arc::new(TimeoutTransport::new(transport, config.transport_timeouts));

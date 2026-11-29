@@ -163,6 +163,10 @@ pub enum CommandMapError {
     MissingFixture(CommandId),
     #[error("duplicate command {0:?}")]
     DuplicateCommand(CommandId),
+    #[error("override for unknown command {0:?}")]
+    UnknownOverride(CommandId),
+    #[error("override for {0:?} does not change {1}")]
+    DeadOverride(CommandId, &'static str),
 }
 
 pub trait CommandMap: Send + Sync {

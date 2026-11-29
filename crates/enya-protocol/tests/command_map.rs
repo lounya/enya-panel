@@ -1470,3 +1470,43 @@ fn reserved_bytes_match_the_proofs() {
     assert_eq!(name.request[0], 1);
     assert_eq!(name.response[0], 0);
 }
+
+#[test]
+fn dead_override_is_rejected() {
+    let overrides = "[[commands]]\nid = \"set_tools\"\neffect_verified = false\n";
+    assert!(matches!(
+        Nexg2CommandMap::from_toml_with_overrides(COMMANDS, overrides),
+        Err(CommandMapError::DeadOverride(
+            CommandId::SetTools,
+            "effect_verified"
+        ))
+    ));
+}
+
+#[test]
+fn without_commands_removes_the_spec_and_fixture() {
+    let map = Nexg2CommandMap::from_toml(COMMANDS)
+        .unwrap()
+        .without_commands(&[CommandId::GetDist]);
+    assert!(map.spec(CommandId::GetDist).is_none());
+    assert!(map.fixture(CommandId::GetDist).is_none());
+}
+
+#[test]
+fn unknown_override_is_rejected() {
+    // set_tone_mode is a valid CommandId that the production manifest does not
+    // declare, so parsing succeeds and the lookup fails with UnknownOverride.
+    let overrides = "[[commands]]\nid = \"set_tone_mode\"\neffect_verified = true\n";
+    assert!(matches!(
+        Nexg2CommandMap::from_toml_with_overrides(COMMANDS, overrides),
+        Err(CommandMapError::UnknownOverride(CommandId::SetToneMode))
+    ));
+}
+
+#[test]
+fn verified_override_adds_a_fixture() {
+    let overrides = "[[commands]]\nid = \"set_active_state\"\nverified = true\n";
+    let map = Nexg2CommandMap::from_toml_with_overrides(COMMANDS, overrides).unwrap();
+    assert!(map.spec(CommandId::SetActiveState).unwrap().verified);
+    assert!(map.fixture(CommandId::SetActiveState).is_some());
+}
