@@ -80,6 +80,8 @@ pub enum BleError {
     NotConnected(DeviceId),
     #[error("write timed out")]
     WriteTimeout,
+    #[error("transport operation timed out: {operation}")]
+    Timeout { operation: &'static str },
     #[error("transport error: {0}")]
     Transport(String),
 }
