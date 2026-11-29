@@ -24,6 +24,7 @@ pub struct Capability {
     pub visible_when: VisibleWhen,
     pub read_only: bool,
     pub safety: SafetyLevel,
+    pub default: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

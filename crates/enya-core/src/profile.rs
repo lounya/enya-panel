@@ -1,4 +1,6 @@
-use crate::capability::{ActionBinding, BindingError, Capability, CapabilityBinding};
+use crate::capability::{
+    ActionBinding, ActionSource, BindingError, Capability, CapabilityBinding, CapabilityKind,
+};
 use crate::model::{
     CommandId, EnyaGuitarDeviceEnum, Family, FirmwareRange, ProfileId, ProfileOrigin,
 };
@@ -82,6 +84,8 @@ pub enum ProfileError {
     MissingVariantIndex(String),
     #[error("profile {0} has invalid action binding: {1}")]
     Binding(String, BindingError),
+    #[error("profile {0} has invalid default for {1}: {2}")]
+    InvalidDefault(String, String, String),
     #[error("missing capability set: {0}")]
     MissingCapabilitySet(String),
     #[error("profile {0} has duplicate capability {1}")]
@@ -126,6 +130,7 @@ impl ProfileStore {
             }
             for capability in &profile.capabilities {
                 validate_binding(&id, &capability.binding)?;
+                validate_default(&id, capability)?;
             }
             if profiles
                 .insert(profile.profile_id.clone(), profile)
@@ -196,4 +201,70 @@ fn validate_binding(profile_id: &str, binding: &CapabilityBinding) -> Result<(),
             .map_err(|e| ProfileError::Binding(profile_id.to_string(), e))?;
     }
     Ok(())
+}
+
+fn validate_default(profile_id: &str, capability: &Capability) -> Result<(), ProfileError> {
+    let Some(default) = capability.default else {
+        return Ok(());
+    };
+    let invalid = |reason: &str| {
+        ProfileError::InvalidDefault(
+            profile_id.to_string(),
+            capability.id.0.clone(),
+            reason.to_string(),
+        )
+    };
+    if capability.read_only {
+        return Err(invalid("read-only capability cannot carry a default"));
+    }
+    let CapabilityBinding::Scalar {
+        set: Some(action), ..
+    } = &capability.binding
+    else {
+        return Err(invalid(
+            "default requires a scalar binding with a set action",
+        ));
+    };
+    if action.source != ActionSource::Ble {
+        return Err(invalid("default requires a BLE set action"));
+    }
+    if action.command.is_none() {
+        return Err(invalid("default requires a command on the set action"));
+    }
+    match &capability.kind {
+        CapabilityKind::Slider { min, max, step, .. } => {
+            let (min, max, step, default) = (
+                i64::from(*min),
+                i64::from(*max),
+                i64::from(*step),
+                i64::from(default),
+            );
+            if step == 0 {
+                return Err(invalid("default requires a non-zero slider step"));
+            }
+            if default < min || default > max {
+                return Err(invalid("default is outside the slider range"));
+            }
+            if (default - min) % step != 0 {
+                return Err(invalid("default is not on a slider step"));
+            }
+            Ok(())
+        }
+        CapabilityKind::Toggle => {
+            if matches!(default, 0 | 1) {
+                Ok(())
+            } else {
+                Err(invalid("toggle default must be 0 or 1"))
+            }
+        }
+        CapabilityKind::Enum { options } => {
+            let default = default.to_string();
+            if options.iter().any(|option| option.value == default) {
+                Ok(())
+            } else {
+                Err(invalid("default is not an enum option"))
+            }
+        }
+        _ => Err(invalid("default is not supported for this kind")),
+    }
 }

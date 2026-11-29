@@ -200,6 +200,7 @@ mod tests {
             visible_when: VisibleWhen::Always,
             read_only: true,
             safety: SafetyLevel::Safe,
+            default: None,
         }];
         let map = Nexg2CommandMap::from_toml(include_str!("mock_commands.toml")).unwrap();
         assert!(build_capability_views(&profile, &map).is_empty());
@@ -222,6 +223,7 @@ mod tests {
             visible_when: VisibleWhen::Always,
             read_only: true,
             safety: SafetyLevel::Safe,
+            default: None,
         }];
         let table = r#"
 [[commands]]

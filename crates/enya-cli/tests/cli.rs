@@ -122,6 +122,7 @@ fn capability(id: &str, kind: CapabilityKind) -> CapabilityView {
             visible_when: VisibleWhen::Always,
             read_only: false,
             safety: SafetyLevel::StateChanging,
+            default: None,
         },
         required_state_paths: Vec::new(),
         actions: CapabilityActions {

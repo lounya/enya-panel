@@ -1,6 +1,6 @@
 use enya_core::{
-    CapabilityBinding, CommandId, EnyaGuitarDeviceEnum, Family, ProfileError, ProfileId,
-    ProfileOrigin, ProfileStore,
+    BindingError, CapabilityBinding, CommandId, EnyaGuitarDeviceEnum, Family, ProfileError,
+    ProfileId, ProfileOrigin, ProfileStore,
 };
 
 const MODELS: &str = include_str!("../../../docs/protocols/models.toml");
@@ -234,4 +234,223 @@ fn rejects_duplicate_capability() {
     );
     let err = ProfileStore::from_toml(&input).unwrap_err();
     assert!(matches!(err, ProfileError::DuplicateCapability(_, id) if id == "mixer"));
+}
+
+fn profile_with_capability(capability: &str) -> String {
+    format!(
+        "{}{}",
+        profile("defaults/0", "NEXG2", Some(0), "c3981g"),
+        capability
+    )
+}
+
+fn scalar_capability(
+    id: &str,
+    kind_block: &str,
+    default: Option<i32>,
+    read_only: bool,
+    action_block: &str,
+) -> String {
+    let default_line = default
+        .map(|value| format!("default = {value}\n"))
+        .unwrap_or_default();
+    let set_block = if action_block.is_empty() {
+        String::new()
+    } else {
+        format!("\n[profiles.capabilities.binding.set]\n{action_block}\n")
+    };
+    format!(
+        r#"
+[[profiles.capabilities]]
+id = "{id}"
+label_key = "test"
+read_only = {read_only}
+safety = "state_changing"
+visible_when = "always"
+{default_line}
+[profiles.capabilities.kind]
+{kind_block}
+
+[profiles.capabilities.binding]
+kind = "scalar"
+state_path = "test.value"
+param = "value"
+{set_block}"#
+    )
+}
+
+#[test]
+fn accepts_toggle_default_one() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"toggle\"",
+        Some(1),
+        false,
+        "command = \"set_guitar_eq\"\nsource = \"ble\"",
+    ));
+    let store = ProfileStore::from_toml(&input).unwrap();
+    let profile = store.get(&ProfileId("defaults/0".into())).unwrap();
+    let capability = profile
+        .capabilities
+        .iter()
+        .find(|c| c.id.0 == "test.cap")
+        .unwrap();
+    assert_eq!(capability.default, Some(1));
+}
+
+#[test]
+fn rejects_default_on_read_only() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 1",
+        Some(12),
+        true,
+        "command = \"set_guitar_eq\"\nsource = \"ble\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_default_out_of_range() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 1",
+        Some(25),
+        false,
+        "command = \"set_guitar_eq\"\nsource = \"ble\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_default_off_step() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 2",
+        Some(11),
+        false,
+        "command = \"set_guitar_eq\"\nsource = \"ble\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_default_on_toggle_outside_zero_one() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"toggle\"",
+        Some(2),
+        false,
+        "command = \"set_guitar_eq\"\nsource = \"ble\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_default_not_in_enum_options() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"enum\"\noptions = [{ value = \"0\", label_key = \"test.0\" }, { value = \"30\", label_key = \"test.30\" }, { value = \"60\", label_key = \"test.60\" }]",
+        Some(45),
+        false,
+        "command = \"set_guitar_eq\"\nsource = \"ble\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_default_on_non_scalar_binding() {
+    let input = profile_with_capability(
+        r#"
+[[profiles.capabilities]]
+id = "test.cap"
+label_key = "test"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+default = 0
+binding = { kind = "group", children = [] }
+
+[profiles.capabilities.kind]
+kind = "group"
+"#,
+    );
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_default_without_set() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 1",
+        Some(0),
+        false,
+        "",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_default_on_local_action() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 1",
+        Some(0),
+        false,
+        "source = \"local\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn rejects_zero_step_without_panic() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 0",
+        Some(0),
+        false,
+        "command = \"set_guitar_eq\"\nsource = \"ble\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(err, ProfileError::InvalidDefault(_, id, _) if id == "test.cap"));
+}
+
+#[test]
+fn ble_set_without_command_is_binding_error() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 1",
+        Some(12),
+        false,
+        "source = \"ble\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(
+        err,
+        ProfileError::Binding(_, BindingError::BleWithoutCommand)
+    ));
+}
+
+#[test]
+fn local_action_with_command_is_binding_error() {
+    let input = profile_with_capability(&scalar_capability(
+        "test.cap",
+        "kind = \"slider\"\nmin = 0\nmax = 24\nstep = 1",
+        Some(12),
+        false,
+        "command = \"set_guitar_eq\"\nsource = \"local\"",
+    ));
+    let err = ProfileStore::from_toml(&input).unwrap_err();
+    assert!(matches!(
+        err,
+        ProfileError::Binding(_, BindingError::LocalWithCommand)
+    ));
 }
