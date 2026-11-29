@@ -31,6 +31,15 @@ export function emptyDeviceState(): DeviceState {
   };
 }
 
+const fxSlotIds = [
+  "tone.effects.fx.pre_delay",
+  "tone.effects.fx.level",
+  "tone.effects.fx.rate",
+  "tone.effects.fx.depth",
+  "tone.effects.fx.range",
+  "tone.effects.fx.mix",
+];
+
 export class PanelStore {
   connection = $state<ConnectionState>("offline");
   locale = $state<PanelLocale>(initialLocale());
@@ -40,14 +49,31 @@ export class PanelStore {
   capabilities = $state<CapabilityView[]>([]);
   state = $state<DeviceState | null>(null);
   missing = $state<StateIssue[]>([]);
+  baselines = $state<Partial<Record<string, number>>>({});
   presets = $state<ToneNameState[]>([]);
   devices = $state<DeviceSummary[]>([]);
   error = $state<string | null>(null);
   busy = $state(false);
   scanning = $state(false);
 
+  private lastPresetKey: string | null = null;
+
   get connected(): boolean {
     return this.connection === "connected";
+  }
+
+  baselineFor(id: string): number | undefined {
+    return this.baselines[id];
+  }
+
+  rememberBaseline(id: string, value: number | null): void {
+    if (value === null) {
+      return;
+    }
+    if (this.baselines[id] !== undefined) {
+      return;
+    }
+    this.baselines[id] = value;
   }
 
   toggleLocale(): void {
@@ -104,6 +130,7 @@ export class PanelStore {
     if (response.type === "state") {
       this.state = response.data.state;
       this.missing = response.data.missing;
+      this.syncPresetEpoch(response.data.state, response.data.missing);
       return;
     }
     this.fail(response);
@@ -205,6 +232,8 @@ export class PanelStore {
     }
     this.connection = "connected";
     this.device = response.data.device;
+    this.baselines = {};
+    this.lastPresetKey = null;
     await Promise.all([this.refreshCapabilities(), this.refreshState()]);
     return true;
   }
@@ -240,6 +269,11 @@ export class PanelStore {
       this.fail(response);
       return false;
     }
+    if (id === "tone.effects.fx.type") {
+      for (const slot of fxSlotIds) {
+        delete this.baselines[slot];
+      }
+    }
     if (id.startsWith("tone.eq.clone")) {
       await this.refreshCloneEq();
     } else if (id.startsWith("tone.")) {
@@ -264,6 +298,8 @@ export class PanelStore {
       this.fail(response);
       return false;
     }
+    this.baselines = {};
+    this.lastPresetKey = null;
     await this.refreshState();
     return true;
   }
@@ -296,6 +332,24 @@ export class PanelStore {
     ];
   }
 
+  private syncPresetEpoch(state: DeviceState, missing: StateIssue[]): void {
+    const toneSet = state.tone_set;
+    if (toneSet === null) {
+      return;
+    }
+    if (toneSet.presets[toneSet.bank] === undefined) {
+      return;
+    }
+    if (missing.some((issue) => issue.paths.some((path) => path.startsWith("tone_set.")))) {
+      return;
+    }
+    const key = `${toneSet.bank}:${toneSet.presets[toneSet.bank]}`;
+    if (this.lastPresetKey !== null && this.lastPresetKey !== key) {
+      this.baselines = {};
+    }
+    this.lastPresetKey = key;
+  }
+
   private resetSession(): void {
     this.hardwareVerified = false;
     this.profileId = null;
@@ -303,6 +357,8 @@ export class PanelStore {
     this.state = null;
     this.missing = [];
     this.presets = [];
+    this.baselines = {};
+    this.lastPresetKey = null;
   }
 
   private fail(response: ApiResponse): void {

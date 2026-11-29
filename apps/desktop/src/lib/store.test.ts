@@ -1,13 +1,40 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { formatBpm, parseBpm } from "./bpm";
+import * as daemon from "./daemon";
 import { PanelStore } from "./store.svelte";
 
 vi.mock("./daemon", () => ({
-  setCapability: vi.fn(async () => ({
-    type: "value",
-    data: { value: { type: "integer", data: 5 } },
-  })),
+  setCapability: vi.fn(),
+  state: vi.fn(),
+  tone: vi.fn(),
+  presetSelect: vi.fn(),
+  tools: vi.fn(),
+  cloneEq: vi.fn(),
+  connect: vi.fn(),
+  capabilities: vi.fn(),
+  daemonStatus: vi.fn(),
+  disconnect: vi.fn(),
 }));
+
+const writeOk = {
+  type: "value",
+  data: { value: { type: "integer", data: 0 } },
+};
+
+function stateRead(bank: number, missing: unknown[] = []) {
+  return {
+    type: "state",
+    data: {
+      state: { tone_set: { bank, presets: [0, 0, 0, 0] } },
+      missing,
+    },
+  } as never;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(daemon.setCapability).mockResolvedValue(writeOk as never);
+});
 
 describe("panel store snapshots", () => {
   it("merges tone into state without dropping mixer", () => {
@@ -141,5 +168,247 @@ describe("panel store write routing", () => {
 
     expect(state).toHaveBeenCalledTimes(1);
     expect(tone).not.toHaveBeenCalled();
+  });
+});
+
+const fxSlots = [
+  "tone.effects.fx.pre_delay",
+  "tone.effects.fx.level",
+  "tone.effects.fx.rate",
+  "tone.effects.fx.depth",
+  "tone.effects.fx.range",
+  "tone.effects.fx.mix",
+];
+
+describe("panel store baselines", () => {
+  it("remembers the first value only", () => {
+    const store = new PanelStore();
+    store.rememberBaseline("a", 30);
+    store.rememberBaseline("a", 40);
+    expect(store.baselineFor("a")).toBe(30);
+  });
+
+  it("keeps zero as a baseline", () => {
+    const store = new PanelStore();
+    store.rememberBaseline("a", 0);
+    store.rememberBaseline("a", 5);
+    expect(store.baselineFor("a")).toBe(0);
+  });
+
+  it("ignores null", () => {
+    const store = new PanelStore();
+    store.rememberBaseline("a", null);
+    expect(store.baselineFor("a")).toBeUndefined();
+  });
+
+  it("keeps a baseline after a successful write and refresh", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.tone).mockResolvedValue({
+      type: "tone",
+      data: { tone: {}, missing: [] },
+    } as never);
+    store.rememberBaseline("tone.effects.fx.level", 30);
+
+    const sent = await store.setCapability(
+      "tone.effects.fx.level",
+      { type: "integer", data: 40 },
+      false,
+    );
+
+    expect(sent).toBe(true);
+    expect(store.baselineFor("tone.effects.fx.level")).toBe(30);
+  });
+
+  it("keeps a baseline across a successful refreshState", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+
+    expect(store.baselineFor("a")).toBe(30);
+  });
+
+  it("clears on a preset change", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(1));
+    await store.refreshState();
+
+    expect(store.baselineFor("a")).toBeUndefined();
+  });
+
+  it("does not clear again on a repeated refresh of the new preset", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(1));
+    await store.refreshState();
+    expect(store.baselineFor("a")).toBeUndefined();
+
+    store.rememberBaseline("a", 50);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(1));
+    await store.refreshState();
+
+    expect(store.baselineFor("a")).toBe(50);
+  });
+
+  it("does not clear on a null tone_set", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    vi.mocked(daemon.state).mockResolvedValueOnce({
+      type: "state",
+      data: {
+        state: { tone_set: null },
+        missing: [{ paths: ["tone_set.bank"], reason: "timeout" }],
+      },
+    } as never);
+    await store.refreshState();
+
+    expect(store.baselineFor("a")).toBe(30);
+
+    store.rememberBaseline("b", 40);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(1));
+    await store.refreshState();
+
+    expect(store.baselineFor("b")).toBeUndefined();
+  });
+
+  it("does not clear on a partial non-null tone_set", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    vi.mocked(daemon.state).mockResolvedValueOnce(
+      stateRead(1, [{ paths: ["tone_set.presets"], reason: "timeout" }]),
+    );
+    await store.refreshState();
+
+    expect(store.baselineFor("a")).toBe(30);
+
+    store.rememberBaseline("b", 40);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(1));
+    await store.refreshState();
+
+    expect(store.baselineFor("b")).toBeUndefined();
+  });
+
+  it("selectPreset clears baselines before a partial follow-up read", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    vi.mocked(daemon.presetSelect).mockResolvedValue(writeOk as never);
+    vi.mocked(daemon.state).mockResolvedValueOnce(
+      stateRead(1, [{ paths: ["tone_set.presets"], reason: "timeout" }]),
+    );
+    const selected = await store.selectPreset(1, 0);
+
+    expect(selected).toBe(true);
+    expect(store.baselineFor("a")).toBeUndefined();
+
+    store.rememberBaseline("b", 40);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(2));
+    await store.refreshState();
+
+    expect(store.baselineFor("b")).toBe(40);
+  });
+
+  it("clears on connectTo even with the same preset", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    vi.mocked(daemon.connect).mockResolvedValue({
+      type: "connected",
+      data: { device: { id: "dev", name: "Enya", rssi: null, supported: true } },
+    } as never);
+    vi.mocked(daemon.capabilities).mockResolvedValue({
+      type: "capabilities",
+      data: { profile_id: "nexg2/0", hardware_verified: true, capabilities: [] },
+    } as never);
+    vi.mocked(daemon.state).mockResolvedValueOnce(
+      stateRead(0, [{ paths: ["tone_set.bank"], reason: "timeout" }]),
+    );
+    const connected = await store.connectTo({ type: "id", data: { id: "dev" } });
+
+    expect(connected).toBe(true);
+    expect(store.baselineFor("a")).toBeUndefined();
+
+    store.rememberBaseline("b", 40);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(1));
+    await store.refreshState();
+
+    expect(store.baselineFor("b")).toBe(40);
+  });
+
+  it("clears the six FX slots but keeps switch and type", async () => {
+    const store = new PanelStore();
+    const kept = ["tone.effects.fx.switch", "tone.effects.fx.type"];
+    [...kept, ...fxSlots].forEach((id, index) => store.rememberBaseline(id, index + 1));
+    vi.mocked(daemon.tone).mockResolvedValue({
+      type: "tone",
+      data: { tone: {}, missing: [] },
+    } as never);
+
+    await store.setCapability("tone.effects.fx.type", { type: "integer", data: 1 }, false);
+
+    for (const slot of fxSlots) {
+      expect(store.baselineFor(slot)).toBeUndefined();
+    }
+    expect(store.baselineFor("tone.effects.fx.switch")).toBe(1);
+    expect(store.baselineFor("tone.effects.fx.type")).toBe(2);
+  });
+
+  it("resetSession clears baselines and the key", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(0));
+    await store.refreshState();
+    store.rememberBaseline("a", 30);
+
+    // An in-flight refreshState that resolves after resetSession still assigns
+    // state and calls syncPresetEpoch; the reset counter only keeps Reset
+    // disabled until that read finishes.
+    vi.mocked(daemon.daemonStatus).mockResolvedValue({
+      type: "status",
+      data: { pid: 1, connected: false, device: null },
+    } as never);
+    await store.refreshStatus();
+
+    expect(store.baselineFor("a")).toBeUndefined();
+
+    store.rememberBaseline("b", 40);
+    vi.mocked(daemon.state).mockResolvedValueOnce(stateRead(1));
+    await store.refreshState();
+
+    expect(store.baselineFor("b")).toBe(40);
+  });
+
+  it("resetting to the baseline keeps the baseline", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.state).mockResolvedValue(stateRead(0));
+    store.rememberBaseline("global.screen_light", 30);
+
+    const sent = await store.setCapability(
+      "global.screen_light",
+      { type: "integer", data: 30 },
+      false,
+    );
+
+    expect(sent).toBe(true);
+    expect(store.baselineFor("global.screen_light")).toBe(30);
   });
 });
