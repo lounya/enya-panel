@@ -6,8 +6,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use enya_client::{
-    API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, CapabilityValue, Client,
-    ClientError, ClientMessage, DeviceInfo, DeviceSelector, DeviceSummary, ServerMessage,
+    API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ApiValue, CapabilityValue,
+    Client, ClientError, ClientMessage, DeviceInfo, DeviceSelector, DeviceSummary, ServerMessage,
     connect_or_spawn_with_daemon, lock_path_for, read_message, write_message,
 };
 use enya_core::CapabilityId;
@@ -52,6 +52,27 @@ impl Daemon {
     fn spawn_at(socket: PathBuf) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let child = Self::child(&socket, "--mock");
+        Self {
+            child: Some(child),
+            _dir: dir,
+            socket,
+        }
+    }
+
+    fn spawn_with_db_path(path: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("enya.sock");
+        let child = Command::new(env!("CARGO_BIN_EXE_enya-daemon"))
+            .arg("--mock-nexg2")
+            .arg("--socket-path")
+            .arg(&socket)
+            .arg("--db-path")
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn enya-daemon");
         Self {
             child: Some(child),
             _dir: dir,
@@ -729,6 +750,293 @@ async fn set_capability_and_preset_actions_round_trip() {
             value: ApiValue::ToneName(name),
         } => assert_eq!(name.name, "Clean Tone"),
         other => panic!("unexpected rename response: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn library_requests_work_without_a_guitar() {
+    let daemon = Daemon::spawn_nexg2();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+
+    match client
+        .call(ApiRequest::LibraryList {
+            offset: 0,
+            limit: 50,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryList { presets, total } => {
+            assert!(presets.is_empty());
+            assert_eq!(total, 0);
+        }
+        other => panic!("unexpected list response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::LibraryGet {
+            id: "missing".into(),
+        })
+        .await
+        .unwrap_err()
+    {
+        ClientError::Api(error) => {
+            assert_eq!(error.code, ApiErrorCode::Library);
+            assert!(matches!(
+                error.details,
+                Some(ApiErrorDetails::Reason { reason }) if reason == "library.not_found"
+            ));
+        }
+        other => panic!("unexpected get error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn pull_push_and_crud_round_trip_through_the_daemon() {
+    let daemon = Daemon::spawn_nexg2();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+
+    let pulled = match client
+        .call(ApiRequest::PresetPull { bank: 1, preset: 0 })
+        .await
+        .unwrap()
+    {
+        ApiResponse::PresetPull { preset } => preset,
+        other => panic!("unexpected pull response: {other:?}"),
+    };
+    assert_eq!(pulled.source.as_ref().unwrap().bank, 1);
+
+    match client
+        .call(ApiRequest::PresetPush {
+            id: pulled.id.clone(),
+            bank: 1,
+            preset: 2,
+            allow_destructive: true,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::PresetPush { result } => {
+            assert_eq!(result.bank, 1);
+            assert_eq!(result.preset, 2);
+            assert_eq!(result.name, pulled.name);
+        }
+        other => panic!("unexpected push response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::LibraryList {
+            offset: 0,
+            limit: 50,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryList { presets, total } => {
+            assert_eq!(total, 1);
+            assert_eq!(presets[0].id, pulled.id);
+        }
+        other => panic!("unexpected list response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::LibraryRename {
+            id: pulled.id.clone(),
+            name: "Lead".into(),
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryRename { preset } => assert_eq!(preset.name, "Lead"),
+        other => panic!("unexpected rename response: {other:?}"),
+    }
+
+    let copied = match client
+        .call(ApiRequest::LibraryCopy {
+            id: pulled.id.clone(),
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryCopy { preset } => preset,
+        other => panic!("unexpected copy response: {other:?}"),
+    };
+    assert_ne!(copied.id, pulled.id);
+
+    match client
+        .call(ApiRequest::LibraryDelete {
+            id: copied.id,
+            allow_destructive: true,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::Ok => {}
+        other => panic!("unexpected delete response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::LibraryGet { id: pulled.id })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryPreset { preset } => assert_eq!(preset.name, "Lead"),
+        other => panic!("unexpected get response: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn import_and_export_round_trip_through_the_daemon() {
+    let daemon = Daemon::spawn_nexg2();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+
+    let pulled = match client
+        .call(ApiRequest::PresetPull { bank: 1, preset: 0 })
+        .await
+        .unwrap()
+    {
+        ApiResponse::PresetPull { preset } => preset,
+        other => panic!("unexpected pull response: {other:?}"),
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.json");
+    let path = path.to_str().unwrap().to_string();
+
+    match client
+        .call(ApiRequest::LibraryExport {
+            path: path.clone(),
+            ids: None,
+            overwrite: true,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryExport { exported } => assert_eq!(exported, 1),
+        other => panic!("unexpected export response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::LibraryExport {
+            path: path.clone(),
+            ids: None,
+            overwrite: false,
+        })
+        .await
+        .unwrap_err()
+    {
+        ClientError::Api(error) => assert!(matches!(
+            error.details,
+            Some(ApiErrorDetails::Reason { reason }) if reason == "library.file_exists"
+        )),
+        other => panic!("unexpected export error: {other:?}"),
+    }
+
+    client
+        .call(ApiRequest::LibraryDelete {
+            id: pulled.id,
+            allow_destructive: true,
+        })
+        .await
+        .unwrap();
+
+    match client
+        .call(ApiRequest::LibraryImport { path })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryImport { result } => {
+            assert_eq!(result.imported, 1);
+            assert_eq!(result.renamed, 0);
+        }
+        other => panic!("unexpected import response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::LibraryList {
+            offset: 0,
+            limit: 50,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryList { presets, total } => {
+            assert_eq!(total, 1);
+            assert_eq!(presets[0].name, pulled.name);
+        }
+        other => panic!("unexpected list response: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn broken_library_keeps_the_guitar_working() {
+    let daemon =
+        Daemon::spawn_with_db_path(&format!("/proc/enya-daemon-{}.sqlite3", std::process::id()));
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+
+    let (_, connected) = status_of(&client).await;
+    assert!(!connected);
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+
+    match client.call(ApiRequest::Tone).await.unwrap() {
+        ApiResponse::Tone { tone, .. } => assert!(tone.comp.is_some()),
+        other => panic!("unexpected tone response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::LibraryList {
+            offset: 0,
+            limit: 50,
+        })
+        .await
+        .unwrap_err()
+    {
+        ClientError::Api(error) => {
+            assert_eq!(error.code, ApiErrorCode::Library);
+            assert!(matches!(
+                error.details,
+                Some(ApiErrorDetails::Reason { reason }) if reason == "library.unavailable"
+            ));
+        }
+        other => panic!("unexpected library error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn daemon_rejects_a_symlink_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.json");
+    std::fs::write(&real, "{}").unwrap();
+    let link = dir.path().join("link.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let db = dir.path().join("library.sqlite3");
+    let daemon = Daemon::spawn_with_db_path(db.to_str().unwrap());
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    match client
+        .call(ApiRequest::LibraryImport {
+            path: link.to_str().unwrap().to_string(),
+        })
+        .await
+        .unwrap_err()
+    {
+        ClientError::Api(error) => {
+            assert_eq!(error.code, ApiErrorCode::Library);
+            assert!(matches!(
+                error.details,
+                Some(ApiErrorDetails::Reason { reason }) if reason == "library.invalid_path"
+            ));
+        }
+        other => panic!("unexpected import error: {other:?}"),
     }
 }
 

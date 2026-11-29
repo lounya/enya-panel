@@ -533,17 +533,54 @@ async fn dispatch_request(
             .map(|name| ApiResponse::Value {
                 value: ApiValue::ToneName(name),
             }),
-        ApiRequest::LibraryList { .. }
-        | ApiRequest::LibraryGet { .. }
-        | ApiRequest::LibraryRename { .. }
-        | ApiRequest::LibraryCopy { .. }
-        | ApiRequest::LibraryDelete { .. }
-        | ApiRequest::LibraryImport { .. }
-        | ApiRequest::LibraryExport { .. }
-        | ApiRequest::PresetPull { .. }
-        | ApiRequest::PresetPush { .. } => Err(ServiceError::Unavailable(
-            "preset library is not implemented yet".into(),
-        )),
+        ApiRequest::LibraryList { offset, limit } => {
+            let (presets, total) = service.library_list(offset, limit).await?;
+            Ok(ApiResponse::LibraryList { presets, total })
+        }
+        ApiRequest::LibraryGet { id } => service
+            .library_get(&id)
+            .await
+            .map(|preset| ApiResponse::LibraryPreset { preset }),
+        ApiRequest::LibraryRename { id, name } => service
+            .library_rename(&id, &name)
+            .await
+            .map(|preset| ApiResponse::LibraryRename { preset }),
+        ApiRequest::LibraryCopy { id } => service
+            .library_copy(&id)
+            .await
+            .map(|preset| ApiResponse::LibraryCopy { preset }),
+        ApiRequest::LibraryDelete {
+            id,
+            allow_destructive,
+        } => service
+            .library_delete(&id, allow_destructive)
+            .await
+            .map(|()| ApiResponse::Ok),
+        ApiRequest::LibraryImport { path } => service
+            .library_import(&path)
+            .await
+            .map(|result| ApiResponse::LibraryImport { result }),
+        ApiRequest::LibraryExport {
+            path,
+            ids,
+            overwrite,
+        } => service
+            .library_export(&path, ids, overwrite)
+            .await
+            .map(|exported| ApiResponse::LibraryExport { exported }),
+        ApiRequest::PresetPull { bank, preset } => service
+            .preset_pull(bank, preset)
+            .await
+            .map(|preset| ApiResponse::PresetPull { preset }),
+        ApiRequest::PresetPush {
+            id,
+            bank,
+            preset,
+            allow_destructive,
+        } => service
+            .preset_push(&id, bank, preset, allow_destructive)
+            .await
+            .map(|result| ApiResponse::PresetPush { result }),
         ApiRequest::Disconnect => service.disconnect().await.map(|()| ApiResponse::Ok),
         ApiRequest::Hello { .. } => Err(ServiceError::InvalidArgument(
             "unexpected hello after the handshake".into(),
