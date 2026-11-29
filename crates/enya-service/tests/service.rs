@@ -98,6 +98,7 @@ async fn service_with_memory_library() -> (Arc<Service>, Arc<CannedTransport>) {
     let transport = Arc::new(CannedTransport::nexg2());
     let config = ServiceConfig {
         command_map_toml: TEST_COMMANDS,
+        default_scan_timeout: Duration::from_millis(100),
         db_path: Some(":memory:".into()),
         executor_timeout: Duration::from_millis(100),
         // mock() carries the verified nexg2 profile the pull/push tests need.
