@@ -8,8 +8,8 @@ use enya_ble_api::{
 };
 use enya_client::{
     ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CloneEqSnapshot, DeviceInfo,
-    DeviceSelector, DeviceSummary, StateIssue, StateIssueReason, StateSnapshot, ToneSnapshot,
-    ToolsSnapshot,
+    DeviceSelector, DeviceSummary, StateIssue, StateIssueReason, StateSnapshot, ToneScreenSnapshot,
+    ToneSnapshot, ToolsSnapshot,
 };
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, Command, CommandId,
@@ -650,6 +650,159 @@ impl Service {
                     let tone = state.tone.unwrap_or_default();
                     slot.state.tone = Some(tone);
                     return Ok(ToneSnapshot { tone, missing });
+                }
+                if attempt == 2 {
+                    return Err(ServiceError::Unavailable("resync".into()));
+                }
+            }
+        })
+        .await;
+        match result {
+            Ok(result) => result,
+            Err(_) => {
+                slot.needs_resync = true;
+                Self::invalidate_non_base(&mut slot);
+                Err(ServiceError::Unavailable("snapshot_timeout".into()))
+            }
+        }
+    }
+
+    pub async fn tone_screen(&self) -> Result<ToneScreenSnapshot, ServiceError> {
+        let deadline = tokio::time::Instant::now() + self.config.snapshot_timeout;
+        let mut slot = match tokio::time::timeout_at(deadline, self.session.lock()).await {
+            Ok(slot) => slot,
+            Err(_) => return Err(ServiceError::Unavailable("snapshot_timeout".into())),
+        };
+        let result = tokio::time::timeout_at(deadline, async {
+            if let Err(error) = self.prepare_session(&mut slot).await {
+                return Err(self.normalize_session_error(&mut slot, error).await);
+            }
+            let previous = slot.state.clone();
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                // The first attempt keeps the base and the other stage 3 blocks;
+                // the tone screen fields are re-read, so a trigger cannot mix them.
+                let mut state = if attempt == 1 {
+                    DeviceState {
+                        tone: None,
+                        active_state: None,
+                        tone_set: None,
+                        ..previous.clone()
+                    }
+                } else {
+                    DeviceState::default()
+                };
+                let mut missing = Vec::new();
+                for id in [
+                    CommandId::GetGuitarEq,
+                    CommandId::GetVoiceEq,
+                    CommandId::GetBtEq,
+                    CommandId::GetVoiceReverb,
+                    CommandId::GetComp,
+                    CommandId::GetDist,
+                    CommandId::GetOctave,
+                    CommandId::GetFx,
+                    CommandId::GetDry,
+                    CommandId::GetDelay,
+                    CommandId::GetReverb,
+                ] {
+                    let outcome = {
+                        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                        let plan = Self::read_plan(Command {
+                            id,
+                            params: CommandParams::None,
+                        });
+                        Self::execute_read(&session.executor, &plan).await
+                    };
+                    match outcome {
+                        Ok(PlanOutcome::Completed { events }) => {
+                            for event in &events {
+                                state.apply(event);
+                            }
+                        }
+                        Err(error) => match issue_reason(&error) {
+                            Some(reason) => missing.push(state_issue(id, reason)),
+                            None => {
+                                return Err(self.normalize_session_error(&mut slot, error).await);
+                            }
+                        },
+                    }
+                }
+                let outcome = {
+                    let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                    let plan = Self::read_plan(Command {
+                        id: CommandId::GetActiveState,
+                        params: CommandParams::None,
+                    });
+                    Self::execute_read(&session.executor, &plan).await
+                };
+                match outcome {
+                    Ok(PlanOutcome::Completed { events }) => {
+                        for event in &events {
+                            state.apply(event);
+                        }
+                    }
+                    Err(error) => match issue_reason(&error) {
+                        Some(reason) => {
+                            missing.push(state_issue(CommandId::GetActiveState, reason));
+                        }
+                        None => {
+                            return Err(self.normalize_session_error(&mut slot, error).await);
+                        }
+                    },
+                }
+                let executor = match slot.session.as_ref() {
+                    Some(session) => session.executor.clone(),
+                    None => return Err(ServiceError::NotConnected),
+                };
+                let mut tone_set = None;
+                let mut preset_name = None;
+                match Self::read_tone_set(&executor).await {
+                    Ok(set) => tone_set = Some(set),
+                    Err(error) => {
+                        if let Some(reason) = issue_reason(&error) {
+                            missing.push(state_issue(CommandId::GetToneSet, reason));
+                        } else if is_session_dead(&error) {
+                            return Err(self.normalize_session_error(&mut slot, error).await);
+                        }
+                    }
+                }
+                let current = tone_set.as_ref().and_then(|set| {
+                    set.presets
+                        .get(usize::from(set.bank))
+                        .map(|preset| (set.bank, *preset))
+                });
+                if let Some((bank, preset)) = current {
+                    match Self::read_tone_name(&executor, bank, preset).await {
+                        Ok(name) => preset_name = Some(name),
+                        Err(error) => {
+                            if is_session_dead(&error) {
+                                return Err(self.normalize_session_error(&mut slot, error).await);
+                            }
+                        }
+                    }
+                }
+                let triggered = match self.finish_read(&mut slot).await {
+                    Ok(triggered) => triggered,
+                    Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
+                };
+                if !triggered {
+                    let tone = state.tone.unwrap_or_default();
+                    slot.state.tone = Some(tone);
+                    slot.state.active_state = state.active_state;
+                    slot.state.tone_set = tone_set.clone();
+                    if let Some(name) = &preset_name {
+                        slot.preset_cache
+                            .insert(name.bank, name.preset, name.name.clone());
+                    }
+                    return Ok(ToneScreenSnapshot {
+                        tone,
+                        active_state: state.active_state,
+                        tone_set,
+                        preset_name,
+                        missing,
+                    });
                 }
                 if attempt == 2 {
                     return Err(ServiceError::Unavailable("resync".into()));

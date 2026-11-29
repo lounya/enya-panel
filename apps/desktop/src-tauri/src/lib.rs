@@ -159,6 +159,11 @@ async fn tone(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
 }
 
 #[tauri::command]
+async fn tone_screen(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    forward(&state.daemon, ApiRequest::ToneScreen).await
+}
+
+#[tauri::command]
 async fn tools(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
     forward(&state.daemon, ApiRequest::Tools).await
 }
@@ -231,6 +236,7 @@ pub fn run() {
             capabilities,
             state,
             tone,
+            tone_screen,
             tools,
             clone_eq,
             presets,

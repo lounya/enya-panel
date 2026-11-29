@@ -195,6 +195,15 @@ pub struct ToneSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ToneScreenSnapshot {
+    pub tone: ToneState,
+    pub active_state: Option<u8>,
+    pub tone_set: Option<ToneSetState>,
+    pub preset_name: Option<ToneNameState>,
+    pub missing: Vec<StateIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ToolsSnapshot {
     pub tools: ToolsState,
     pub missing: Vec<StateIssue>,

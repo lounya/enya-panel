@@ -667,6 +667,24 @@ async fn daemon_routes_tone_request() {
 }
 
 #[tokio::test]
+async fn daemon_routes_tone_screen_request() {
+    let daemon = Daemon::spawn_nexg2();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+    scan(&client, 100).await;
+    connect_auto(&client).await;
+    match client.call(ApiRequest::ToneScreen).await.unwrap() {
+        ApiResponse::ToneScreen {
+            tone, active_state, ..
+        } => {
+            assert!(tone.dist.is_some());
+            assert_eq!(active_state, Some(1));
+        }
+        other => panic!("unexpected tone screen response: {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn set_capability_and_preset_actions_round_trip() {
     let daemon = Daemon::spawn_nexg2();
     wait_for_socket(&daemon.socket).await;

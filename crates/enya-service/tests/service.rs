@@ -3238,6 +3238,39 @@ async fn tone_survives_a_reconnect_and_marks_needs_resync() {
 }
 
 #[tokio::test]
+async fn tone_screen_reads_fourteen_commands() {
+    let (service, transport) = connected_service_with_dist().await;
+    let before = transport.writes().len();
+    let screen = service.tone_screen().await.unwrap();
+    assert_eq!(screen.active_state, Some(1));
+    assert_eq!(screen.tone_set.unwrap().bank, 2);
+    assert_eq!(screen.preset_name.unwrap().name, "Tone 2-3");
+    assert_eq!(transport.writes().len() - before, 14);
+}
+
+#[tokio::test]
+async fn tone_screen_retries_after_a_mid_read_disconnect() {
+    let (service, transport) = connected_service_with_dist().await;
+    let reads_before = transport.response_count(0x1013);
+    transport.disconnect_on_nth_response(0x1013, reads_before + 1);
+    let screen = service.tone_screen().await.unwrap();
+    assert_eq!(screen.active_state, Some(1));
+    assert_eq!(screen.preset_name.unwrap().name, "Tone 2-3");
+    // One dropped response, one executor retry after the reconnect, and a
+    // full second attempt because finish_read saw the reconnect.
+    assert_eq!(transport.response_count(0x1013), reads_before + 3);
+}
+
+#[tokio::test]
+async fn tone_screen_keeps_the_set_when_the_name_fails() {
+    let (service, transport) = stage3_service_with_timeout(Duration::from_millis(50)).await;
+    transport.drop_response_once(0x1032);
+    let screen = service.tone_screen().await.unwrap();
+    assert!(screen.tone_set.is_some());
+    assert!(screen.preset_name.is_none());
+}
+
+#[tokio::test]
 async fn set_lamp_with_device_not_found_on_pre_read_cleans_up() {
     let (service, transport) = stage3_service().await;
     transport.fail_next_write_with(BleError::DeviceNotFound(DeviceId("mock-nexg-se".into())));
