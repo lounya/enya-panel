@@ -101,9 +101,9 @@
           <Gauge size={16} />
           {m.nav_device()}
         </button>
+        <!-- The library is local, so Presets stays reachable without a guitar. -->
         <button
           class:active={screen === "presets"}
-          disabled={!store.connected}
           onclick={() => (screen = "presets")}
         >
           <Music size={16} />
