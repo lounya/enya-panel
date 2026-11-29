@@ -42,14 +42,14 @@
       return "-";
     }
     const device = source.device_name ?? source.device_id;
-    return `${source.bank}:${source.preset} ${device}`;
+    return `${source.bank + 1}:${source.preset + 1} ${device}`;
   }
 
   function pushLabel(): string {
     return target
       ? m.library_push_to({
-          bank: String(target.bank),
-          preset: String(target.preset),
+          bank: String(target.bank + 1),
+          preset: String(target.preset + 1),
         })
       : m.library_push();
   }
@@ -266,8 +266,8 @@
       <h3>{m.library_push()}</h3>
       <p class="muted">
         {m.library_push_confirm({
-          bank: String(target.bank),
-          preset: String(target.preset),
+          bank: String(target.bank + 1),
+          preset: String(target.preset + 1),
           name: pushing.name,
         })}
       </p>

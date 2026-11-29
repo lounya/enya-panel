@@ -232,13 +232,13 @@
         {pullTarget === selected
           ? m.library_pull_confirm_active({
               name: pullName,
-              bank: String(bank),
-              preset: String(pullTarget),
+              bank: String(bank + 1),
+              preset: String(pullTarget + 1),
             })
           : m.library_pull_confirm({
               name: pullName,
-              bank: String(bank),
-              preset: String(pullTarget),
+              bank: String(bank + 1),
+              preset: String(pullTarget + 1),
             })}
       </p>
       {#if store.errorText}
