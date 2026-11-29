@@ -1,16 +1,17 @@
 // Staged: the store and service tasks consume these before the branch merges.
 #![allow(dead_code, unused_imports)]
 
+mod json;
 mod name;
 mod path;
 mod store;
 mod time;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use enya_client::{LibraryPreset, LibraryPresetSummary};
+use enya_client::{LibraryImportResult, LibraryPreset, LibraryPresetSummary};
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) use path::{DbPath, resolve_db_path};
@@ -52,6 +53,10 @@ pub(crate) enum LibraryCommand {
         id: String,
         reply: oneshot::Sender<Result<(), LibraryError>>,
     },
+    Import {
+        path: PathBuf,
+        reply: oneshot::Sender<Result<LibraryImportResult, LibraryError>>,
+    },
 }
 
 impl Library {
@@ -77,7 +82,7 @@ impl Library {
                                 let _ = reply.send(store::get(&conn, &id));
                             }
                             LibraryCommand::Insert { preset, reply } => {
-                                let _ = reply.send(store::insert(&mut conn, preset));
+                                let _ = reply.send(store::insert(&conn, preset));
                             }
                             LibraryCommand::Rename { id, name, reply } => {
                                 let _ = reply.send(store::rename(&mut conn, &id, &name));
@@ -87,6 +92,9 @@ impl Library {
                             }
                             LibraryCommand::Delete { id, reply } => {
                                 let _ = reply.send(store::delete(&mut conn, &id));
+                            }
+                            LibraryCommand::Import { path, reply } => {
+                                let _ = reply.send(json::import(&mut conn, &path));
                             }
                         }
                     }
@@ -203,6 +211,14 @@ impl Library {
     pub(crate) async fn delete(&self, id: &str) -> Result<(), LibraryError> {
         self.call(|reply| LibraryCommand::Delete {
             id: id.into(),
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn import(&self, path: &Path) -> Result<LibraryImportResult, LibraryError> {
+        self.call(|reply| LibraryCommand::Import {
+            path: path.to_path_buf(),
             reply,
         })
         .await

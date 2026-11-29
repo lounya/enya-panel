@@ -136,7 +136,7 @@ pub(crate) fn get(conn: &Connection, id: &str) -> Result<LibraryPreset, LibraryE
 }
 
 pub(crate) fn insert(
-    conn: &mut Connection,
+    conn: &Connection,
     preset: NewLibraryPreset,
 ) -> Result<LibraryPreset, LibraryError> {
     validate_name(&preset.name)?;
@@ -535,8 +535,8 @@ mod tests {
 
     #[test]
     fn insert_and_get_round_trip() {
-        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
-        let inserted = insert(&mut conn, new_preset("Solo")).unwrap();
+        let (conn, _lock) = open(&DbPath::Memory).unwrap();
+        let inserted = insert(&conn, new_preset("Solo")).unwrap();
         assert_eq!(inserted.name, "Solo");
         assert_eq!(inserted.tone, tone());
         assert_eq!(inserted.source.as_ref().unwrap().bank, 1);
@@ -547,9 +547,9 @@ mod tests {
 
     #[test]
     fn insert_duplicate_name_gets_a_suffix() {
-        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
-        let first = insert(&mut conn, new_preset("Solo")).unwrap();
-        let second = insert(&mut conn, new_preset("Solo")).unwrap();
+        let (conn, _lock) = open(&DbPath::Memory).unwrap();
+        let first = insert(&conn, new_preset("Solo")).unwrap();
+        let second = insert(&conn, new_preset("Solo")).unwrap();
         assert_eq!(first.name, "Solo");
         assert_eq!(second.name, "Solo 2");
     }
@@ -582,9 +582,9 @@ mod tests {
 
     #[test]
     fn list_paginates() {
-        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let (conn, _lock) = open(&DbPath::Memory).unwrap();
         for name in ["One", "Two", "Three"] {
-            insert(&mut conn, new_preset(name)).unwrap();
+            insert(&conn, new_preset(name)).unwrap();
         }
         let (first, total) = list(&conn, 0, 2).unwrap();
         assert_eq!(total, 3);
@@ -596,8 +596,8 @@ mod tests {
     #[test]
     fn rename_rejects_a_taken_name_and_updates_the_timestamp() {
         let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
-        let first = insert(&mut conn, new_preset("Solo")).unwrap();
-        let second = insert(&mut conn, new_preset("Other")).unwrap();
+        let first = insert(&conn, new_preset("Solo")).unwrap();
+        let second = insert(&conn, new_preset("Other")).unwrap();
         assert!(matches!(
             rename(&mut conn, &first.id, "Other"),
             Err(LibraryError::NameTaken)
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn copy_suffixes_and_preserves_source() {
         let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
-        let original = insert(&mut conn, new_preset("Solo")).unwrap();
+        let original = insert(&conn, new_preset("Solo")).unwrap();
         let copy = copy(&mut conn, &original.id).unwrap();
         assert_eq!(copy.name, "Solo 2");
         assert_eq!(copy.source, original.source);
@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn insert_rejects_an_invalid_source() {
-        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let (conn, _lock) = open(&DbPath::Memory).unwrap();
         let mut preset = new_preset("Solo");
         preset.source = Some(enya_client::LibrarySource {
             device_id: String::new(),
@@ -686,7 +686,7 @@ mod tests {
             preset: 0,
         });
         assert!(matches!(
-            insert(&mut conn, preset),
+            insert(&conn, preset),
             Err(LibraryError::InvalidValue(_))
         ));
     }
