@@ -21,6 +21,15 @@ pub enum ServiceError {
     ConfirmationRequired,
     #[error("unavailable: {0}")]
     Unavailable(String),
+    #[error(
+        "{}",
+        gatt_cache_message(device, characteristic.as_deref(), property.as_deref())
+    )]
+    GattCacheStale {
+        device: String,
+        characteristic: Option<String>,
+        property: Option<String>,
+    },
     #[error("effect not applied: {details:?}")]
     EffectNotApplied { details: ApiErrorDetails },
     #[error("profile error: {0}")]
@@ -49,6 +58,7 @@ impl ServiceError {
             Self::Unsupported(_) => ApiErrorCode::Unsupported,
             Self::ConfirmationRequired => ApiErrorCode::ConfirmationRequired,
             Self::Unavailable(_) => ApiErrorCode::Unavailable,
+            Self::GattCacheStale { .. } => ApiErrorCode::Transport,
             Self::EffectNotApplied { .. } => ApiErrorCode::EffectNotApplied,
             Self::Ble(_) => ApiErrorCode::Transport,
             Self::Link(LinkError::ResponseTimeout) => ApiErrorCode::Timeout,
@@ -83,6 +93,28 @@ impl ServiceError {
         match self {
             Self::EffectNotApplied { details } => Some(details.clone()),
             _ => None,
+        }
+    }
+}
+
+fn gatt_cache_message(
+    device: &str,
+    characteristic: Option<&str>,
+    property: Option<&str>,
+) -> String {
+    let recovery = "remove the device in the system Bluetooth settings, scan and reconnect; pair only if the system requires it";
+    match (characteristic, property) {
+        (Some(characteristic), Some(property)) => {
+            format!(
+                "GATT cache for {device} has characteristic {characteristic} without the {property} property; {recovery}"
+            )
+        }
+        (Some(characteristic), None) => {
+            format!("GATT cache for {device} is missing characteristic {characteristic}; {recovery}")
+        }
+        (None, _) => {
+            "discovery returned no characteristics; retry, scan, and if it persists, remove and reconnect"
+                .to_string()
         }
     }
 }
@@ -130,5 +162,37 @@ mod tests {
             ServiceError::Plan(PlanError::Link(LinkError::PartialWrite)).code(),
             ApiErrorCode::Transport
         );
+    }
+
+    #[test]
+    fn gatt_cache_messages_name_the_problem() {
+        let missing = ServiceError::GattCacheStale {
+            device: "mock".into(),
+            characteristic: Some("0000ab0c-0000-1000-8000-00805f9b34fb".into()),
+            property: None,
+        };
+        assert_eq!(
+            missing.to_string(),
+            "GATT cache for mock is missing characteristic 0000ab0c-0000-1000-8000-00805f9b34fb; remove the device in the system Bluetooth settings, scan and reconnect; pair only if the system requires it"
+        );
+        let property = ServiceError::GattCacheStale {
+            device: "mock".into(),
+            characteristic: Some("0000ab0c-0000-1000-8000-00805f9b34fb".into()),
+            property: Some("write".into()),
+        };
+        assert_eq!(
+            property.to_string(),
+            "GATT cache for mock has characteristic 0000ab0c-0000-1000-8000-00805f9b34fb without the write property; remove the device in the system Bluetooth settings, scan and reconnect; pair only if the system requires it"
+        );
+        let empty = ServiceError::GattCacheStale {
+            device: "mock".into(),
+            characteristic: None,
+            property: None,
+        };
+        assert_eq!(
+            empty.to_string(),
+            "discovery returned no characteristics; retry, scan, and if it persists, remove and reconnect"
+        );
+        assert_eq!(empty.code(), ApiErrorCode::Transport);
     }
 }

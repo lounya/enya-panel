@@ -35,6 +35,7 @@ const MAX_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 const BUSY_RETRIES: u8 = 2;
 const BUSY_RETRY_DELAY: Duration = Duration::from_millis(10);
 const MIXER_WRITE_SETTLE: Duration = Duration::from_secs(4);
+const GATT_REDISCOVER_DELAY: Duration = Duration::from_millis(200);
 const STAGE3_DEVICE_NAME: &str = "ENYA_NEXG_SE";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,8 +159,8 @@ impl Service {
         self.scan_locked(timeout).await
     }
 
-    // The connect retry calls this without the public state checks.
-    #[allow(dead_code)]
+    // Must not be called while scan_guard is held: this acquires it itself.
+    // The connect retry calls this after the guard is released, before transport.connect.
     async fn scan_inner(&self, timeout: Duration) -> Result<Vec<DeviceSummary>, ServiceError> {
         let _guard = self.scan_guard.lock().await;
         self.scan_locked(timeout).await
@@ -248,37 +249,11 @@ impl Service {
         };
         let profile = self.profile_for(&summary)?.clone();
         let device_id = DeviceId(summary.id.clone());
-        let characteristics: Result<(CharacteristicId, CharacteristicId), ServiceError> = async {
-            self.transport.connect(&device_id).await?;
-            let discovered = self.transport.discover(&device_id).await?;
-            let write = discovered
-                .iter()
-                .find(|info| info.id == CharacteristicId(profile.write_uuid))
-                .map(|info| info.id)
-                .ok_or_else(|| {
-                    ServiceError::Internal(format!(
-                        "write characteristic missing for {}",
-                        summary.id
-                    ))
-                })?;
-            let notify = discovered
-                .iter()
-                .find(|info| info.id == CharacteristicId(profile.notify_uuid))
-                .map(|info| info.id)
-                .ok_or_else(|| {
-                    ServiceError::Internal(format!(
-                        "notify characteristic missing for {}",
-                        summary.id
-                    ))
-                })?;
-            self.transport.subscribe(&device_id, notify).await?;
-            Ok((write, notify))
-        }
-        .await;
+        let characteristics = self.connect_characteristics(&device_id, &profile).await;
         let (write_characteristic, notify_characteristic) = match characteristics {
             Ok(characteristics) => characteristics,
             Err(error) => {
-                let _ = self.transport.disconnect(&device_id).await;
+                self.best_effort_disconnect(&device_id).await;
                 slot.state = DeviceState::default();
                 slot.preset_cache = PresetCache::default();
                 return Err(error);
@@ -330,6 +305,86 @@ impl Service {
             device: Some(summary.clone()),
         };
         Ok(summary)
+    }
+
+    async fn connect_characteristics(
+        &self,
+        device: &DeviceId,
+        profile: &DeviceProfile,
+    ) -> Result<(CharacteristicId, CharacteristicId), ServiceError> {
+        let mut retried = false;
+        loop {
+            match self.connect_transport(device, profile).await {
+                Ok(characteristics) => return Ok(characteristics),
+                Err(ServiceError::Ble(BleError::DeviceNotFound(_))) if !retried => {
+                    retried = true;
+                    self.scan_inner(self.config.default_scan_timeout).await?;
+                    self.best_effort_disconnect(device).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn connect_transport(
+        &self,
+        device: &DeviceId,
+        profile: &DeviceProfile,
+    ) -> Result<(CharacteristicId, CharacteristicId), ServiceError> {
+        self.best_effort_disconnect(device).await;
+        self.transport.connect(device).await?;
+        let mut discovered = self.transport.discover(device).await?;
+        if discovered.is_empty() {
+            tokio::time::sleep(GATT_REDISCOVER_DELAY).await;
+            discovered = self.transport.discover(device).await?;
+            if discovered.is_empty() {
+                return Err(ServiceError::GattCacheStale {
+                    device: device.0.clone(),
+                    characteristic: None,
+                    property: None,
+                });
+            }
+        }
+        let write_uuid = profile.write_uuid;
+        let write = discovered
+            .iter()
+            .find(|info| info.id == CharacteristicId(write_uuid))
+            .ok_or_else(|| ServiceError::GattCacheStale {
+                device: device.0.clone(),
+                characteristic: Some(write_uuid.to_string()),
+                property: None,
+            })?;
+        if write.properties.write_without_response && !write.properties.write {
+            return Err(ServiceError::Unsupported(format!(
+                "write-without-response is not supported for {write_uuid}"
+            )));
+        }
+        if !write.properties.write {
+            return Err(ServiceError::GattCacheStale {
+                device: device.0.clone(),
+                characteristic: Some(write_uuid.to_string()),
+                property: Some("write".into()),
+            });
+        }
+        let write = write.id;
+        let notify_uuid = profile.notify_uuid;
+        let notify = discovered
+            .iter()
+            .find(|info| info.id == CharacteristicId(notify_uuid))
+            .ok_or_else(|| ServiceError::GattCacheStale {
+                device: device.0.clone(),
+                characteristic: Some(notify_uuid.to_string()),
+                property: None,
+            })?;
+        if !notify.properties.notify {
+            return Err(ServiceError::GattCacheStale {
+                device: device.0.clone(),
+                characteristic: Some(notify_uuid.to_string()),
+                property: Some("notify".into()),
+            });
+        }
+        self.transport.subscribe(device, notify.id).await?;
+        Ok((write, notify.id))
     }
 
     pub async fn disconnect(&self) -> Result<(), ServiceError> {

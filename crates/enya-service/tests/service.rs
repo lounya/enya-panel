@@ -1,4 +1,4 @@
-use enya_ble_api::{BleError, DeviceId, ScanEvent};
+use enya_ble_api::{BleError, CharacteristicProperties, DeviceId, ScanEvent};
 use enya_client::{
     ApiErrorCode, ApiErrorDetails, ApiValue, CapabilityValue, DeviceSelector, DeviceSummary,
     StateIssueReason,
@@ -375,6 +375,130 @@ async fn connect_failure_leaves_status_disconnected() {
         service.info().await.unwrap_err(),
         ServiceError::NotConnected
     ));
+}
+
+#[tokio::test]
+async fn missing_write_characteristic_is_gatt_cache_stale() {
+    let (service, transport) = nexg_se_service().await;
+    transport.omit_characteristic("0000ab0c-0000-1000-8000-00805f9b34fb");
+    let error = service.connect(DeviceSelector::Auto).await.unwrap_err();
+    assert!(matches!(error, ServiceError::GattCacheStale {
+        characteristic: Some(ref c), property: None, ..
+    } if c == "0000ab0c-0000-1000-8000-00805f9b34fb"));
+    assert_eq!(error.code(), ApiErrorCode::Transport);
+}
+
+#[tokio::test]
+async fn write_without_the_write_property_is_gatt_cache_stale() {
+    let (service, transport) = nexg_se_service().await;
+    transport.set_characteristic_properties(
+        "0000ab0c-0000-1000-8000-00805f9b34fb",
+        CharacteristicProperties {
+            write: false,
+            write_without_response: false,
+            notify: false,
+        },
+    );
+    let error = service.connect(DeviceSelector::Auto).await.unwrap_err();
+    assert!(matches!(error, ServiceError::GattCacheStale {
+        property: Some(ref p), ..
+    } if p == "write"));
+}
+
+#[tokio::test]
+async fn write_without_response_only_is_unsupported() {
+    let (service, transport) = nexg_se_service().await;
+    transport.set_characteristic_properties(
+        "0000ab0c-0000-1000-8000-00805f9b34fb",
+        CharacteristicProperties {
+            write: false,
+            write_without_response: true,
+            notify: false,
+        },
+    );
+    let error = service.connect(DeviceSelector::Auto).await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unsupported(message)
+        if message.contains("write-without-response")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_discovery_is_retried_once() {
+    let (service, transport) = nexg_se_service().await;
+    transport.empty_discover_times(1);
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_discovery_twice_is_gatt_cache_stale() {
+    let (service, transport) = nexg_se_service().await;
+    transport.empty_discover_times(2);
+    let error = service.connect(DeviceSelector::Auto).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::GattCacheStale {
+            characteristic: None,
+            property: None,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn device_not_found_on_connect_scans_and_retries_once() {
+    let (service, transport) = nexg_se_service().await;
+    transport.fail_connect_once();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test]
+async fn device_not_found_on_discover_scans_and_retries_once() {
+    let (service, transport) = nexg_se_service().await;
+    transport.fail_discover_once();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test]
+async fn device_not_found_on_subscribe_scans_and_retries_once() {
+    let (service, transport) = nexg_se_service().await;
+    transport.fail_subscribe_once();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+}
+
+#[tokio::test]
+async fn missing_notify_characteristic_is_gatt_cache_stale() {
+    let (service, transport) = nexg_se_service().await;
+    transport.omit_characteristic("0000ab0d-0000-1000-8000-00805f9b34fb");
+    let error = service.connect(DeviceSelector::Auto).await.unwrap_err();
+    assert!(matches!(error, ServiceError::GattCacheStale {
+        characteristic: Some(ref c), property: None, ..
+    } if c == "0000ab0d-0000-1000-8000-00805f9b34fb"));
+}
+
+#[tokio::test]
+async fn notify_without_the_notify_property_is_gatt_cache_stale() {
+    let (service, transport) = nexg_se_service().await;
+    transport.set_characteristic_properties(
+        "0000ab0d-0000-1000-8000-00805f9b34fb",
+        CharacteristicProperties {
+            write: false,
+            write_without_response: false,
+            notify: false,
+        },
+    );
+    let error = service.connect(DeviceSelector::Auto).await.unwrap_err();
+    assert!(matches!(error, ServiceError::GattCacheStale {
+        property: Some(ref p), ..
+    } if p == "notify"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn disconnect_timeout_does_not_block_the_next_connect() {
+    let (service, transport) = nexg_se_service().await;
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    transport.hang_disconnect();
+    service.disconnect().await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
 }
 
 #[tokio::test]

@@ -52,13 +52,44 @@ impl BtleplugTransport {
     }
 
     async fn peripheral(&self, id: &DeviceId) -> Result<Peripheral, BleError> {
-        self.state
-            .lock()
+        let cached = self.state.lock().await.peripherals.get(id).cloned();
+        if let Some(peripheral) = cached {
+            return Ok(peripheral);
+        }
+        let peripherals = self
+            .adapter
+            .peripherals()
             .await
-            .peripherals
-            .get(id)
-            .cloned()
-            .ok_or_else(|| BleError::DeviceNotFound(id.clone()))
+            .map_err(|error| BleError::Transport(error.to_string()))?;
+        let found = peripherals
+            .into_iter()
+            .find(|peripheral| peripheral.id().to_string() == id.0);
+        if let Some(peripheral) = found {
+            self.state
+                .lock()
+                .await
+                .peripherals
+                .insert(id.clone(), peripheral.clone());
+            return Ok(peripheral);
+        }
+        Err(BleError::DeviceNotFound(id.clone()))
+    }
+
+    async fn clear_device(&self, id: &DeviceId) {
+        let mut state = self.state.lock().await;
+        state.notification_tasks.retain(|(device, _), task| {
+            if device == id {
+                task.abort();
+                false
+            } else {
+                true
+            }
+        });
+        if let Some(task) = state.disconnect_tasks.remove(id) {
+            task.abort();
+        }
+        clear_device_cache(&mut state.characteristics, |(device, _)| device == id);
+        state.peripherals.remove(id);
     }
 
     async fn characteristic(
@@ -78,6 +109,13 @@ impl BtleplugTransport {
 
 fn cache_peripheral<T>(cache: &mut HashMap<DeviceId, T>, device: DeviceId, fresh: T) {
     cache.entry(device).or_insert(fresh);
+}
+
+fn clear_device_cache<K: Eq + std::hash::Hash, V>(
+    map: &mut HashMap<K, V>,
+    mut belongs_to_device: impl FnMut(&K) -> bool,
+) {
+    map.retain(|key, _| !belongs_to_device(key));
 }
 
 async fn emit_scan_event(
@@ -239,24 +277,36 @@ impl BleTransport for BtleplugTransport {
     }
 
     async fn disconnect(&self, id: &DeviceId) -> Result<(), BleError> {
-        let peripheral = self.peripheral(id).await?;
+        let cached = self.state.lock().await.peripherals.get(id).cloned();
+        let peripheral = match cached {
+            Some(peripheral) => Some(peripheral),
+            None => match self.adapter.peripherals().await {
+                Ok(peripherals) => peripherals
+                    .into_iter()
+                    .find(|peripheral| peripheral.id().to_string() == id.0),
+                Err(error) => {
+                    self.clear_device(id).await;
+                    return Err(BleError::Transport(error.to_string()));
+                }
+            },
+        };
+        // Clean before the physical disconnect: a failed or timed-out disconnect
+        // must still leave the cache and tasks clean for the next connect.
+        self.clear_device(id).await;
+        let Some(peripheral) = peripheral else {
+            return Err(BleError::DeviceNotFound(id.clone()));
+        };
+        if !peripheral
+            .is_connected()
+            .await
+            .map_err(|error| BleError::Transport(error.to_string()))?
+        {
+            return Err(BleError::NotConnected(id.clone()));
+        }
         peripheral
             .disconnect()
             .await
-            .map_err(|error| BleError::Transport(error.to_string()))?;
-        let mut state = self.state.lock().await;
-        state.notification_tasks.retain(|(device, _), task| {
-            if device == id {
-                task.abort();
-                false
-            } else {
-                true
-            }
-        });
-        if let Some(task) = state.disconnect_tasks.remove(id) {
-            task.abort();
-        }
-        Ok(())
+            .map_err(|error| BleError::Transport(error.to_string()))
     }
 
     async fn discover(&self, id: &DeviceId) -> Result<Vec<CharacteristicInfo>, BleError> {
@@ -359,5 +409,28 @@ mod tests {
         cache_peripheral(&mut cache, device.clone(), 1_u8);
         cache_peripheral(&mut cache, device.clone(), 2_u8);
         assert_eq!(cache.get(&device), Some(&1));
+    }
+
+    #[test]
+    fn clear_device_cache_removes_every_entry_for_the_device() {
+        let mut cache: HashMap<String, u8> = HashMap::new();
+        cache.insert("a1".into(), 1);
+        cache.insert("a2".into(), 2);
+        cache.insert("b".into(), 3);
+        clear_device_cache(&mut cache, |key| key.starts_with('a'));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get("b"), Some(&3));
+    }
+
+    #[test]
+    fn clear_device_cache_keeps_entries_of_other_devices() {
+        let characteristic = Uuid::parse_str("0000ab0c-0000-1000-8000-00805f9b34fb").unwrap();
+        let mut cache: HashMap<(String, Uuid), u8> = HashMap::new();
+        cache.insert(("a".into(), characteristic), 1);
+        cache.insert(("a".into(), Uuid::nil()), 2);
+        cache.insert(("b".into(), characteristic), 3);
+        clear_device_cache(&mut cache, |(device, _)| device == "a");
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get(&("b".into(), characteristic)), Some(&3));
     }
 }
