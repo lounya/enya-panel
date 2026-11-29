@@ -1,3 +1,4 @@
+use enya_ble_api::transport::TransportTimeouts;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy)]
@@ -6,6 +7,7 @@ pub struct ServiceConfig {
     pub profiles_toml: &'static str,
     pub default_scan_timeout: Duration,
     pub executor_timeout: Duration,
+    pub transport_timeouts: TransportTimeouts,
 }
 
 impl ServiceConfig {
@@ -15,6 +17,11 @@ impl ServiceConfig {
             profiles_toml: include_str!("../../../docs/protocols/models.toml"),
             default_scan_timeout: Duration::from_secs(5),
             executor_timeout: Duration::from_secs(15),
+            transport_timeouts: TransportTimeouts {
+                connect: Duration::from_secs(10),
+                discover: Duration::from_secs(5),
+                subscribe: Duration::from_secs(5),
+            },
         }
     }
 

@@ -1,3 +1,4 @@
+use enya_ble_api::transport::TransportTimeouts;
 use enya_ble_api::{BleError, CharacteristicProperties, DeviceId, ScanEvent};
 use enya_client::{
     ApiErrorCode, ApiErrorDetails, ApiValue, CapabilityValue, DeviceSelector, DeviceSummary,
@@ -56,6 +57,7 @@ async fn test_service_with_command_map(
         profiles_toml: VERIFIED_PROFILES,
         default_scan_timeout: Duration::from_millis(100),
         executor_timeout,
+        ..ServiceConfig::embedded()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
     (service, transport)
@@ -76,6 +78,18 @@ async fn test_service_with_timeout(
     executor_timeout: Duration,
 ) -> (Arc<Service>, Arc<CannedTransport>) {
     test_service_with_command_map(TEST_COMMANDS, executor_timeout).await
+}
+
+fn transport_config(connect: Duration) -> ServiceConfig {
+    ServiceConfig {
+        default_scan_timeout: Duration::from_millis(100),
+        transport_timeouts: TransportTimeouts {
+            connect,
+            discover: connect,
+            subscribe: connect,
+        },
+        ..ServiceConfig::embedded()
+    }
 }
 
 async fn nexg_se_service() -> (Arc<Service>, Arc<CannedTransport>) {
@@ -375,6 +389,98 @@ async fn connect_failure_leaves_status_disconnected() {
         service.info().await.unwrap_err(),
         ServiceError::NotConnected
     ));
+}
+
+#[tokio::test]
+async fn service_connect_uses_the_transport_budget() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    transport.delay_connect(Duration::from_secs(1));
+    let service = Service::new(
+        transport.clone(),
+        transport_config(Duration::from_millis(100)),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let error = service
+        .connect(DeviceSelector::Id {
+            id: NEXG2_DEVICE_ID.into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Ble(BleError::Timeout {
+            operation: "connect"
+        })
+    ));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn reconnect_uses_the_transport_budget() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let service = Service::new(
+        transport.clone(),
+        transport_config(Duration::from_millis(100)),
+    )
+    .unwrap();
+    service
+        .connect(DeviceSelector::Id {
+            id: NEXG2_DEVICE_ID.into(),
+        })
+        .await
+        .unwrap();
+    transport.delay_connect(Duration::from_secs(1));
+    transport.emit_disconnected();
+    sleep(Duration::from_millis(10)).await;
+    let started = std::time::Instant::now();
+    let error = service.state().await.unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(matches!(
+        error,
+        ServiceError::Plan(PlanError::Link(LinkError::Transport(BleError::Timeout {
+            operation: "connect"
+        })))
+    ));
+}
+
+#[tokio::test]
+async fn fast_connect_is_unchanged() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    let service = Service::new(transport.clone(), ServiceConfig::embedded()).unwrap();
+    let summary = service
+        .connect(DeviceSelector::Id {
+            id: NEXG2_DEVICE_ID.into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(summary.id, NEXG2_DEVICE_ID);
+}
+
+#[tokio::test]
+async fn hanging_discover_returns_a_timeout() {
+    let transport = Arc::new(CannedTransport::nexg2());
+    transport.delay_discover(Duration::from_secs(1));
+    let service = Service::new(
+        transport.clone(),
+        transport_config(Duration::from_millis(100)),
+    )
+    .unwrap();
+    let error = service
+        .connect(DeviceSelector::Id {
+            id: NEXG2_DEVICE_ID.into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Ble(BleError::Timeout {
+            operation: "discover"
+        })
+    ));
+    // Pre-connect cleanup, the decorator's timeout disconnect, and the
+    // service's own cleanup after connect_characteristics fails.
+    assert_eq!(transport.disconnect_count(), 3);
 }
 
 #[tokio::test]

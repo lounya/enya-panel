@@ -2,6 +2,7 @@ use crate::capability::{build_capability_views, is_stage3_id, is_tools_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
 use crate::get::command_for;
+use enya_ble_api::transport::TimeoutTransport;
 use enya_ble_api::{
     BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter,
 };
@@ -128,6 +129,8 @@ impl Service {
     ) -> Result<Self, ServiceError> {
         let command_map = Nexg2CommandMap::from_toml(config.command_map_toml)?;
         let profiles = ProfileStore::from_toml(config.profiles_toml)?;
+        let transport: Arc<dyn BleTransport> =
+            Arc::new(TimeoutTransport::new(transport, config.transport_timeouts));
         Ok(Self {
             transport,
             config,

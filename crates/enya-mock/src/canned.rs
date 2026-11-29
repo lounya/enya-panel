@@ -270,6 +270,10 @@ impl CannedTransport {
         self.inner.lock().unwrap().fail_disconnect = true;
     }
 
+    pub fn disconnect_count(&self) -> usize {
+        self.inner.lock().unwrap().disconnect_calls
+    }
+
     pub fn fail_connect(&self) {
         self.inner.lock().unwrap().fail_connect = true;
     }
