@@ -160,6 +160,21 @@ async fn stage3_service_with_timeout(
     (service, transport)
 }
 
+async fn stage3_service_with_snapshot_timeout(
+    snapshot_timeout: Duration,
+) -> (Arc<Service>, Arc<CannedTransport>) {
+    let transport = Arc::new(CannedTransport::nexg_se_identity());
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: ServiceConfig::embedded().profiles_toml,
+        snapshot_timeout,
+        ..ServiceConfig::embedded()
+    };
+    let service = Arc::new(Service::new(transport.clone(), config).unwrap());
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    (service, transport)
+}
+
 fn find<'a>(devices: &'a [DeviceSummary], id: &str) -> &'a DeviceSummary {
     devices
         .iter()
@@ -785,6 +800,59 @@ async fn concurrent_gets_do_not_interleave() {
         ApiValue::GlobalSettings(value) if value.battery == 75 && value.master_volume == 80
     ));
     assert_eq!(transport.max_in_flight(), 1);
+}
+
+#[tokio::test]
+async fn snapshot_timeout_returns_unavailable() {
+    let (service, transport) =
+        stage3_service_with_snapshot_timeout(Duration::from_millis(100)).await;
+    transport.set_response_delay(Duration::from_secs(1));
+    let started = std::time::Instant::now();
+    let error = service.state().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "snapshot_timeout"));
+    assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[tokio::test]
+async fn tone_and_presets_have_the_snapshot_budget() {
+    // A fresh service per call: the first timeout leaves a canceled pending
+    // that only Task 4 teaches the link to recover from.
+    let (service, transport) =
+        stage3_service_with_snapshot_timeout(Duration::from_millis(100)).await;
+    transport.set_response_delay(Duration::from_secs(1));
+    let started = std::time::Instant::now();
+    let error = service.tone().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "snapshot_timeout"));
+    assert!(started.elapsed() < Duration::from_millis(500));
+
+    let (service, transport) =
+        stage3_service_with_snapshot_timeout(Duration::from_millis(100)).await;
+    transport.set_response_delay(Duration::from_secs(1));
+    let started = std::time::Instant::now();
+    let error = service.presets().await.unwrap_err();
+    assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "snapshot_timeout"));
+    assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[tokio::test]
+async fn a_waiting_snapshot_includes_the_lock_wait_in_its_budget() {
+    let (service, transport) =
+        stage3_service_with_snapshot_timeout(Duration::from_millis(100)).await;
+    transport.set_response_delay(Duration::from_secs(1));
+    let first = tokio::spawn({
+        let service = service.clone();
+        async move { service.state().await }
+    });
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let started = std::time::Instant::now();
+    let second = service.tone().await;
+    assert!(
+        matches!(second, Err(ServiceError::Unavailable(reason)) if reason == "snapshot_timeout")
+    );
+    // 5 ms of the 100 ms budget is left after the lock releases; a fresh
+    // deadline would let the call run for another 100 ms.
+    assert!(started.elapsed() < Duration::from_millis(150));
+    let _ = first.await;
 }
 
 #[tokio::test]

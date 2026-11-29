@@ -475,143 +475,177 @@ impl Service {
     }
 
     pub async fn state(&self) -> Result<StateSnapshot, ServiceError> {
-        let mut slot = self.session.lock().await;
-        if let Err(error) = self.prepare_session(&mut slot).await {
-            return Err(self.normalize_session_error(&mut slot, error).await);
-        }
-        let previous = slot.state.clone();
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            // The first attempt keeps the previous base and the stage 3 blocks;
-            // a trigger retry starts from scratch so two connections never mix.
-            let mut state = if attempt == 1 {
-                DeviceState {
-                    mixer: None,
-                    tone_set: None,
-                    reset_status: None,
-                    wireless: None,
-                    lamp: None,
-                    ..previous.clone()
-                }
-            } else {
-                DeviceState::default()
-            };
-            let mut missing = Vec::new();
-            let mut base_missing = false;
-            for id in [
-                CommandId::GetVersion,
-                CommandId::GetActiveState,
-                CommandId::GetDeviceId,
-                CommandId::GetGlobalSettings,
-                CommandId::GetSoundConsole,
-                CommandId::GetSoundConsoleMode,
-                CommandId::GetToneSet,
-                CommandId::GetResetStatus,
-                CommandId::GetWirelessPair,
-                CommandId::GetLamp,
-            ] {
-                let outcome = {
-                    let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                    let plan = Self::read_plan(Command {
-                        id,
-                        params: CommandParams::None,
-                    });
-                    Self::execute_read(&session.executor, &plan).await
-                };
-                match outcome {
-                    Ok(PlanOutcome::Completed { events }) => {
-                        for event in &events {
-                            state.apply(event);
-                        }
+        let deadline = tokio::time::Instant::now() + self.config.snapshot_timeout;
+        let mut slot = match tokio::time::timeout_at(deadline, self.session.lock()).await {
+            Ok(slot) => slot,
+            Err(_) => return Err(ServiceError::Unavailable("snapshot_timeout".into())),
+        };
+        let result = tokio::time::timeout_at(deadline, async {
+            if let Err(error) = self.prepare_session(&mut slot).await {
+                return Err(self.normalize_session_error(&mut slot, error).await);
+            }
+            let previous = slot.state.clone();
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                // The first attempt keeps the previous base and the stage 3 blocks;
+                // a trigger retry starts from scratch so two connections never mix.
+                let mut state = if attempt == 1 {
+                    DeviceState {
+                        mixer: None,
+                        tone_set: None,
+                        reset_status: None,
+                        wireless: None,
+                        lamp: None,
+                        ..previous.clone()
                     }
-                    Err(error) => match issue_reason(&error) {
-                        Some(reason) => {
-                            base_missing |=
-                                is_base_command(id) && self.command_map.spec(id).is_some();
-                            missing.push(state_issue(id, reason));
+                } else {
+                    DeviceState::default()
+                };
+                let mut missing = Vec::new();
+                let mut base_missing = false;
+                for id in [
+                    CommandId::GetVersion,
+                    CommandId::GetActiveState,
+                    CommandId::GetDeviceId,
+                    CommandId::GetGlobalSettings,
+                    CommandId::GetSoundConsole,
+                    CommandId::GetSoundConsoleMode,
+                    CommandId::GetToneSet,
+                    CommandId::GetResetStatus,
+                    CommandId::GetWirelessPair,
+                    CommandId::GetLamp,
+                ] {
+                    let outcome = {
+                        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                        let plan = Self::read_plan(Command {
+                            id,
+                            params: CommandParams::None,
+                        });
+                        Self::execute_read(&session.executor, &plan).await
+                    };
+                    match outcome {
+                        Ok(PlanOutcome::Completed { events }) => {
+                            for event in &events {
+                                state.apply(event);
+                            }
                         }
-                        None => return Err(self.normalize_session_error(&mut slot, error).await),
-                    },
+                        Err(error) => match issue_reason(&error) {
+                            Some(reason) => {
+                                base_missing |=
+                                    is_base_command(id) && self.command_map.spec(id).is_some();
+                                missing.push(state_issue(id, reason));
+                            }
+                            None => {
+                                return Err(self.normalize_session_error(&mut slot, error).await);
+                            }
+                        },
+                    }
+                }
+                let triggered = match self.finish_read(&mut slot).await {
+                    Ok(triggered) => triggered,
+                    Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
+                };
+                if !triggered {
+                    if base_missing {
+                        slot.needs_resync = true;
+                    }
+                    slot.state = state.clone();
+                    return Ok(StateSnapshot { state, missing });
+                }
+                if attempt == 2 {
+                    return Err(ServiceError::Unavailable("resync".into()));
                 }
             }
-            let triggered = match self.finish_read(&mut slot).await {
-                Ok(triggered) => triggered,
-                Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
-            };
-            if !triggered {
-                if base_missing {
-                    slot.needs_resync = true;
-                }
-                slot.state = state.clone();
-                return Ok(StateSnapshot { state, missing });
-            }
-            if attempt == 2 {
-                return Err(ServiceError::Unavailable("resync".into()));
+        })
+        .await;
+        match result {
+            Ok(result) => result,
+            Err(_) => {
+                slot.needs_resync = true;
+                Self::invalidate_non_base(&mut slot);
+                Err(ServiceError::Unavailable("snapshot_timeout".into()))
             }
         }
     }
 
     pub async fn tone(&self) -> Result<ToneSnapshot, ServiceError> {
-        let mut slot = self.session.lock().await;
-        let previous = slot.state.tone;
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            // A trigger retry drops the partial block; the committed base stays.
-            let mut state = if attempt == 1 {
-                DeviceState {
-                    tone: previous,
-                    ..DeviceState::default()
-                }
-            } else {
-                DeviceState::default()
-            };
-            let mut missing = Vec::new();
-            for id in [
-                CommandId::GetGuitarEq,
-                CommandId::GetVoiceEq,
-                CommandId::GetBtEq,
-                CommandId::GetVoiceReverb,
-                CommandId::GetComp,
-                CommandId::GetDist,
-                CommandId::GetOctave,
-                CommandId::GetFx,
-                CommandId::GetDry,
-                CommandId::GetDelay,
-                CommandId::GetReverb,
-            ] {
-                let outcome = {
-                    let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                    let plan = Self::read_plan(Command {
-                        id,
-                        params: CommandParams::None,
-                    });
-                    Self::execute_read(&session.executor, &plan).await
-                };
-                match outcome {
-                    Ok(PlanOutcome::Completed { events }) => {
-                        for event in &events {
-                            state.apply(event);
-                        }
+        let deadline = tokio::time::Instant::now() + self.config.snapshot_timeout;
+        let mut slot = match tokio::time::timeout_at(deadline, self.session.lock()).await {
+            Ok(slot) => slot,
+            Err(_) => return Err(ServiceError::Unavailable("snapshot_timeout".into())),
+        };
+        let result = tokio::time::timeout_at(deadline, async {
+            let previous = slot.state.tone;
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                // A trigger retry drops the partial block; the committed base stays.
+                let mut state = if attempt == 1 {
+                    DeviceState {
+                        tone: previous,
+                        ..DeviceState::default()
                     }
-                    Err(error) => match issue_reason(&error) {
-                        Some(reason) => missing.push(state_issue(id, reason)),
-                        None => return Err(self.normalize_session_error(&mut slot, error).await),
-                    },
+                } else {
+                    DeviceState::default()
+                };
+                let mut missing = Vec::new();
+                for id in [
+                    CommandId::GetGuitarEq,
+                    CommandId::GetVoiceEq,
+                    CommandId::GetBtEq,
+                    CommandId::GetVoiceReverb,
+                    CommandId::GetComp,
+                    CommandId::GetDist,
+                    CommandId::GetOctave,
+                    CommandId::GetFx,
+                    CommandId::GetDry,
+                    CommandId::GetDelay,
+                    CommandId::GetReverb,
+                ] {
+                    let outcome = {
+                        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                        let plan = Self::read_plan(Command {
+                            id,
+                            params: CommandParams::None,
+                        });
+                        Self::execute_read(&session.executor, &plan).await
+                    };
+                    match outcome {
+                        Ok(PlanOutcome::Completed { events }) => {
+                            for event in &events {
+                                state.apply(event);
+                            }
+                        }
+                        Err(error) => match issue_reason(&error) {
+                            Some(reason) => missing.push(state_issue(id, reason)),
+                            None => {
+                                return Err(self.normalize_session_error(&mut slot, error).await);
+                            }
+                        },
+                    }
+                }
+                let triggered = match self.finish_read(&mut slot).await {
+                    Ok(triggered) => triggered,
+                    Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
+                };
+                if !triggered {
+                    let tone = state.tone.unwrap_or_default();
+                    slot.state.tone = Some(tone);
+                    return Ok(ToneSnapshot { tone, missing });
+                }
+                if attempt == 2 {
+                    return Err(ServiceError::Unavailable("resync".into()));
                 }
             }
-            let triggered = match self.finish_read(&mut slot).await {
-                Ok(triggered) => triggered,
-                Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
-            };
-            if !triggered {
-                let tone = state.tone.unwrap_or_default();
-                slot.state.tone = Some(tone);
-                return Ok(ToneSnapshot { tone, missing });
-            }
-            if attempt == 2 {
-                return Err(ServiceError::Unavailable("resync".into()));
+        })
+        .await;
+        match result {
+            Ok(result) => result,
+            Err(_) => {
+                slot.needs_resync = true;
+                Self::invalidate_non_base(&mut slot);
+                Err(ServiceError::Unavailable("snapshot_timeout".into()))
             }
         }
     }
@@ -691,46 +725,62 @@ impl Service {
     }
 
     pub async fn presets(&self) -> Result<Vec<ToneNameState>, ServiceError> {
-        let mut slot = self.session.lock().await;
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            // A trigger retry drops the partial map; the cache stays untouched.
-            let mut names = BTreeMap::new();
-            for bank in 0..4 {
-                for preset in 0..5 {
-                    let plan = Self::read_plan(Command {
-                        id: CommandId::GetToneName,
-                        params: CommandParams::ToneName { bank, preset },
-                    });
-                    let outcome = {
-                        let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
-                        Self::execute_read(&session.executor, &plan).await
-                    };
-                    match outcome {
-                        Ok(PlanOutcome::Completed { events }) => {
-                            for event in &events {
-                                if let Event::ToneName(name) = event {
-                                    names.insert((name.bank, name.preset), name.name.clone());
+        let deadline = tokio::time::Instant::now() + self.config.snapshot_timeout;
+        let mut slot = match tokio::time::timeout_at(deadline, self.session.lock()).await {
+            Ok(slot) => slot,
+            Err(_) => return Err(ServiceError::Unavailable("snapshot_timeout".into())),
+        };
+        let result = tokio::time::timeout_at(deadline, async {
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                // A trigger retry drops the partial map; the cache stays untouched.
+                let mut names = BTreeMap::new();
+                for bank in 0..4 {
+                    for preset in 0..5 {
+                        let plan = Self::read_plan(Command {
+                            id: CommandId::GetToneName,
+                            params: CommandParams::ToneName { bank, preset },
+                        });
+                        let outcome = {
+                            let session =
+                                slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                            Self::execute_read(&session.executor, &plan).await
+                        };
+                        match outcome {
+                            Ok(PlanOutcome::Completed { events }) => {
+                                for event in &events {
+                                    if let Event::ToneName(name) = event {
+                                        names.insert((name.bank, name.preset), name.name.clone());
+                                    }
                                 }
                             }
-                        }
-                        Err(error) => {
-                            return Err(self.normalize_session_error(&mut slot, error).await);
+                            Err(error) => {
+                                return Err(self.normalize_session_error(&mut slot, error).await);
+                            }
                         }
                     }
                 }
+                let triggered = match self.finish_read(&mut slot).await {
+                    Ok(triggered) => triggered,
+                    Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
+                };
+                if !triggered {
+                    slot.preset_cache.replace(names);
+                    return Ok(slot.preset_cache.to_vec());
+                }
+                if attempt == 2 {
+                    return Err(ServiceError::Unavailable("resync".into()));
+                }
             }
-            let triggered = match self.finish_read(&mut slot).await {
-                Ok(triggered) => triggered,
-                Err(error) => return Err(self.normalize_session_error(&mut slot, error).await),
-            };
-            if !triggered {
-                slot.preset_cache.replace(names);
-                return Ok(slot.preset_cache.to_vec());
-            }
-            if attempt == 2 {
-                return Err(ServiceError::Unavailable("resync".into()));
+        })
+        .await;
+        match result {
+            Ok(result) => result,
+            Err(_) => {
+                slot.needs_resync = true;
+                Self::invalidate_non_base(&mut slot);
+                Err(ServiceError::Unavailable("snapshot_timeout".into()))
             }
         }
     }
