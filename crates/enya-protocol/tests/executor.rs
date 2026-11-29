@@ -972,6 +972,33 @@ async fn needs_resync_is_emitted_once_per_dirty_transition() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn disconnected_drain_drops_queued_transport_events() {
+    let transport = Arc::new(MockTransport::new());
+    let map = test_map();
+    let (link, mut events) = spawn_link(transport.clone(), map, config());
+    transport.emit_disconnected();
+    transport.emit_disconnected();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Disconnected
+    ));
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::NeedsResync
+    ));
+    tokio::task::yield_now().await;
+    assert!(
+        events.try_recv().is_err(),
+        "the queued second Disconnected was not drained"
+    );
+    link.reconnect().await.unwrap();
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        LinkEvent::Reconnected
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn reconnect_checks_both_characteristics() {
     let transport = Arc::new(MockTransport::new());
     transport.omit_characteristic("0000ab0d-0000-1000-8000-00805f9b34fb");
