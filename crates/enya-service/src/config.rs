@@ -1,9 +1,10 @@
 use enya_ble_api::transport::TransportTimeouts;
+use std::path::PathBuf;
 use std::time::Duration;
 
 const DEFAULT_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ServiceConfig {
     pub command_map_toml: &'static str,
     pub profiles_toml: &'static str,
@@ -11,6 +12,7 @@ pub struct ServiceConfig {
     pub executor_timeout: Duration,
     pub snapshot_timeout: Duration,
     pub transport_timeouts: TransportTimeouts,
+    pub db_path: Option<PathBuf>,
 }
 
 impl ServiceConfig {
@@ -26,6 +28,7 @@ impl ServiceConfig {
                 discover: Duration::from_secs(5),
                 subscribe: Duration::from_secs(5),
             },
+            db_path: None,
         }
     }
 
@@ -35,6 +38,7 @@ impl ServiceConfig {
             // The embedded profiles stay unverified until the hardware prologue,
             // so the mock uses the test copy with nexg2/0 marked verified.
             profiles_toml: include_str!("../tests/fixtures/stage2-models-verified.toml"),
+            db_path: Some(PathBuf::from(":memory:")),
             ..Self::embedded()
         }
     }
@@ -54,4 +58,22 @@ fn snapshot_timeout_default() -> Duration {
 #[cfg(not(debug_assertions))]
 fn snapshot_timeout_default() -> Duration {
     DEFAULT_SNAPSHOT_TIMEOUT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_config_resolves_the_database_at_open_time() {
+        assert_eq!(ServiceConfig::embedded().db_path, None);
+    }
+
+    #[test]
+    fn mock_config_uses_memory() {
+        assert_eq!(
+            ServiceConfig::mock().db_path,
+            Some(PathBuf::from(":memory:"))
+        );
+    }
 }

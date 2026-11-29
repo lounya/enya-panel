@@ -1,3 +1,5 @@
+mod library;
+
 pub mod capability;
 pub mod config;
 pub mod error;

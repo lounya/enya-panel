@@ -43,6 +43,8 @@ pub enum DaemonError {
 pub struct Args {
     #[arg(long)]
     pub socket_path: Option<PathBuf>,
+    #[arg(long)]
+    pub db_path: Option<PathBuf>,
     #[cfg(debug_assertions)]
     #[arg(long)]
     pub mock: bool,
@@ -58,6 +60,7 @@ pub enum RunOutcome {
 }
 
 pub async fn run(args: Args) -> Result<RunOutcome, DaemonError> {
+    validate_db_path_arg(args.db_path.as_deref())?;
     let paths = SocketPaths::resolve(args.socket_path.as_deref());
     paths.ensure_parent()?;
 
@@ -136,16 +139,32 @@ async fn make_transport(_args: &Args) -> Result<Arc<dyn BleTransport>, DaemonErr
 
 #[cfg(debug_assertions)]
 fn service_config(args: &Args) -> ServiceConfig {
-    if args.mock || args.mock_nexg2 {
+    let mut config = if args.mock || args.mock_nexg2 {
         ServiceConfig::mock()
     } else {
         ServiceConfig::embedded()
-    }
+    };
+    config.db_path = args.db_path.clone().or(config.db_path);
+    config
 }
 
 #[cfg(not(debug_assertions))]
-fn service_config(_args: &Args) -> ServiceConfig {
-    ServiceConfig::embedded()
+fn service_config(args: &Args) -> ServiceConfig {
+    let mut config = ServiceConfig::embedded();
+    config.db_path = args.db_path.clone();
+    config
+}
+
+fn validate_db_path_arg(path: Option<&Path>) -> Result<(), ServiceError> {
+    if let Some(path) = path
+        && path != Path::new(":memory:")
+        && !path.is_absolute()
+    {
+        return Err(ServiceError::InvalidArgument(
+            "--db-path must be absolute".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn bind_socket(path: &Path) -> Result<UnixListener, DaemonError> {
@@ -532,5 +551,23 @@ async fn dispatch_request(
         ApiRequest::Shutdown => Err(ServiceError::InvalidArgument(
             "unexpected shutdown request".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_db_path_is_a_startup_error() {
+        let error = validate_db_path_arg(Some(Path::new("enya.sqlite3"))).unwrap_err();
+        assert!(matches!(error, ServiceError::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn absolute_and_memory_db_paths_are_accepted() {
+        assert!(validate_db_path_arg(Some(Path::new("/tmp/enya.sqlite3"))).is_ok());
+        assert!(validate_db_path_arg(Some(Path::new(":memory:"))).is_ok());
+        assert!(validate_db_path_arg(None).is_ok());
     }
 }
