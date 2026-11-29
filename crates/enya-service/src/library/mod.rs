@@ -57,7 +57,8 @@ impl Library {
                 Err(error)
             }
             Err(_) => {
-                let _ = thread.join();
+                // Drop the sender so a late actor exits; joining could block past the 5s budget.
+                drop(tx);
                 Err(LibraryError::Unavailable(
                     "the library thread did not start".into(),
                 ))
@@ -157,5 +158,42 @@ impl LibraryError {
             Self::NewerSchema => "library.newer_schema",
             Self::Locked => "library.locked",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn open_error(path: &Path) -> LibraryError {
+        match Library::open(Some(path.to_path_buf())) {
+            Ok(library) => {
+                library.shutdown();
+                panic!("opening {path:?} should fail");
+            }
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn second_open_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("enya.sqlite3");
+        let first = Library::open(Some(path.clone())).unwrap();
+        let error = open_error(&path);
+        assert!(matches!(error, LibraryError::Locked));
+        first.shutdown();
+    }
+
+    #[test]
+    fn newer_schema_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("enya.sqlite3");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        drop(conn);
+        let error = open_error(&path);
+        assert!(matches!(error, LibraryError::NewerSchema));
     }
 }
