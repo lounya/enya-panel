@@ -2579,8 +2579,13 @@ async fn failed_resync_keeps_needs_resync_and_retries_on_next_call() {
     transport.drop_response_once(0x0000);
     let error = service.info().await.unwrap_err();
     assert_eq!(error.code(), ApiErrorCode::Timeout);
+    assert!(
+        service.test_snapshot().await.needs_resync,
+        "a failed resync must keep needs_resync set"
+    );
     let info = service.info().await.unwrap();
     assert_eq!(info.version.device_name, "ENYA_NEXG_SE");
+    assert!(!service.test_snapshot().await.needs_resync);
 }
 
 #[tokio::test]
@@ -3176,6 +3181,32 @@ async fn switch_mismatch_clears_the_mixer() {
         .await
         .unwrap_err();
     assert!(matches!(error, ServiceError::Unavailable(reason) if reason == "ambiguous_read_back"));
+    assert!(service.test_snapshot().await.state.mixer.is_none());
+}
+
+#[tokio::test]
+async fn switch_expected_mismatch_clears_the_mixer() {
+    let (service, transport) = stage3_service().await;
+    service.state().await.unwrap();
+    assert!(service.test_snapshot().await.state.mixer.is_some());
+    transport.set_console_mode_payload(vec![0, 0, 0, 0]);
+    // Pre-read plus both read-backs; all three report switch off.
+    transport.queue_console_mode_payload(vec![0, 0, 0, 0]);
+    transport.queue_console_mode_payload(vec![0, 0, 0, 0]);
+    transport.queue_console_mode_payload(vec![0, 0, 0, 0]);
+    let error = service
+        .set_capability(&cap("mixer.switch"), CapabilityValue::Boolean(true), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::Capability {
+                expected: CapabilityValue::Boolean(true),
+                actual: CapabilityValue::Boolean(false)
+            }
+        }
+    ));
     assert!(service.test_snapshot().await.state.mixer.is_none());
 }
 
