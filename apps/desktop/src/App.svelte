@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Cable, Gauge, Languages, Music, Settings as SettingsIcon, SlidersHorizontal, Waves, Wifi, WifiOff, Wrench } from "lucide-svelte";
   import { onMount } from "svelte";
+  import LibraryEditor from "./components/LibraryEditor.svelte";
   import { m } from "./lib/paraglide/messages.js";
   import { getPath } from "./lib/state_paths";
   import { PanelStore } from "./lib/store.svelte";
@@ -55,123 +56,136 @@
 
 {#key store.locale}
   <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <Music size={18} />
-        <h1>{m.app_title()}</h1>
-      </div>
-      <div class="readouts">
-        <span class="chip">
-          {#if store.connection === "offline"}
-            <WifiOff size={15} />
-            {m.app_offline()}
-          {:else}
-            <Wifi size={15} />
-            {store.connection === "connected" ? m.device_connected() : m.app_online()}
-          {/if}
-        </span>
-        <span class="chip">
-          <Gauge size={15} />
-          {store.device?.name ?? m.device_unknown()}
-        </span>
-        <span class="chip">
-          {m.app_battery()}: {batteryLabel()}
-        </span>
-        <span class="chip">
-          {m.app_active_state()}: {activeState ?? "-"}
-        </span>
-        <button class="language" onclick={() => store.toggleLocale()} title={m.app_language()}>
-          <Languages size={15} />
-          {store.locale === "en" ? "RU" : "EN"}
-        </button>
-      </div>
-    </header>
-
-    <div class="body">
-      <nav class="sidebar" aria-label={m.app_title()}>
-        <button class:active={screen === "connect"} onclick={() => (screen = "connect")}>
-          <Cable size={16} />
-          {m.nav_connect()}
-        </button>
-        <button
-          class:active={screen === "device"}
-          disabled={!store.connected}
-          onclick={() => (screen = "device")}
-        >
-          <Gauge size={16} />
-          {m.nav_device()}
-        </button>
-        <!-- The library is local, so Presets stays reachable without a guitar. -->
-        <button
-          class:active={screen === "presets"}
-          onclick={() => (screen = "presets")}
-        >
-          <Music size={16} />
-          {m.nav_presets()}
-        </button>
-        <button
-          class:active={screen === "tone"}
-          disabled={!store.connected}
-          onclick={() => (screen = "tone")}
-        >
-          <Waves size={16} />
-          {m.nav_tone()}
-        </button>
-        <button
-          class:active={screen === "mixer"}
-          disabled={!store.connected}
-          onclick={() => (screen = "mixer")}
-        >
-          <SlidersHorizontal size={16} />
-          {m.nav_mixer()}
-        </button>
-        {#if hasTools}
-          <button
-            class:active={screen === "tools"}
-            disabled={!store.connected}
-            onclick={() => (screen = "tools")}
-          >
-            <Wrench size={16} />
-            {m.nav_tools()}
+    <div
+      class="shell"
+      inert={store.libraryEditor !== null || store.libraryEditorError !== null || store.libraryEditorLoading}
+      aria-hidden={store.libraryEditor !== null || store.libraryEditorError !== null || store.libraryEditorLoading ? "true" : undefined}
+    >
+      <header class="topbar">
+        <div class="brand">
+          <Music size={18} />
+          <h1>{m.app_title()}</h1>
+        </div>
+        <div class="readouts">
+          <span class="chip">
+            {#if store.connection === "offline"}
+              <WifiOff size={15} />
+              {m.app_offline()}
+            {:else}
+              <Wifi size={15} />
+              {store.connection === "connected" ? m.device_connected() : m.app_online()}
+            {/if}
+          </span>
+          <span class="chip">
+            <Gauge size={15} />
+            {store.device?.name ?? m.device_unknown()}
+          </span>
+          <span class="chip">
+            {m.app_battery()}: {batteryLabel()}
+          </span>
+          <span class="chip">
+            {m.app_active_state()}: {activeState ?? "-"}
+          </span>
+          <button class="language" onclick={() => store.toggleLocale()} title={m.app_language()}>
+            <Languages size={15} />
+            {store.locale === "en" ? "RU" : "EN"}
           </button>
-        {/if}
-        <button
-          class:active={screen === "settings"}
-          disabled={!store.connected}
-          onclick={() => (screen = "settings")}
-        >
-          <SettingsIcon size={16} />
-          {m.nav_settings()}
-        </button>
-      </nav>
+        </div>
+      </header>
 
-      <main>
-        {#if store.errorText}
-          <p class="error" role="alert">{store.errorText}</p>
-        {/if}
+      <div class="body">
+        <nav class="sidebar" aria-label={m.app_title()}>
+          <button class:active={screen === "connect"} onclick={() => (screen = "connect")}>
+            <Cable size={16} />
+            {m.nav_connect()}
+          </button>
+          <button
+            class:active={screen === "device"}
+            disabled={!store.connected}
+            onclick={() => (screen = "device")}
+          >
+            <Gauge size={16} />
+            {m.nav_device()}
+          </button>
+          <!-- The library is local, so Presets stays reachable without a guitar. -->
+          <button
+            class:active={screen === "presets"}
+            onclick={() => (screen = "presets")}
+          >
+            <Music size={16} />
+            {m.nav_presets()}
+          </button>
+          <button
+            class:active={screen === "tone"}
+            disabled={!store.connected}
+            onclick={() => (screen = "tone")}
+          >
+            <Waves size={16} />
+            {m.nav_tone()}
+          </button>
+          <button
+            class:active={screen === "mixer"}
+            disabled={!store.connected}
+            onclick={() => (screen = "mixer")}
+          >
+            <SlidersHorizontal size={16} />
+            {m.nav_mixer()}
+          </button>
+          {#if hasTools}
+            <button
+              class:active={screen === "tools"}
+              disabled={!store.connected}
+              onclick={() => (screen = "tools")}
+            >
+              <Wrench size={16} />
+              {m.nav_tools()}
+            </button>
+          {/if}
+          <button
+            class:active={screen === "settings"}
+            disabled={!store.connected}
+            onclick={() => (screen = "settings")}
+          >
+            <SettingsIcon size={16} />
+            {m.nav_settings()}
+          </button>
+        </nav>
 
-        {#if screen === "connect"}
-          <Connect {store} onconnected={() => (screen = "device")} />
-        {:else if screen === "device"}
-          <Device {store} />
-        {:else if screen === "tone"}
-          <Tone {store} />
-        {:else if screen === "tools"}
-          <Tools {store} />
-        {:else if screen === "mixer"}
-          <Mixer {store} />
-        {:else if screen === "presets"}
-          <Presets {store} />
-        {:else}
-          <Settings {store} />
-        {/if}
-      </main>
+        <main>
+          {#if store.errorText}
+            <p class="error" role="alert">{store.errorText}</p>
+          {/if}
+
+          {#if screen === "connect"}
+            <Connect {store} onconnected={() => (screen = "device")} />
+          {:else if screen === "device"}
+            <Device {store} />
+          {:else if screen === "tone"}
+            <Tone {store} />
+          {:else if screen === "tools"}
+            <Tools {store} />
+          {:else if screen === "mixer"}
+            <Mixer {store} />
+          {:else if screen === "presets"}
+            <Presets {store} />
+          {:else}
+            <Settings {store} />
+          {/if}
+        </main>
+      </div>
     </div>
+    {#if store.libraryEditor || store.libraryEditorError || store.libraryEditorLoading}
+      <LibraryEditor {store} />
+    {/if}
   </div>
 {/key}
 
 <style>
   .app {
+    min-height: 100vh;
+  }
+
+  .shell {
     display: flex;
     flex-direction: column;
     min-height: 100vh;
