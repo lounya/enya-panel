@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ApiValue, CapabilityValue,
-    Client, ClientError, ClientMessage, DeviceInfo, DeviceSelector, DeviceSummary, ServerMessage,
-    connect_or_spawn_with_daemon, lock_path_for, read_message, write_message,
+    Client, ClientError, ClientMessage, DeviceInfo, DeviceSelector, DeviceSummary, ProfileSource,
+    ServerMessage, connect_or_spawn_with_daemon, lock_path_for, read_message, write_message,
 };
 use enya_core::CapabilityId;
 use tempfile::TempDir;
@@ -789,6 +789,81 @@ async fn library_requests_work_without_a_guitar() {
             ));
         }
         other => panic!("unexpected get error: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn library_editor_requests_work_without_a_guitar() {
+    let daemon = Daemon::spawn_nexg2();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+
+    let created = match client
+        .call(ApiRequest::LibraryCreate {
+            name: "Editor Proof".into(),
+            tone: None,
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryPreset { preset } => preset,
+        other => panic!("unexpected create response: {other:?}"),
+    };
+    assert_eq!(created.name, "Editor Proof");
+    assert_eq!(created.tone.dry.as_ref().unwrap().level, 100);
+
+    match client
+        .call(ApiRequest::LibraryCapabilities {
+            preset_id: Some(created.id.clone()),
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryCapabilities {
+            profile_source,
+            neutral_tone,
+            ..
+        } => {
+            assert_eq!(profile_source, ProfileSource::Default);
+            assert_eq!(neutral_tone.dry.unwrap().level, 100);
+        }
+        other => panic!("unexpected capabilities response: {other:?}"),
+    }
+
+    let mut edited = created.tone;
+    edited.dist.as_mut().unwrap().gain = 66;
+    let updated = match client
+        .call(ApiRequest::LibraryUpdate {
+            id: created.id.clone(),
+            tone: edited,
+            expected_updated_at: Some(created.updated_at.clone()),
+        })
+        .await
+        .unwrap()
+    {
+        ApiResponse::LibraryPreset { preset } => preset,
+        other => panic!("unexpected update response: {other:?}"),
+    };
+    assert_eq!(updated.tone.dist.unwrap().gain, 66);
+
+    let error = client
+        .call(ApiRequest::LibraryUpdate {
+            id: created.id,
+            tone: created.tone,
+            expected_updated_at: Some("2000-01-01T00:00:00Z".into()),
+        })
+        .await
+        .unwrap_err();
+    match error {
+        ClientError::Api(error) => {
+            assert_eq!(error.code, ApiErrorCode::Library);
+            assert!(matches!(
+                error.details,
+                Some(ApiErrorDetails::Reason { reason })
+                    if reason == "library.conflict"
+            ));
+        }
+        other => panic!("unexpected update error: {other:?}"),
     }
 }
 

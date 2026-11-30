@@ -568,11 +568,28 @@ async fn dispatch_request(
             .library_export(&path, ids, overwrite)
             .await
             .map(|exported| ApiResponse::LibraryExport { exported }),
-        ApiRequest::LibraryCapabilities { .. }
-        | ApiRequest::LibraryUpdate { .. }
-        | ApiRequest::LibraryCreate { .. } => Err(ServiceError::Unavailable(
-            "library editor dispatch is not wired yet".into(),
-        )),
+        ApiRequest::LibraryCapabilities { preset_id } => service
+            .library_capabilities(preset_id.as_deref())
+            .await
+            .map(|info| ApiResponse::LibraryCapabilities {
+                profile_id: info.profile_id,
+                hardware_verified: info.hardware_verified,
+                profile_source: info.profile_source,
+                capabilities: info.capabilities,
+                neutral_tone: info.neutral_tone,
+            }),
+        ApiRequest::LibraryUpdate {
+            id,
+            tone,
+            expected_updated_at,
+        } => service
+            .library_update(&id, tone, expected_updated_at)
+            .await
+            .map(|preset| ApiResponse::LibraryPreset { preset }),
+        ApiRequest::LibraryCreate { name, tone } => service
+            .library_create(&name, tone)
+            .await
+            .map(|preset| ApiResponse::LibraryPreset { preset }),
         ApiRequest::PresetPull { bank, preset } => service
             .preset_pull(bank, preset)
             .await
