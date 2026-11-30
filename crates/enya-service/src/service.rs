@@ -2786,7 +2786,9 @@ impl Service {
 
     pub async fn library_get(&self, id: &str) -> Result<LibraryPreset, ServiceError> {
         let library = self.library()?;
-        library.get(id).await.map_err(library_service_error)
+        let record = library.get(id).await.map_err(library_service_error)?;
+        ensure_complete_tone(&record.tone)?;
+        Ok(record)
     }
 
     fn library_capability_views(&self, profile: &DeviceProfile) -> Vec<CapabilityView> {
@@ -2877,6 +2879,53 @@ impl Service {
         let library = self.library()?;
         library
             .export(std::path::Path::new(path), ids, overwrite)
+            .await
+            .map_err(library_service_error)
+    }
+
+    pub async fn library_update(
+        &self,
+        id: &str,
+        tone: ToneState,
+        expected_updated_at: Option<String>,
+    ) -> Result<LibraryPreset, ServiceError> {
+        let record = self.library_get(id).await?;
+        if let Some(expected) = expected_updated_at.as_deref()
+            && expected != record.updated_at
+        {
+            return Err(library_service_error(LibraryError::Conflict));
+        }
+        let (profile, _) = self.profile_for_library(&record);
+        ensure_complete_tone(&tone)?;
+        validate_snapshot_against_profile(&tone, profile)?;
+        let library = self.library()?;
+        library
+            .update_tone(id, tone, expected_updated_at.as_deref())
+            .await
+            .map_err(library_service_error)
+    }
+
+    pub async fn library_create(
+        &self,
+        name: &str,
+        tone: Option<ToneState>,
+    ) -> Result<LibraryPreset, ServiceError> {
+        validate_preset_name(name).map_err(|error| ServiceError::Library {
+            reason: "library.invalid_name".into(),
+            message: error.to_string(),
+        })?;
+        let tone = tone.unwrap_or_else(neutral_tone);
+        ensure_complete_tone(&tone)?;
+        let profile = self.default_profile();
+        validate_snapshot_against_profile(&tone, profile)?;
+        let library = self.library()?;
+        library
+            .insert(NewLibraryPreset {
+                name: name.into(),
+                tone,
+                source: None,
+                captured_at: None,
+            })
             .await
             .map_err(library_service_error)
     }
@@ -4706,6 +4755,24 @@ impl Service {
         let library = self.library()?;
         let preset = library
             .insert(NewLibraryPreset {
+                name: name.into(),
+                tone,
+                source: None,
+                captured_at: Some(crate::library::now_timestamp()),
+            })
+            .await
+            .map_err(library_service_error)?;
+        Ok(preset.id)
+    }
+
+    pub async fn test_insert_incomplete_library_preset(
+        &self,
+        name: &str,
+        tone: enya_core::ToneState,
+    ) -> Result<String, ServiceError> {
+        let library = self.library()?;
+        let preset = library
+            .insert_unchecked(NewLibraryPreset {
                 name: name.into(),
                 tone,
                 source: None,

@@ -38,11 +38,11 @@ pub(crate) enum LibraryCommand {
         preset: NewLibraryPreset,
         reply: oneshot::Sender<Result<LibraryPreset, LibraryError>>,
     },
-    // FIXME: drop this expect once the daemon editor dispatch calls update_tone.
-    #[expect(
-        dead_code,
-        reason = "constructed only by the daemon editor dispatch, which is not wired yet"
-    )]
+    #[cfg(any(test, debug_assertions))]
+    InsertUnchecked {
+        preset: NewLibraryPreset,
+        reply: oneshot::Sender<Result<LibraryPreset, LibraryError>>,
+    },
     UpdateTone {
         id: String,
         tone: ToneState,
@@ -98,6 +98,10 @@ impl Library {
                             }
                             LibraryCommand::Insert { preset, reply } => {
                                 let _ = reply.send(store::insert(&conn, preset));
+                            }
+                            #[cfg(any(test, debug_assertions))]
+                            LibraryCommand::InsertUnchecked { preset, reply } => {
+                                let _ = reply.send(store::insert_unchecked(&conn, preset));
                             }
                             LibraryCommand::UpdateTone {
                                 id,
@@ -223,11 +227,15 @@ impl Library {
             .await
     }
 
-    // FIXME: drop this expect once the daemon editor dispatch calls update_tone.
-    #[expect(
-        dead_code,
-        reason = "called only by the daemon editor dispatch, which is not wired yet"
-    )]
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) async fn insert_unchecked(
+        &self,
+        preset: NewLibraryPreset,
+    ) -> Result<LibraryPreset, LibraryError> {
+        self.call(|reply| LibraryCommand::InsertUnchecked { preset, reply })
+            .await
+    }
+
     pub(crate) async fn update_tone(
         &self,
         id: &str,

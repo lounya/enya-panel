@@ -4780,6 +4780,199 @@ async fn neutral_tone_is_audible_and_complete() {
     }
 }
 
+#[tokio::test]
+async fn library_update_changes_only_the_tone() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset_with_source(
+            "Solo",
+            complete_tone(),
+            Some(LibrarySource {
+                device_id: "dev".into(),
+                device_name: Some("NEXG2 System".into()),
+                bank: 1,
+                preset: 0,
+            }),
+        )
+        .await
+        .unwrap();
+    let before = service.library_get(&id).await.unwrap();
+    let mut edited = complete_tone();
+    edited.dist.as_mut().unwrap().gain = 77;
+    let after = service
+        .library_update(&id, edited, Some(before.updated_at.clone()))
+        .await
+        .unwrap();
+    assert_eq!(after.name, before.name);
+    assert_eq!(after.source, before.source);
+    assert_eq!(after.captured_at, before.captured_at);
+    assert_eq!(after.created_at, before.created_at);
+    assert_eq!(after.tone.dist.unwrap().gain, 77);
+}
+
+#[tokio::test]
+async fn library_update_uses_the_fallback_profile_for_an_unsupported_source() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset_with_source(
+            "Solo",
+            complete_tone(),
+            Some(LibrarySource {
+                device_id: "dev".into(),
+                device_name: Some("ENYA_NEXG_SE".into()),
+                bank: 1,
+                preset: 0,
+            }),
+        )
+        .await
+        .unwrap();
+    let caps = service.library_capabilities(Some(&id)).await.unwrap();
+    assert_eq!(caps.profile_source, ProfileSource::Fallback);
+    let updated = service
+        .library_update(&id, complete_tone(), None)
+        .await
+        .unwrap();
+    assert_eq!(updated.name, "Solo");
+}
+
+#[tokio::test]
+async fn library_update_rejects_a_stale_timestamp() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    let before = service.library_get(&id).await.unwrap();
+    // now_timestamp has second precision, so cross a second boundary.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    service
+        .library_update(&id, complete_tone(), Some(before.updated_at.clone()))
+        .await
+        .unwrap();
+    let error = service
+        .library_update(&id, complete_tone(), Some(before.updated_at))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.conflict"
+    ));
+}
+
+#[tokio::test]
+async fn library_update_rejects_a_missing_record_and_an_incomplete_tone() {
+    let (service, _transport) = service_with_memory_library().await;
+    assert!(matches!(
+        service
+            .library_update("missing", complete_tone(), None)
+            .await
+            .unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.not_found"
+    ));
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    let mut incomplete = complete_tone();
+    incomplete.comp = None;
+    assert!(matches!(
+        service
+            .library_update(&id, incomplete, None)
+            .await
+            .unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.incomplete_tone"
+    ));
+}
+
+#[tokio::test]
+async fn library_get_rejects_an_incomplete_record() {
+    let (service, _transport) = service_with_memory_library().await;
+    let mut incomplete = complete_tone();
+    incomplete.comp = None;
+    let id = service
+        .test_insert_incomplete_library_preset("Broken", incomplete)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.library_get(&id).await.unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.incomplete_tone"
+    ));
+}
+
+#[tokio::test]
+async fn library_update_rejects_an_incomplete_stored_record() {
+    let (service, _transport) = service_with_memory_library().await;
+    let mut incomplete = complete_tone();
+    incomplete.comp = None;
+    let id = service
+        .test_insert_incomplete_library_preset("Broken", incomplete)
+        .await
+        .unwrap();
+    assert!(matches!(
+        service
+            .library_update(&id, complete_tone(), None)
+            .await
+            .unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.incomplete_tone"
+    ));
+}
+
+#[tokio::test]
+async fn library_update_rejects_an_out_of_range_value() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    let mut tone = complete_tone();
+    tone.dist.as_mut().unwrap().gain = 999;
+    assert!(matches!(
+        service.library_update(&id, tone, None).await.unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.invalid_value"
+    ));
+}
+
+#[tokio::test]
+async fn library_create_uses_the_neutral_tone_without_a_guitar() {
+    let (service, _transport) = service_with_memory_library().await;
+    let created = service.library_create("New", None).await.unwrap();
+    assert_eq!(created.name, "New");
+    assert_eq!(created.source, None);
+    assert_eq!(created.captured_at, None);
+    assert_eq!(created.tone.dry.unwrap().level, 100);
+    assert_eq!(created.tone.guitar_eq.unwrap().level, 60);
+}
+
+#[tokio::test]
+async fn library_create_accepts_a_custom_tone_and_suffixes_a_taken_name() {
+    let (service, _transport) = service_with_memory_library().await;
+    let mut tone = complete_tone();
+    tone.dist.as_mut().unwrap().gain = 42;
+    let first = service.library_create("New", Some(tone)).await.unwrap();
+    let second = service.library_create("New", Some(tone)).await.unwrap();
+    assert_eq!(first.name, "New");
+    assert_eq!(second.name, "New 2");
+    assert_eq!(first.tone.dist.unwrap().gain, 42);
+}
+
+#[tokio::test]
+async fn library_create_rejects_a_bad_name_and_an_incomplete_tone() {
+    let (service, _transport) = service_with_memory_library().await;
+    assert!(matches!(
+        service.library_create("", None).await.unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.invalid_name"
+    ));
+    let mut incomplete = complete_tone();
+    incomplete.comp = None;
+    assert!(matches!(
+        service
+            .library_create("New", Some(incomplete))
+            .await
+            .unwrap_err(),
+        ServiceError::Library { reason, .. } if reason == "library.incomplete_tone"
+    ));
+}
+
 #[test]
 fn tone_enum_options_are_numeric_strings() {
     let profiles = ProfileStore::from_toml(ServiceConfig::embedded().profiles_toml).unwrap();

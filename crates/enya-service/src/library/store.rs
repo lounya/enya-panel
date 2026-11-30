@@ -93,6 +93,14 @@ pub(crate) fn list(
 }
 
 pub(crate) fn get(conn: &Connection, id: &str) -> Result<LibraryPreset, LibraryError> {
+    get_with_completeness(conn, id, true)
+}
+
+fn get_with_completeness(
+    conn: &Connection,
+    id: &str,
+    require_complete: bool,
+) -> Result<LibraryPreset, LibraryError> {
     let row = conn
         .query_row(
             &format!("SELECT {PRESET_COLUMNS} FROM library_presets WHERE id = ?1"),
@@ -127,7 +135,7 @@ pub(crate) fn get(conn: &Connection, id: &str) -> Result<LibraryPreset, LibraryE
     }
     let tone: ToneState = serde_json::from_str(&row.1)
         .map_err(|error| LibraryError::Serialization(error.to_string()))?;
-    if !tone_complete(&tone) {
+    if require_complete && !tone_complete(&tone) {
         return Err(LibraryError::IncompleteTone);
     }
     let mut preset = row.0;
@@ -139,10 +147,26 @@ pub(crate) fn insert(
     conn: &Connection,
     preset: NewLibraryPreset,
 ) -> Result<LibraryPreset, LibraryError> {
+    insert_with_completeness(conn, preset, true)
+}
+
+#[cfg(any(test, debug_assertions))]
+pub(crate) fn insert_unchecked(
+    conn: &Connection,
+    preset: NewLibraryPreset,
+) -> Result<LibraryPreset, LibraryError> {
+    insert_with_completeness(conn, preset, false)
+}
+
+fn insert_with_completeness(
+    conn: &Connection,
+    preset: NewLibraryPreset,
+    require_complete: bool,
+) -> Result<LibraryPreset, LibraryError> {
     validate_name(&preset.name)?;
     validate_source(preset.source.as_ref())?;
     validate_captured_at(preset.captured_at.as_deref())?;
-    if !tone_complete(&preset.tone) {
+    if require_complete && !tone_complete(&preset.tone) {
         return Err(LibraryError::IncompleteTone);
     }
     let name = unique_name(conn, &preset.name)?;
@@ -168,7 +192,7 @@ pub(crate) fn insert(
         ],
     )
     .map_err(sqlite)?;
-    get(conn, &id)
+    get_with_completeness(conn, &id, require_complete)
 }
 
 pub(crate) fn update_tone(
