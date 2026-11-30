@@ -88,7 +88,9 @@
       return;
     }
     creating = false;
-    newPresetButton?.focus();
+    if (!newPresetButton?.disabled) {
+      newPresetButton?.focus();
+    }
   }
 
   $effect(() => {
@@ -106,7 +108,7 @@
   });
 
   async function createPreset(): Promise<void> {
-    if (!validPresetName(newName)) {
+    if (!validPresetName(newName) || !store.libraryAvailable) {
       return;
     }
     const created = await store.startNewLibraryPreset(newName);
@@ -397,7 +399,7 @@
         <button onclick={closeCreate} disabled={store.busy}>{m.library_cancel()}</button>
         <button
           class="primary"
-          disabled={!validPresetName(newName) || store.busy}
+          disabled={!validPresetName(newName) || store.busy || !store.libraryAvailable}
           onclick={createPreset}
         >
           {m.library_save()}
