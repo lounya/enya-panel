@@ -6,7 +6,7 @@ use enya_core::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const API_VERSION: u32 = 4;
+pub const API_VERSION: u32 = 5;
 pub type RequestId = u64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -542,8 +542,8 @@ mod tests {
     }
 
     #[test]
-    fn api_version_is_four() {
-        assert_eq!(API_VERSION, 4);
+    fn api_version_is_five() {
+        assert_eq!(API_VERSION, 5);
     }
 
     #[test]
@@ -586,6 +586,65 @@ mod tests {
             },
             ApiRequest::Hello { version: 4 },
             ApiRequest::Shutdown,
+        ] {
+            assert!(!request.is_retryable(), "{request:?}");
+        }
+    }
+
+    #[test]
+    fn library_list_and_get_are_retryable() {
+        assert!(
+            ApiRequest::LibraryList {
+                offset: 0,
+                limit: 10
+            }
+            .is_retryable()
+        );
+        assert!(ApiRequest::LibraryGet { id: "x".into() }.is_retryable());
+    }
+
+    #[test]
+    fn library_export_is_retryable_only_with_overwrite() {
+        assert!(
+            ApiRequest::LibraryExport {
+                path: "/tmp/x.json".into(),
+                ids: None,
+                overwrite: true,
+            }
+            .is_retryable()
+        );
+        assert!(
+            !ApiRequest::LibraryExport {
+                path: "/tmp/x.json".into(),
+                ids: None,
+                overwrite: false,
+            }
+            .is_retryable()
+        );
+    }
+
+    #[test]
+    fn library_mutations_are_not_retryable() {
+        for request in [
+            ApiRequest::LibraryRename {
+                id: "x".into(),
+                name: "n".into(),
+            },
+            ApiRequest::LibraryCopy { id: "x".into() },
+            ApiRequest::LibraryDelete {
+                id: "x".into(),
+                allow_destructive: true,
+            },
+            ApiRequest::LibraryImport {
+                path: "/tmp/x.json".into(),
+            },
+            ApiRequest::PresetPull { bank: 0, preset: 0 },
+            ApiRequest::PresetPush {
+                id: "x".into(),
+                bank: 0,
+                preset: 0,
+                allow_destructive: true,
+            },
         ] {
             assert!(!request.is_retryable(), "{request:?}");
         }
