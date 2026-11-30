@@ -2,9 +2,12 @@ use enya_ble_api::transport::TransportTimeouts;
 use enya_ble_api::{BleError, CharacteristicProperties, DeviceId, ScanEvent};
 use enya_client::{
     ApiErrorCode, ApiErrorDetails, ApiValue, CapabilityValue, DeviceSelector, DeviceSummary,
-    StateIssueReason,
+    LibrarySource, ProfileSource, StateIssueReason,
 };
-use enya_core::{CapabilityId, CommandId, SafetyLevel, ToneState, WirelessPairState};
+use enya_core::{
+    CapabilityId, CapabilityKind, CommandId, ProfileId, ProfileStore, SafetyLevel, ToneState,
+    WirelessPairState,
+};
 use enya_mock::{
     CannedTransport, NEXG_SE_BLE_NAME, NEXG_SE_DEVICE_ID, NEXG2_BLE_NAME, NEXG2_DEVICE_ID,
 };
@@ -4615,4 +4618,185 @@ fn eq_payload(switch: u8, kind: u8, bands: [u16; 10], level: u16) -> Vec<u8> {
     }
     payload.extend_from_slice(&level.to_be_bytes());
     payload
+}
+
+#[tokio::test]
+async fn library_capabilities_defaults_to_nexg2_without_a_guitar() {
+    let (service, _transport) = service_with_memory_library().await;
+    let info = service.library_capabilities(None).await.unwrap();
+    assert_eq!(info.profile_id.0, "nexg2/0");
+    assert_eq!(info.profile_source, ProfileSource::Default);
+    assert!(
+        info.capabilities
+            .iter()
+            .any(|view| view.capability.id.0 == "tone.eq.guitar")
+    );
+    assert_eq!(info.neutral_tone.dry.unwrap().level, 100);
+    assert_eq!(info.neutral_tone.guitar_eq.unwrap().bands, [12; 10]);
+    assert!(info.capabilities.iter().all(|view| {
+        let id = view.capability.id.0.as_str();
+        id.starts_with("tone.")
+    }));
+    assert!(
+        info.capabilities
+            .iter()
+            .all(|view| !view.capability.id.0.starts_with("tone.eq.clone"))
+    );
+    assert!(
+        info.capabilities
+            .iter()
+            .any(|view| view.capability.id.0 == "tone.eq.voice_reverb")
+    );
+    assert!(
+        info.capabilities
+            .iter()
+            .any(|view| view.capability.id.0 == "tone.eq.voice_reverb.level")
+    );
+    assert!(
+        info.capabilities
+            .iter()
+            .any(|view| view.capability.id.0 == "tone.effects.reverb")
+    );
+    assert!(
+        info.capabilities
+            .iter()
+            .any(|view| view.capability.id.0 == "tone.eq.guitar.band0")
+    );
+}
+
+#[tokio::test]
+async fn library_capabilities_uses_the_record_profile() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset_with_source(
+            "Solo",
+            complete_tone(),
+            Some(LibrarySource {
+                device_id: "dev".into(),
+                device_name: Some("NEXG2 System".into()),
+                bank: 1,
+                preset: 0,
+            }),
+        )
+        .await
+        .unwrap();
+    let info = service.library_capabilities(Some(&id)).await.unwrap();
+    assert_eq!(info.profile_source, ProfileSource::Record);
+    assert_eq!(info.profile_id.0, "nexg2/0");
+}
+
+#[tokio::test]
+async fn library_capabilities_falls_back_for_an_unknown_source_name() {
+    let (service, _transport) = service_with_memory_library().await;
+    let id = service
+        .test_insert_library_preset_with_source(
+            "Solo",
+            complete_tone(),
+            Some(LibrarySource {
+                device_id: "dev".into(),
+                device_name: Some("ENYA_NEXG_SE".into()),
+                bank: 1,
+                preset: 0,
+            }),
+        )
+        .await
+        .unwrap();
+    let info = service.library_capabilities(Some(&id)).await.unwrap();
+    assert_eq!(info.profile_source, ProfileSource::Fallback);
+}
+
+#[tokio::test]
+async fn library_capabilities_rejects_a_missing_record() {
+    let (service, _transport) = service_with_memory_library().await;
+    let error = service
+        .library_capabilities(Some("missing"))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.not_found"
+    ));
+}
+
+#[tokio::test]
+async fn neutral_tone_is_audible_and_complete() {
+    let (service, _transport) = service_with_memory_library().await;
+    let info = service.library_capabilities(None).await.unwrap();
+    let tone = info.neutral_tone;
+    assert_eq!(tone.dry.as_ref().unwrap().level, 100);
+    assert_eq!(tone.guitar_eq.as_ref().unwrap().level, 60);
+    assert_eq!(tone.guitar_eq.as_ref().unwrap().bands, [12; 10]);
+    assert_eq!(tone.guitar_eq.as_ref().unwrap().kind, 0);
+    assert_eq!(tone.voice_eq.as_ref().unwrap().kind, 0);
+    assert_eq!(tone.voice_eq.as_ref().unwrap().bands, [12; 10]);
+    assert_eq!(tone.voice_eq.as_ref().unwrap().level, 60);
+    assert_eq!(tone.bt_eq.as_ref().unwrap().kind, 0);
+    assert_eq!(tone.bt_eq.as_ref().unwrap().bands, [12; 10]);
+    assert_eq!(tone.bt_eq.as_ref().unwrap().level, 60);
+    assert_eq!(tone.voice_reverb.as_ref().unwrap().kind, 0);
+    assert_eq!(tone.voice_reverb.as_ref().unwrap().level, 50);
+    assert_eq!(tone.comp.as_ref().unwrap().attack, 10);
+    assert_eq!(tone.comp.as_ref().unwrap().release, 10);
+    assert_eq!(tone.comp.as_ref().unwrap().level, 50);
+    assert_eq!(tone.comp.as_ref().unwrap().ratio, 5);
+    assert_eq!(tone.comp.as_ref().unwrap().threshold, 50);
+    assert_eq!(tone.dist.as_ref().unwrap().level, 75);
+    assert_eq!(tone.dist.as_ref().unwrap().gain, 55);
+    assert_eq!(tone.dist.as_ref().unwrap().tone, 60);
+    assert_eq!(tone.dist.as_ref().unwrap().mix, 100);
+    assert_eq!(tone.octave.as_ref().unwrap().dry, 100);
+    assert_eq!(tone.octave.as_ref().unwrap().wet, 50);
+    assert_eq!(tone.fx.as_ref().unwrap().kind, 0);
+    assert_eq!(tone.fx.as_ref().unwrap().pre_delay, 50);
+    assert_eq!(tone.fx.as_ref().unwrap().level, 60);
+    assert_eq!(tone.fx.as_ref().unwrap().rate, 75);
+    assert_eq!(tone.fx.as_ref().unwrap().depth, 13);
+    assert_eq!(tone.fx.as_ref().unwrap().range, 0);
+    assert_eq!(tone.fx.as_ref().unwrap().mix, 0);
+    assert_eq!(tone.delay.as_ref().unwrap().kind, 0);
+    assert_eq!(tone.delay.as_ref().unwrap().time, 450);
+    assert_eq!(tone.delay.as_ref().unwrap().feedback, 13);
+    assert_eq!(tone.delay.as_ref().unwrap().level, 50);
+    assert_eq!(tone.reverb.as_ref().unwrap().kind, 0);
+    assert_eq!(tone.reverb.as_ref().unwrap().decay, 25);
+    assert_eq!(tone.reverb.as_ref().unwrap().pre_delay, 20);
+    assert_eq!(tone.reverb.as_ref().unwrap().lp, 75);
+    assert_eq!(tone.reverb.as_ref().unwrap().hp, 45);
+    assert_eq!(tone.reverb.as_ref().unwrap().level, 50);
+    for switch in [
+        tone.guitar_eq.as_ref().unwrap().switch,
+        tone.voice_eq.as_ref().unwrap().switch,
+        tone.bt_eq.as_ref().unwrap().switch,
+        tone.voice_reverb.as_ref().unwrap().switch,
+        tone.comp.as_ref().unwrap().switch,
+        tone.dist.as_ref().unwrap().switch,
+        tone.octave.as_ref().unwrap().switch,
+        tone.fx.as_ref().unwrap().switch,
+        tone.dry.as_ref().unwrap().switch,
+        tone.delay.as_ref().unwrap().switch,
+        tone.reverb.as_ref().unwrap().switch,
+    ] {
+        assert_eq!(switch, 0);
+    }
+}
+
+#[test]
+fn tone_enum_options_are_numeric_strings() {
+    let profiles = ProfileStore::from_toml(ServiceConfig::embedded().profiles_toml).unwrap();
+    let profile = profiles.get(&ProfileId("nexg2/0".into())).unwrap();
+    for capability in &profile.capabilities {
+        if !capability.id.0.starts_with("tone.") {
+            continue;
+        }
+        if let CapabilityKind::Enum { options } = &capability.kind {
+            for option in options {
+                assert!(
+                    option.value.parse::<i32>().is_ok(),
+                    "{} has non-numeric option {}",
+                    capability.id.0,
+                    option.value
+                );
+            }
+        }
+    }
 }

@@ -8,17 +8,18 @@ use enya_ble_api::{
     BleError, BleEvent, BleTransport, CharacteristicId, DeviceId, ScanEvent, ScanFilter,
 };
 use enya_client::{
-    ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CloneEqSnapshot, DeviceInfo,
-    DeviceSelector, DeviceSummary, LibraryImportResult, LibraryPreset, LibraryPresetSummary,
-    LibrarySource, PresetPushResult, StateIssue, StateIssueReason, StateSnapshot,
-    ToneScreenSnapshot, ToneSnapshot, ToolsSnapshot,
+    ApiErrorDetails, ApiValue, CapabilitiesInfo, CapabilityValue, CapabilityView, CloneEqSnapshot,
+    DeviceInfo, DeviceSelector, DeviceSummary, LibraryCapabilitiesInfo, LibraryImportResult,
+    LibraryPreset, LibraryPresetSummary, LibrarySource, PresetPushResult, ProfileSource,
+    StateIssue, StateIssueReason, StateSnapshot, ToneScreenSnapshot, ToneSnapshot, ToolsSnapshot,
 };
 use enya_core::{
     CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, Command, CommandId,
     CommandParams, CompState, DelayState, DeviceProfile, DeviceState, DistState, DryState,
     EnyaGuitarDeviceEnum, EqState, Event, FxState, GlobalSettings, LampState, OctaveState,
-    ProfileStore, ReverbState, SafetyLevel, SoundConsoleModeState, SoundConsoleState, StatePath,
-    ToneNameState, ToneSetState, ToneState, ToolsState, VoiceReverbState, state_paths_for,
+    ProfileId, ProfileStore, ReverbState, SafetyLevel, SoundConsoleModeState, SoundConsoleState,
+    StatePath, ToneNameState, ToneSetState, ToneState, ToolsState, VoiceReverbState,
+    state_paths_for,
 };
 use enya_protocol::codec::nexg2::Nexg2Codec;
 use enya_protocol::command_map::nexg2::Nexg2CommandMap;
@@ -2788,6 +2789,45 @@ impl Service {
         library.get(id).await.map_err(library_service_error)
     }
 
+    fn library_capability_views(&self, profile: &DeviceProfile) -> Vec<CapabilityView> {
+        build_capability_views(profile, &self.command_map)
+            .into_iter()
+            .filter(|view| {
+                let id = view.capability.id.0.as_str();
+                id == "tone.effects"
+                    || id.starts_with("tone.effects.")
+                    || id == "tone.eq.guitar"
+                    || id.starts_with("tone.eq.guitar.")
+                    || id == "tone.eq.voice"
+                    || id.starts_with("tone.eq.voice.")
+                    || id == "tone.eq.bluetooth"
+                    || id.starts_with("tone.eq.bluetooth.")
+                    || id == "tone.eq.voice_reverb"
+                    || id.starts_with("tone.eq.voice_reverb.")
+            })
+            .collect()
+    }
+
+    pub async fn library_capabilities(
+        &self,
+        preset_id: Option<&str>,
+    ) -> Result<LibraryCapabilitiesInfo, ServiceError> {
+        let (profile, profile_source) = match preset_id {
+            Some(id) => {
+                let record = self.library_get(id).await?;
+                self.profile_for_library(&record)
+            }
+            None => (self.default_profile(), ProfileSource::Default),
+        };
+        Ok(LibraryCapabilitiesInfo {
+            profile_id: profile.profile_id.clone(),
+            hardware_verified: profile.hardware_verified,
+            profile_source,
+            capabilities: self.library_capability_views(profile),
+            neutral_tone: neutral_tone(),
+        })
+    }
+
     pub async fn library_rename(
         &self,
         id: &str,
@@ -2941,6 +2981,25 @@ impl Service {
             return Err(ServiceError::DeviceNotFound);
         }
         Ok(profile)
+    }
+
+    fn default_profile(&self) -> &DeviceProfile {
+        self.profiles
+            .get(&ProfileId("nexg2/0".into()))
+            .expect("the embedded nexg2/0 profile is present")
+    }
+
+    fn profile_for_library(&self, record: &LibraryPreset) -> (&DeviceProfile, ProfileSource) {
+        let Some(source) = &record.source else {
+            return (self.default_profile(), ProfileSource::Default);
+        };
+        if let Some(name) = source.device_name.as_deref()
+            && let Some(profile) = self.profiles.find_by_ble_name(name)
+            && is_supported_profile(profile)
+        {
+            return (profile, ProfileSource::Record);
+        }
+        (self.default_profile(), ProfileSource::Fallback)
     }
 
     async fn drain_link_events(&self, slot: &mut SessionSlot) -> Result<Drain, ServiceError> {
@@ -3406,6 +3465,84 @@ fn ensure_complete_tone(tone: &ToneState) -> Result<(), ServiceError> {
         }
     }
     Ok(())
+}
+
+fn neutral_tone() -> ToneState {
+    ToneState {
+        guitar_eq: Some(EqState {
+            switch: 0,
+            kind: 0,
+            bands: [12; 10],
+            level: 60,
+        }),
+        voice_eq: Some(EqState {
+            switch: 0,
+            kind: 0,
+            bands: [12; 10],
+            level: 60,
+        }),
+        bt_eq: Some(EqState {
+            switch: 0,
+            kind: 0,
+            bands: [12; 10],
+            level: 60,
+        }),
+        voice_reverb: Some(VoiceReverbState {
+            switch: 0,
+            kind: 0,
+            level: 50,
+        }),
+        comp: Some(CompState {
+            switch: 0,
+            attack: 10,
+            release: 10,
+            level: 50,
+            ratio: 5,
+            threshold: 50,
+        }),
+        dist: Some(DistState {
+            switch: 0,
+            level: 75,
+            gain: 55,
+            tone: 60,
+            mix: 100,
+        }),
+        octave: Some(OctaveState {
+            switch: 0,
+            dry: 100,
+            wet: 50,
+        }),
+        fx: Some(FxState {
+            switch: 0,
+            kind: 0,
+            pre_delay: 50,
+            level: 60,
+            rate: 75,
+            depth: 13,
+            range: 0,
+            mix: 0,
+        }),
+        dry: Some(DryState {
+            switch: 0,
+            level: 100,
+        }),
+        delay: Some(DelayState {
+            switch: 0,
+            kind: 0,
+            time: 450,
+            feedback: 13,
+            level: 50,
+        }),
+        reverb: Some(ReverbState {
+            switch: 0,
+            kind: 0,
+            decay: 25,
+            pre_delay: 20,
+            lp: 75,
+            hp: 45,
+            level: 50,
+        }),
+    }
 }
 
 fn zero_fx_fields(tone: &mut ToneState) {
@@ -4578,6 +4715,25 @@ impl Service {
             .map_err(library_service_error)?;
         Ok(preset.id)
     }
+
+    pub async fn test_insert_library_preset_with_source(
+        &self,
+        name: &str,
+        tone: enya_core::ToneState,
+        source: Option<LibrarySource>,
+    ) -> Result<String, ServiceError> {
+        let library = self.library()?;
+        let preset = library
+            .insert(NewLibraryPreset {
+                name: name.into(),
+                tone,
+                source,
+                captured_at: None,
+            })
+            .await
+            .map_err(library_service_error)?;
+        Ok(preset.id)
+    }
 }
 
 fn is_base_command(id: CommandId) -> bool {
@@ -5203,5 +5359,13 @@ mod tests {
             ensure_complete_tone(&tone),
             Err(ServiceError::Library { reason, .. }) if reason == "library.incomplete_tone"
         ));
+    }
+
+    #[test]
+    fn neutral_tone_is_valid_for_nexg2() {
+        let profiles = ProfileStore::from_toml(ServiceConfig::embedded().profiles_toml).unwrap();
+        let profile = profiles.get(&ProfileId("nexg2/0".into())).unwrap();
+        validate_snapshot_against_profile(&neutral_tone(), profile)
+            .expect("neutral tone must be valid for nexg2/0");
     }
 }
