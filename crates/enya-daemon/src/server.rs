@@ -568,6 +568,11 @@ async fn dispatch_request(
             .library_export(&path, ids, overwrite)
             .await
             .map(|exported| ApiResponse::LibraryExport { exported }),
+        ApiRequest::LibraryCapabilities { .. }
+        | ApiRequest::LibraryUpdate { .. }
+        | ApiRequest::LibraryCreate { .. } => Err(ServiceError::Unavailable(
+            "library editor dispatch is not wired yet".into(),
+        )),
         ApiRequest::PresetPull { bank, preset } => service
             .preset_pull(bank, preset)
             .await
