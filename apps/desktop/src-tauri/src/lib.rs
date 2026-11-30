@@ -2,7 +2,7 @@ use enya_client::{
     ApiError, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, CapabilityValue, Client,
     ClientError, DeviceSelector, connect_or_spawn, resolve_socket_path,
 };
-use enya_core::CapabilityId;
+use enya_core::{CapabilityId, ToneState};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -323,6 +323,46 @@ async fn library_export(
 }
 
 #[tauri::command]
+async fn library_capabilities(
+    state: State<'_, AppState>,
+    preset_id: Option<String>,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call(ApiRequest::LibraryCapabilities { preset_id })
+        .await
+}
+
+#[tauri::command]
+async fn library_update(
+    state: State<'_, AppState>,
+    id: String,
+    tone: ToneState,
+    expected_updated_at: Option<String>,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call(ApiRequest::LibraryUpdate {
+            id,
+            tone,
+            expected_updated_at,
+        })
+        .await
+}
+
+#[tauri::command]
+async fn library_create(
+    state: State<'_, AppState>,
+    name: String,
+    tone: Option<ToneState>,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call(ApiRequest::LibraryCreate { name, tone })
+        .await
+}
+
+#[tauri::command]
 async fn preset_pull(
     state: State<'_, AppState>,
     bank: u8,
@@ -385,6 +425,9 @@ pub fn run() {
             library_delete,
             library_import,
             library_export,
+            library_capabilities,
+            library_update,
+            library_create,
             preset_pull,
             preset_push,
         ])

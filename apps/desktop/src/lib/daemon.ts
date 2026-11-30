@@ -3,6 +3,7 @@ import type { ApiResponse } from "./api/ApiResponse";
 import type { CapabilityId } from "./api/CapabilityId";
 import type { CapabilityValue } from "./api/CapabilityValue";
 import type { DeviceSelector } from "./api/DeviceSelector";
+import type { ToneState } from "./api/ToneState";
 
 export function daemonStatus(): Promise<ApiResponse> {
   return invoke<ApiResponse>("daemon_status");
@@ -107,6 +108,31 @@ export function libraryExport(
   overwrite: boolean,
 ): Promise<ApiResponse> {
   return invoke<ApiResponse>("library_export", { path, ids, overwrite });
+}
+
+export function libraryCapabilities(
+  presetId: string | null,
+): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_capabilities", { presetId });
+}
+
+export function libraryUpdate(
+  id: string,
+  tone: ToneState,
+  expectedUpdatedAt: string | null,
+): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_update", {
+    id,
+    tone,
+    expectedUpdatedAt,
+  });
+}
+
+export function libraryCreate(
+  name: string,
+  tone: ToneState | null,
+): Promise<ApiResponse> {
+  return invoke<ApiResponse>("library_create", { name, tone });
 }
 
 export function presetPull(bank: number, preset: number): Promise<ApiResponse> {
