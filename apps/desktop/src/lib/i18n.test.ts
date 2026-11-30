@@ -74,7 +74,10 @@ const gattCacheKeys = [
 ];
 
 const libraryLabels = [
-  "library_title", "library_empty", "library_pull", "library_pull_confirm",
+  "library_title", "library_empty",
+  "library_empty_no_pull", "library_empty_pull", "library_loading",
+  "library_retry", "library_new_preset", "library_edit",
+  "library_pull", "library_pull_confirm",
   "library_pull_confirm_active", "library_push", "library_push_to",
   "library_push_confirm", "library_push_failed", "library_push_rename_failed",
   "library_rename",
@@ -91,6 +94,21 @@ const libraryLabels = [
   "library.file_exists", "library.preset_changed",
   "library.transfer_in_progress", "library.reason.mismatch",
   "library.reason.read_back_failed",
+  "library_editor_not_preview", "library_editor_profile",
+  "library_profile_source_record", "library_profile_source_fallback",
+  "library_profile_source_default", "library_editor_saved",
+  "library_editor_created", "library_editor_possibly_created",
+  "library_editor_possibly_saved", "library_editor_unsaved_title",
+  "library_editor_unsaved_body", "library_editor_discard",
+  "library_editor_keep_editing", "library_editor_invalid_title",
+  "library_editor_invalid_missing", "library_editor_invalid_range",
+  "library_editor_invalid_enum", "library_editor_command_missing",
+  "library_editor_effect_unverified", "library_editor_push_warning",
+  "library_editor_conflict", "library.conflict",
+  "library_editor_invalid_value", "library_editor_not_found",
+  "library_editor_load_failed", "library_editor_loading",
+  "library_editor_retry", "library_editor_reload",
+  "library_editor_reload_body", "library_editor_save_as_new",
 ];
 
 const required = [

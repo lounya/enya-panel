@@ -46,3 +46,15 @@ export function initialLocale(): PanelLocale {
   }
   return currentLocale();
 }
+
+export function invalidToneReason(
+  reason: "missing" | "range" | "enum",
+): string {
+  if (reason === "missing") {
+    return labelFor("library_editor_invalid_missing");
+  }
+  if (reason === "range") {
+    return labelFor("library_editor_invalid_range");
+  }
+  return labelFor("library_editor_invalid_enum");
+}
