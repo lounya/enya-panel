@@ -6,7 +6,7 @@ use enya_core::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const API_VERSION: u32 = 5;
+pub const API_VERSION: u32 = 6;
 pub type RequestId = u64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -76,6 +76,18 @@ pub enum ApiRequest {
         path: String,
         ids: Option<Vec<String>>,
         overwrite: bool,
+    },
+    LibraryCapabilities {
+        preset_id: Option<String>,
+    },
+    LibraryUpdate {
+        id: String,
+        tone: ToneState,
+        expected_updated_at: Option<String>,
+    },
+    LibraryCreate {
+        name: String,
+        tone: Option<ToneState>,
     },
     PresetPull {
         bank: u8,
@@ -162,6 +174,13 @@ pub enum ApiResponse {
     },
     LibraryExport {
         exported: usize,
+    },
+    LibraryCapabilities {
+        profile_id: ProfileId,
+        hardware_verified: bool,
+        profile_source: ProfileSource,
+        capabilities: Vec<CapabilityView>,
+        neutral_tone: ToneState,
     },
     PresetPull {
         preset: LibraryPreset,
@@ -263,6 +282,14 @@ pub struct LibrarySource {
     pub preset: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileSource {
+    Record,
+    Fallback,
+    Default,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct LibraryPresetSummary {
     pub id: String,
@@ -323,6 +350,15 @@ pub struct CapabilitiesInfo {
     pub profile_id: ProfileId,
     pub hardware_verified: bool,
     pub capabilities: Vec<CapabilityView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LibraryCapabilitiesInfo {
+    pub profile_id: ProfileId,
+    pub hardware_verified: bool,
+    pub profile_source: ProfileSource,
+    pub capabilities: Vec<CapabilityView>,
+    pub neutral_tone: ToneState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -445,7 +481,8 @@ impl ApiRequest {
             | Self::LibraryGet { .. }
             | Self::LibraryExport {
                 overwrite: true, ..
-            } => true,
+            }
+            | Self::LibraryCapabilities { .. } => true,
             Self::SetCapability { .. }
             | Self::PresetSelect { .. }
             | Self::PresetRename { .. }
@@ -456,6 +493,8 @@ impl ApiRequest {
             | Self::LibraryExport {
                 overwrite: false, ..
             }
+            | Self::LibraryUpdate { .. }
+            | Self::LibraryCreate { .. }
             | Self::PresetPull { .. }
             | Self::PresetPush { .. }
             | Self::Hello { .. }
@@ -542,8 +581,8 @@ mod tests {
     }
 
     #[test]
-    fn api_version_is_five() {
-        assert_eq!(API_VERSION, 5);
+    fn api_version_is_six() {
+        assert_eq!(API_VERSION, 6);
     }
 
     #[test]
@@ -856,6 +895,70 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&ApiErrorCode::Library).unwrap(),
             "\"library\""
+        );
+    }
+
+    #[test]
+    fn library_editor_requests_round_trip() {
+        let requests = vec![
+            ApiRequest::LibraryCapabilities { preset_id: None },
+            ApiRequest::LibraryCapabilities {
+                preset_id: Some("id-1".into()),
+            },
+            ApiRequest::LibraryUpdate {
+                id: "id-1".into(),
+                tone: complete_tone(),
+                expected_updated_at: Some("2026-11-30T12:00:00Z".into()),
+            },
+            ApiRequest::LibraryCreate {
+                name: "New".into(),
+                tone: None,
+            },
+            ApiRequest::LibraryCreate {
+                name: "New".into(),
+                tone: Some(complete_tone()),
+            },
+        ];
+        for request in requests {
+            let json = serde_json::to_string(&request).unwrap();
+            assert_eq!(serde_json::from_str::<ApiRequest>(&json).unwrap(), request);
+        }
+    }
+
+    #[test]
+    fn library_capabilities_response_round_trips() {
+        let response = ApiResponse::LibraryCapabilities {
+            profile_id: ProfileId("nexg2/0".into()),
+            hardware_verified: true,
+            profile_source: ProfileSource::Default,
+            capabilities: vec![],
+            neutral_tone: complete_tone(),
+        };
+        let json = serde_json::to_string(&response).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ApiResponse>(&json).unwrap(),
+            response
+        );
+        assert!(json.contains(r#""profile_source":"default""#));
+    }
+
+    #[test]
+    fn library_capabilities_is_retryable_but_editor_writes_are_not() {
+        assert!(ApiRequest::LibraryCapabilities { preset_id: None }.is_retryable());
+        assert!(
+            !ApiRequest::LibraryUpdate {
+                id: "id-1".into(),
+                tone: complete_tone(),
+                expected_updated_at: None,
+            }
+            .is_retryable()
+        );
+        assert!(
+            !ApiRequest::LibraryCreate {
+                name: "New".into(),
+                tone: None,
+            }
+            .is_retryable()
         );
     }
 }
