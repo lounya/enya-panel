@@ -832,11 +832,17 @@ export class PanelStore {
     this.busy = true;
     let presetResponse: ApiResponse | null = null;
     let capsResponse: ApiResponse | null = null;
+    let presetFailure: ApiError | null = null;
+    let capsFailure: ApiError | null = null;
     try {
-      [presetResponse, capsResponse] = await Promise.all([
-        this.call(() => daemon.libraryGet(id)),
-        this.call(() => daemon.libraryCapabilities(id)),
+      const [presetLoad, capsLoad] = await Promise.all([
+        this.callQuiet(() => daemon.libraryGet(id)),
+        this.callQuiet(() => daemon.libraryCapabilities(id)),
       ]);
+      presetResponse = presetLoad.response;
+      presetFailure = presetLoad.error;
+      capsResponse = capsLoad.response;
+      capsFailure = capsLoad.error;
     } finally {
       if (epoch === this.libraryEditorEpoch) {
         this.busy = false;
@@ -847,6 +853,13 @@ export class PanelStore {
       return false;
     }
     if (!presetResponse || !capsResponse) {
+      const failure = presetFailure ?? capsFailure;
+      if (failure) {
+        this.errorCode = failure.code;
+        this.errorMessage = failure.message;
+        this.errorDetails = failure.details;
+        this.errorEpoch += 1;
+      }
       this.markLibraryTransportFailure();
       this.libraryEditorError = {
         presetId: id,
@@ -1346,6 +1359,18 @@ export class PanelStore {
       this.errorDetails = error.details;
       this.errorEpoch += 1;
       return null;
+    }
+  }
+
+  // Unlike `call`, this never touches store error state; the caller decides
+  // whether a failure is still current after an epoch check.
+  private async callQuiet(
+    request: () => Promise<ApiResponse>,
+  ): Promise<{ response: ApiResponse | null; error: ApiError | null }> {
+    try {
+      return { response: await request(), error: null };
+    } catch (failure) {
+      return { response: null, error: asApiError(failure) };
     }
   }
 }

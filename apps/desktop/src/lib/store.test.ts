@@ -1622,6 +1622,20 @@ describe("panel store library editor", () => {
     expect(store.libraryEditorError).toBeNull();
   });
 
+  it("ignores a load failure that lands after cancel", async () => {
+    const store = new PanelStore();
+    const read = deferred<never>();
+    vi.mocked(daemon.libraryGet).mockReturnValue(read.promise);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    const pending = store.openLibraryEditor("id-1");
+    store.discardLibraryDraft();
+    read.reject(new Error("socket closed"));
+    expect(await pending).toBe(false);
+    expect(store.libraryEditor).toBeNull();
+    expect(store.libraryEditorError).toBeNull();
+    expect(store.errorText).toBeNull();
+  });
+
   it("warns that a rejected save may have applied", async () => {
     const store = new PanelStore();
     vi.mocked(daemon.libraryGet).mockResolvedValue({
