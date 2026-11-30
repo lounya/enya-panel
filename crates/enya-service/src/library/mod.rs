@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use enya_client::{LibraryImportResult, LibraryPreset, LibraryPresetSummary};
+use enya_core::ToneState;
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) use path::{DbPath, resolve_db_path};
@@ -35,6 +36,17 @@ pub(crate) enum LibraryCommand {
     },
     Insert {
         preset: NewLibraryPreset,
+        reply: oneshot::Sender<Result<LibraryPreset, LibraryError>>,
+    },
+    // FIXME: drop this expect once the daemon editor dispatch calls update_tone.
+    #[expect(
+        dead_code,
+        reason = "constructed only by the daemon editor dispatch, which is not wired yet"
+    )]
+    UpdateTone {
+        id: String,
+        tone: ToneState,
+        expected_updated_at: Option<String>,
         reply: oneshot::Sender<Result<LibraryPreset, LibraryError>>,
     },
     Rename {
@@ -86,6 +98,19 @@ impl Library {
                             }
                             LibraryCommand::Insert { preset, reply } => {
                                 let _ = reply.send(store::insert(&conn, preset));
+                            }
+                            LibraryCommand::UpdateTone {
+                                id,
+                                tone,
+                                expected_updated_at,
+                                reply,
+                            } => {
+                                let _ = reply.send(store::update_tone(
+                                    &mut conn,
+                                    &id,
+                                    &tone,
+                                    expected_updated_at.as_deref(),
+                                ));
                             }
                             LibraryCommand::Rename { id, name, reply } => {
                                 let _ = reply.send(store::rename(&mut conn, &id, &name));
@@ -198,6 +223,26 @@ impl Library {
             .await
     }
 
+    // FIXME: drop this expect once the daemon editor dispatch calls update_tone.
+    #[expect(
+        dead_code,
+        reason = "called only by the daemon editor dispatch, which is not wired yet"
+    )]
+    pub(crate) async fn update_tone(
+        &self,
+        id: &str,
+        tone: ToneState,
+        expected_updated_at: Option<&str>,
+    ) -> Result<LibraryPreset, LibraryError> {
+        self.call(|reply| LibraryCommand::UpdateTone {
+            id: id.into(),
+            tone,
+            expected_updated_at: expected_updated_at.map(str::to_owned),
+            reply,
+        })
+        .await
+    }
+
     pub(crate) async fn rename(
         &self,
         id: &str,
@@ -259,6 +304,8 @@ pub(crate) enum LibraryError {
     Sqlite(String),
     #[error("preset not found")]
     NotFound,
+    #[error("preset changed")]
+    Conflict,
     #[error("invalid name: {0}")]
     InvalidName(String),
     #[error("invalid value: {0}")]
@@ -296,6 +343,7 @@ impl LibraryError {
             }
             Self::NotFound => "library.not_found",
             Self::InvalidName(_) => "library.invalid_name",
+            Self::Conflict => "library.conflict",
             Self::InvalidValue(_) => "library.invalid_value",
             Self::NameTaken => "library.name_taken",
             Self::InvalidFormat(_) => "library.invalid_format",

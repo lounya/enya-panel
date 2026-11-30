@@ -171,6 +171,50 @@ pub(crate) fn insert(
     get(conn, &id)
 }
 
+pub(crate) fn update_tone(
+    conn: &mut Connection,
+    id: &str,
+    tone: &ToneState,
+    expected_updated_at: Option<&str>,
+) -> Result<LibraryPreset, LibraryError> {
+    if !tone_complete(tone) {
+        return Err(LibraryError::IncompleteTone);
+    }
+    let tone_json = serde_json::to_string(tone)
+        .map_err(|error| LibraryError::Serialization(error.to_string()))?;
+    let now = now_timestamp();
+    let tx = conn.transaction().map_err(sqlite)?;
+    let changed = match expected_updated_at {
+        Some(expected) => tx.execute(
+            "UPDATE library_presets SET tone_json = ?2, updated_at = ?3
+             WHERE id = ?1 AND updated_at = ?4",
+            rusqlite::params![id, tone_json, now, expected],
+        ),
+        None => tx.execute(
+            "UPDATE library_presets SET tone_json = ?2, updated_at = ?3 WHERE id = ?1",
+            rusqlite::params![id, tone_json, now],
+        ),
+    }
+    .map_err(sqlite)?;
+    if changed == 0 {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM library_presets WHERE id = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(sqlite)?;
+        return Err(if exists {
+            LibraryError::Conflict
+        } else {
+            LibraryError::NotFound
+        });
+    }
+    let preset = get(&tx, id)?;
+    tx.commit().map_err(sqlite)?;
+    Ok(preset)
+}
+
 pub(crate) fn rename(
     conn: &mut Connection,
     id: &str,
@@ -552,6 +596,55 @@ mod tests {
         let second = insert(&conn, new_preset("Solo")).unwrap();
         assert_eq!(first.name, "Solo");
         assert_eq!(second.name, "Solo 2");
+    }
+
+    #[test]
+    fn update_tone_preserves_identity_and_changes_the_tone() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let inserted = insert(&conn, new_preset("Solo")).unwrap();
+        let mut edited = tone();
+        edited.dist.as_mut().unwrap().gain = 77;
+        let updated =
+            update_tone(&mut conn, &inserted.id, &edited, Some(&inserted.updated_at)).unwrap();
+        assert_eq!(updated.id, inserted.id);
+        assert_eq!(updated.name, inserted.name);
+        assert_eq!(updated.source, inserted.source);
+        assert_eq!(updated.captured_at, inserted.captured_at);
+        assert_eq!(updated.created_at, inserted.created_at);
+        assert_eq!(updated.tone.dist.unwrap().gain, 77);
+    }
+
+    #[test]
+    fn update_tone_with_a_stale_timestamp_is_conflict() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let inserted = insert(&conn, new_preset("Solo")).unwrap();
+        let mut edited = tone();
+        edited.dist.as_mut().unwrap().gain = 77;
+        // now_timestamp has second precision, so cross a second boundary.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let updated =
+            update_tone(&mut conn, &inserted.id, &edited, Some(&inserted.updated_at)).unwrap();
+        assert_ne!(updated.updated_at, inserted.updated_at);
+        let error =
+            update_tone(&mut conn, &inserted.id, &edited, Some(&inserted.updated_at)).unwrap_err();
+        assert!(matches!(error, LibraryError::Conflict));
+    }
+
+    #[test]
+    fn update_tone_on_a_missing_record_is_not_found() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let error = update_tone(&mut conn, "missing", &tone(), None).unwrap_err();
+        assert!(matches!(error, LibraryError::NotFound));
+    }
+
+    #[test]
+    fn update_tone_rejects_an_incomplete_tone() {
+        let (mut conn, _lock) = open(&DbPath::Memory).unwrap();
+        let inserted = insert(&conn, new_preset("Solo")).unwrap();
+        let mut incomplete = tone();
+        incomplete.comp = None;
+        let error = update_tone(&mut conn, &inserted.id, &incomplete, None).unwrap_err();
+        assert!(matches!(error, LibraryError::IncompleteTone));
     }
 
     #[test]
