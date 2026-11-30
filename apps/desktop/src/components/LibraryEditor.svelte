@@ -57,6 +57,9 @@
         store.discardLibraryDraft();
         return;
       }
+      if (editor?.busy) {
+        return;
+      }
       if (savingAsNew) {
         savingAsNew = false;
         focusCancel();
