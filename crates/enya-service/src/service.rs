@@ -35,7 +35,6 @@ use tokio::sync::broadcast;
 use tokio::time::Instant;
 
 const MAX_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
-const BUSY_RETRIES: u8 = 2;
 const BUSY_RETRY_DELAY: Duration = Duration::from_millis(10);
 const MIXER_WRITE_SETTLE: Duration = Duration::from_secs(4);
 const GATT_REDISCOVER_DELAY: Duration = Duration::from_millis(200);
@@ -3152,13 +3151,16 @@ impl Service {
         executor: &Executor,
         plan: &CommandPlan,
     ) -> Result<PlanOutcome, ServiceError> {
-        let fresh_state = plan.steps.iter().any(|step| step.requires_fresh_state);
-        let mut retries = 0;
+        // Busy means LinkTask rejected the step before writing; a sent frame is never replayed.
+        // A response can arrive before the worker's Written event clears the busy flag, so wait
+        // the same budget as a read instead of failing a fresh-state push.
+        let deadline = Instant::now() + enya_protocol::link::DEFAULT_WRITE_TIMEOUT;
         loop {
             match executor.execute(plan).await {
-                // Busy means LinkTask rejected the step before writing; a sent frame is never replayed
-                Err(PlanError::Link(LinkError::Busy)) if !fresh_state && retries < BUSY_RETRIES => {
-                    retries += 1;
+                Err(PlanError::Link(LinkError::Busy)) => {
+                    if Instant::now() >= deadline {
+                        return Err(ServiceError::Plan(PlanError::Link(LinkError::Busy)));
+                    }
                     tokio::time::sleep(BUSY_RETRY_DELAY).await;
                 }
                 result => return result.map_err(Into::into),
@@ -4828,7 +4830,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn execute_write_does_not_retry_busy_for_a_fresh_state_plan() {
+    async fn execute_write_retries_busy_for_a_fresh_state_plan() {
         let transport = Arc::new(CannedTransport::nexg_se_identity());
         let service = Service::new(
             transport.clone(),
@@ -4884,17 +4886,11 @@ mod tests {
             }],
             allow_destructive: false,
         };
-        let started = Instant::now();
         let result = Service::execute_write(&executor, &plan).await;
         assert!(
-            started.elapsed() < BUSY_RETRY_DELAY,
-            "a fresh-state plan slept through a Busy retry"
+            result.is_ok(),
+            "fresh-state plan did not retry Busy: {result:?}"
         );
-        let error = result.unwrap_err();
-        assert!(matches!(
-            error,
-            ServiceError::Plan(PlanError::Link(LinkError::Busy))
-        ));
         pending.abort();
     }
 
