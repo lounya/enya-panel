@@ -445,6 +445,13 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                     ApiResponse::LibraryExport { exported: 1 }
                 }
             }
+            ApiRequest::LibraryCapabilities { .. }
+            | ApiRequest::LibraryUpdate { .. }
+            | ApiRequest::LibraryCreate { .. } => ApiResponse::Error {
+                code: ApiErrorCode::Unsupported,
+                message: "library editor not wired in this fake".into(),
+                details: None,
+            },
             ApiRequest::PresetPull { .. } => ApiResponse::PresetPull {
                 preset: library_preset("id-pull"),
             },
