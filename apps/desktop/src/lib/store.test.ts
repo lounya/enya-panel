@@ -26,6 +26,9 @@ vi.mock("./daemon", () => ({
   libraryDelete: vi.fn(),
   libraryImport: vi.fn(),
   libraryExport: vi.fn(),
+  libraryCapabilities: vi.fn(),
+  libraryUpdate: vi.fn(),
+  libraryCreate: vi.fn(),
   presetPull: vi.fn(),
   presetPush: vi.fn(),
 }));
@@ -986,6 +989,73 @@ function libraryList(presets: unknown[], total: number) {
   return { type: "library_list", data: { presets, total } } as never;
 }
 
+function libraryPreset(id: string, name = "Solo"): never {
+  return {
+    id,
+    name,
+    tone: tone(),
+    source: null,
+    captured_at: null,
+    created_at: "2026-11-30T12:00:00Z",
+    updated_at: "2026-11-30T12:00:00Z",
+  } as never;
+}
+
+function libraryCapabilities(neutralTone = tone(), source = "default"): never {
+  return {
+    type: "library_capabilities",
+    data: {
+      profile_id: "nexg2/0",
+      hardware_verified: true,
+      profile_source: source,
+      capabilities: [
+        sliderView("tone.effects.dist.gain", "tone.dist.gain", 0, 100),
+        sliderView("tone.effects.fx.range", "tone.fx.range", 0, 100),
+      ],
+      neutral_tone: neutralTone,
+    },
+  } as never;
+}
+
+function sliderView(
+  id: string,
+  path: string,
+  min: number,
+  max: number,
+): never {
+  return {
+    capability: {
+      id,
+      kind: { kind: "slider", min, max, step: 1, unit: null },
+      label_key: `capability.${id}`,
+      read_only: false,
+      binding: { kind: "scalar", state_path: path, param: "gain", set: null },
+      default: null,
+      safety: "state_changing",
+      visible_when: "always",
+    },
+    required_state_paths: [path],
+    actions: { set: null, select: null, rename: null },
+  } as never;
+}
+
+function tone(): never {
+  return {
+    guitar_eq: { switch: 0, type: 0, bands: [12, 12, 12, 12, 12, 12, 12, 12, 12, 12], level: 60 },
+    voice_eq: { switch: 0, type: 0, bands: [12, 12, 12, 12, 12, 12, 12, 12, 12, 12], level: 60 },
+    bt_eq: { switch: 0, type: 0, bands: [12, 12, 12, 12, 12, 12, 12, 12, 12, 12], level: 60 },
+    voice_reverb: { switch: 0, type: 0, level: 50 },
+    comp: { switch: 0, attack: 10, release: 10, level: 50, ratio: 5, threshold: 50 },
+    dist: { switch: 0, level: 75, gain: 55, tone: 60, mix: 100 },
+    octave: { switch: 0, dry: 100, wet: 50 },
+    fx: { switch: 0, type: 0, pre_delay: 50, level: 60, rate: 75, depth: 13, range: 0, mix: 0 },
+    dry: { switch: 0, level: 100 },
+    delay: { switch: 0, type: 0, time: 450, feedback: 13, level: 50 },
+    reverb: { switch: 0, type: 0, decay: 25, pre_delay: 20, lp: 75, hp: 45, level: 50 },
+  } as never;
+}
+
+
 describe("panel store library", () => {
   it("loads the first page and the total", async () => {
     const store = new PanelStore();
@@ -1000,6 +1070,7 @@ describe("panel store library", () => {
 
   it("loads more with the fetched offset and deduplicates by id", async () => {
     const store = new PanelStore();
+    store.libraryAvailable = true;
     store.library = [librarySummary("a"), librarySummary("b")] as never;
     store.libraryTotal = 4;
     store.libraryFetched = 2;
@@ -1031,6 +1102,7 @@ describe("panel store library", () => {
 
   it("pulls a slot and refreshes the library and the guitar", async () => {
     const store = new PanelStore();
+    store.libraryAvailable = true;
     const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
     const presets = vi.spyOn(store, "refreshPresets").mockResolvedValue(undefined);
     const library = vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
@@ -1047,6 +1119,7 @@ describe("panel store library", () => {
 
   it("pushes a preset and refreshes the library and the guitar", async () => {
     const store = new PanelStore();
+    store.libraryAvailable = true;
     const state = vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
     const presets = vi.spyOn(store, "refreshPresets").mockResolvedValue(undefined);
     const library = vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
@@ -1063,6 +1136,7 @@ describe("panel store library", () => {
 
   it("holds busy until the push returns", async () => {
     const store = new PanelStore();
+    store.libraryAvailable = true;
     let release!: (value: unknown) => void;
     vi.mocked(daemon.presetPush).mockReturnValue(
       new Promise((resolve) => {
@@ -1081,6 +1155,7 @@ describe("panel store library", () => {
 
   it("keeps the failed push block in the error text", async () => {
     const store = new PanelStore();
+    store.libraryAvailable = true;
     vi.mocked(daemon.presetPush).mockResolvedValue({
       type: "error",
       data: {
@@ -1099,6 +1174,7 @@ describe("panel store library", () => {
 
   it("keeps the failed push block when a read-back also fails", async () => {
     const store = new PanelStore();
+    store.libraryAvailable = true;
     vi.mocked(daemon.presetPush).mockResolvedValue({
       type: "error",
       data: {
@@ -1126,6 +1202,9 @@ describe("panel store library", () => {
       type: "library_rename",
       data: { preset: librarySummary("a", "Lead") },
     } as never);
+    vi.mocked(daemon.libraryList).mockResolvedValue(
+      libraryList([librarySummary("a", "Lead"), librarySummary("b")], 2),
+    );
     expect(await store.renameLibraryPreset("a", "Lead")).toBe(true);
     expect(store.library.map((preset) => preset.name)).toEqual(["Lead", "Solo"]);
   });
@@ -1177,5 +1256,460 @@ describe("panel store library", () => {
     } as never);
     await store.refreshLibrary();
     expect(store.errorReason).toBe("library.too_large");
+  });
+});
+
+describe("panel store library editor", () => {
+  it("opens a record and its capabilities together", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    const opened = await store.openLibraryEditor("id-1");
+    expect(opened).toBe(true);
+    expect(store.libraryEditor?.isNew).toBe(false);
+    expect(store.libraryEditor?.name).toBe("Solo");
+    expect(store.libraryEditor?.dirty).toBe(false);
+    expect(store.libraryEditor?.profileSource).toBe("default");
+    expect(daemon.libraryGet).toHaveBeenCalledWith("id-1");
+    expect(daemon.libraryCapabilities).toHaveBeenCalledWith("id-1");
+  });
+
+  it("creates a new editor on the neutral tone and allows saving it unchanged", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    const opened = await store.startNewLibraryPreset("New");
+    expect(opened).toBe(true);
+    expect(store.libraryEditor?.isNew).toBe(true);
+    expect(store.libraryEditor?.dirty).toBe(false);
+    expect(store.libraryEditorCanSave).toBe(true);
+  });
+
+  it("does not allow saving an untouched existing record", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    expect(store.libraryEditorCanSave).toBe(false);
+  });
+
+  it("marks the draft dirty and saves with the expected timestamp", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    const view = store.libraryEditor!.capabilities[0];
+    store.setLibraryDraftValue(view, { type: "integer", data: 77 });
+    expect(store.libraryEditor?.dirty).toBe(true);
+    expect(store.libraryEditorCanSave).toBe(true);
+    vi.mocked(daemon.libraryUpdate).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    const saved = await store.saveLibraryDraft();
+    expect(saved).toBe(true);
+    expect(daemon.libraryUpdate).toHaveBeenCalledWith(
+      "id-1",
+      expect.objectContaining({ dist: expect.objectContaining({ gain: 77 }) }),
+      "2026-11-30T12:00:00Z",
+    );
+    expect(store.libraryEditor).toBeNull();
+  });
+
+  it("closes the editor only after the list refresh", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    const view = store.libraryEditor!.capabilities[0];
+    store.setLibraryDraftValue(view, { type: "integer", data: 77 });
+    vi.mocked(daemon.libraryUpdate).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const refreshStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    vi.mocked(daemon.libraryList).mockImplementation(async () => {
+      started();
+      await gate;
+      return { type: "library_list", data: { presets: [], total: 0 } } as never;
+    });
+    const pending = store.saveLibraryDraft();
+    await refreshStarted;
+    expect(store.libraryEditor).not.toBeNull();
+    expect(store.libraryEditor?.busy).toBe(true);
+    release();
+    expect(await pending).toBe(true);
+    expect(store.libraryEditor).toBeNull();
+  });
+
+  it("keeps the editor open on conflict", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    const view = store.libraryEditor!.capabilities[0];
+    store.setLibraryDraftValue(view, { type: "integer", data: 77 });
+    vi.mocked(daemon.libraryUpdate).mockResolvedValue(
+      errorResponse({ type: "reason", data: { reason: "library.conflict" } }),
+    );
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    const saved = await store.saveLibraryDraft();
+    expect(saved).toBe(false);
+    expect(store.libraryEditor).not.toBeNull();
+    expect(store.libraryEditor?.errorReason).toBe("library.conflict");
+    expect(store.libraryEditor?.error).toBeTruthy();
+    expect(store.errorReason).toBe("library.conflict");
+    expect(store.errorText).toBe(labelFor("library.conflict"));
+    expect(store.errorText).not.toBe(labelFor("library.reason.mismatch"));
+    store.setLibraryDraftValue(view, { type: "integer", data: 78 });
+    expect(store.libraryEditor?.errorReason).toBe("library.conflict");
+    expect(store.libraryEditorCanSave).toBe(false);
+  });
+
+  it("keeps the editor open with a retry when capabilities fail", async () => {
+    const store = new PanelStore();
+    store.libraryAvailable = true;
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(
+      errorResponse({ type: "reason", data: { reason: "library.unavailable" } }),
+    );
+    const opened = await store.openLibraryEditor("id-1");
+    expect(opened).toBe(false);
+    expect(store.libraryEditor).toBeNull();
+    expect(store.libraryEditorError?.presetId).toBe("id-1");
+    expect(store.libraryEditorError?.message).toBeTruthy();
+    expect(store.libraryAvailable).toBe(true);
+  });
+
+  it("keeps the editor open on not_found", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    const view = store.libraryEditor!.capabilities[0];
+    store.setLibraryDraftValue(view, { type: "integer", data: 77 });
+    vi.mocked(daemon.libraryUpdate).mockResolvedValue(
+      errorResponse({ type: "reason", data: { reason: "library.not_found" } }),
+    );
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    const saved = await store.saveLibraryDraft();
+    expect(saved).toBe(false);
+    expect(store.libraryEditor?.errorReason).toBe("library.not_found");
+    expect(store.libraryEditor?.error).toBeTruthy();
+    store.setLibraryDraftValue(view, { type: "integer", data: 78 });
+    expect(store.libraryEditor?.errorReason).toBe("library.not_found");
+    expect(store.libraryEditorCanSave).toBe(false);
+    vi.mocked(daemon.libraryCreate).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-2", "Solo 2") },
+    } as never);
+    const savedAsNew = await store.saveDraftAsNew("Solo 2");
+    expect(savedAsNew).toBe(true);
+    expect(store.libraryEditor).toBeNull();
+  });
+
+  it("clears the unavailable flag after a successful refresh", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryList).mockResolvedValueOnce(
+      errorResponse({
+        type: "reason",
+        data: { reason: "library.unavailable" },
+      }),
+    );
+    await store.refreshLibrary();
+    expect(store.libraryAvailable).toBe(false);
+    expect(store.libraryErrorText).toBeTruthy();
+    store.clearError();
+    expect(store.libraryErrorText).toBeTruthy();
+    vi.mocked(daemon.libraryList).mockResolvedValueOnce({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    await store.refreshLibrary();
+    expect(store.libraryAvailable).toBe(true);
+    expect(store.libraryErrorText).toBeNull();
+  });
+
+  it("keeps the library available after a file error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    await store.refreshLibrary();
+    expect(store.libraryAvailable).toBe(true);
+    vi.mocked(daemon.libraryExport).mockResolvedValueOnce(
+      errorResponse({
+        type: "reason",
+        data: { reason: "library.io" },
+      }),
+    );
+    await store.exportLibrary("/tmp/out.json", null, false);
+    expect(store.libraryAvailable).toBe(true);
+    expect(store.libraryErrorText).toBeNull();
+  });
+
+  it("refuses pull and push when the library is unavailable", async () => {
+    const store = new PanelStore();
+    store.libraryAvailable = false;
+    expect(await store.pullPreset(0, 0)).toBe(false);
+    expect(await store.pushPreset("id-1", 0, 0)).toBe(false);
+    expect(daemon.presetPull).not.toHaveBeenCalled();
+    expect(daemon.presetPush).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed editor load", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities)
+      .mockResolvedValueOnce(
+        errorResponse({
+          type: "reason",
+          data: { reason: "library.unavailable" },
+        }),
+      )
+      .mockResolvedValueOnce(libraryCapabilities());
+    expect(await store.openLibraryEditor("id-1")).toBe(false);
+    expect(store.libraryEditorError).not.toBeNull();
+    expect(await store.retryLibraryEditor()).toBe(true);
+    expect(store.libraryEditorError).toBeNull();
+    expect(store.libraryEditor?.name).toBe("Solo");
+  });
+
+  it("keeps the load error when a reload fails", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    vi.mocked(daemon.libraryGet).mockResolvedValueOnce(
+      errorResponse({
+        type: "reason",
+        data: { reason: "library.unavailable" },
+      }),
+    );
+    expect(await store.reloadLibraryEditor()).toBe(false);
+    expect(store.libraryEditor).toBeNull();
+    expect(store.libraryEditorError).not.toBeNull();
+  });
+
+  it("keeps the editor open when save-as-new fails", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.startNewLibraryPreset("New");
+    vi.mocked(daemon.libraryCreate).mockResolvedValue(
+      errorResponse({
+        type: "reason",
+        data: { reason: "library.invalid_value" },
+      }),
+    );
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    expect(await store.saveDraftAsNew("New")).toBe(false);
+    expect(store.libraryEditor?.errorReason).toBe("library.invalid_value");
+    expect(store.libraryEditor?.error).toBeTruthy();
+  });
+
+  it("shows a retry when the editor load rejects", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockRejectedValue(new Error("socket closed"));
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    expect(await store.openLibraryEditor("id-1")).toBe(false);
+    expect(store.libraryEditorError).not.toBeNull();
+    expect(store.libraryEditorLoading).toBe(false);
+    expect(store.libraryAvailable).toBe(false);
+  });
+
+  it("sets libraryLoading while refreshing", async () => {
+    const store = new PanelStore();
+    let resolveList!: (value: never) => void;
+    vi.mocked(daemon.libraryList).mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }) as never,
+    );
+    const pending = store.refreshLibrary();
+    await Promise.resolve();
+    expect(store.libraryLoading).toBe(true);
+    resolveList({ type: "library_list", data: { presets: [], total: 0 } } as never);
+    await pending;
+    expect(store.libraryLoading).toBe(false);
+  });
+
+  it("starts a fresh fetch after a mutation", async () => {
+    const store = new PanelStore();
+    let resolveFirst!: (value: never) => void;
+    vi.mocked(daemon.libraryList)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }) as never,
+      )
+      .mockResolvedValueOnce({
+        type: "library_list",
+        data: { presets: [libraryPreset("id-2", "New")], total: 1 },
+      } as never);
+    const first = store.refreshLibrary();
+    await Promise.resolve();
+    const second = store.refreshLibrary(true);
+    resolveFirst({ type: "library_list", data: { presets: [], total: 0 } } as never);
+    await Promise.all([first, second]);
+    expect(daemon.libraryList).toHaveBeenCalledTimes(2);
+    expect(store.library.map((preset) => preset.id)).toEqual(["id-2"]);
+  });
+
+  it("ignores a load that finishes after cancel", async () => {
+    const store = new PanelStore();
+    let resolveCaps!: (value: never) => void;
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockReturnValue(
+      new Promise((resolve) => {
+        resolveCaps = resolve;
+      }) as never,
+    );
+    const pending = store.openLibraryEditor("id-1");
+    store.discardLibraryDraft();
+    resolveCaps(libraryCapabilities());
+    expect(await pending).toBe(false);
+    expect(store.libraryEditor).toBeNull();
+    expect(store.libraryEditorError).toBeNull();
+  });
+
+  it("warns that a rejected save may have applied", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    const view = store.libraryEditor!.capabilities[0];
+    store.setLibraryDraftValue(view, { type: "integer", data: 77 });
+    vi.mocked(daemon.libraryUpdate).mockRejectedValue(new Error("socket closed"));
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    expect(await store.saveLibraryDraft()).toBe(false);
+    expect(store.libraryEditor?.errorReason).toBe("library.possibly_saved");
+    expect(store.libraryEditor?.busy).toBe(false);
+  });
+
+  it("keeps busy while a rejected create refreshes the list", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.startNewLibraryPreset("New");
+    vi.mocked(daemon.libraryCreate).mockRejectedValue(new Error("socket closed"));
+    let resolveList!: (value: never) => void;
+    vi.mocked(daemon.libraryList).mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }) as never,
+    );
+    const pending = store.createLibraryPreset();
+    await Promise.resolve();
+    expect(store.libraryEditor?.busy).toBe(true);
+    resolveList({ type: "library_list", data: { presets: [], total: 0 } } as never);
+    expect(await pending).toBe(false);
+    expect(store.libraryEditor?.busy).toBe(false);
+    expect(store.libraryEditor?.errorReason).toBe("library.possibly_created");
+    const view = store.libraryEditor!.capabilities[0];
+    store.setLibraryDraftValue(view, { type: "integer", data: 77 });
+    expect(store.libraryEditor?.errorReason).toBe("library.possibly_created");
+    expect(store.libraryEditorCanSave).toBe(false);
+  });
+
+  it("keeps the create error in the editor", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.startNewLibraryPreset("New");
+    vi.mocked(daemon.libraryCreate).mockResolvedValue(
+      errorResponse({
+        type: "reason",
+        data: { reason: "library.invalid_value" },
+      }),
+    );
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    const created = await store.createLibraryPreset();
+    expect(created).toBe(false);
+    expect(store.libraryEditor?.errorReason).toBe("library.invalid_value");
+    expect(store.libraryEditor?.error).toContain("daemon message");
+  });
+
+  it("saves a missing record as a new one", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.libraryGet).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-1") },
+    } as never);
+    vi.mocked(daemon.libraryCapabilities).mockResolvedValue(libraryCapabilities());
+    await store.openLibraryEditor("id-1");
+    const view = store.libraryEditor!.capabilities[0];
+    store.setLibraryDraftValue(view, { type: "integer", data: 77 });
+    vi.mocked(daemon.libraryCreate).mockResolvedValue({
+      type: "library_preset",
+      data: { preset: libraryPreset("id-2", "Solo 2") },
+    } as never);
+    vi.mocked(daemon.libraryList).mockResolvedValue({
+      type: "library_list",
+      data: { presets: [], total: 0 },
+    } as never);
+    const saved = await store.saveDraftAsNew("Solo 2");
+    expect(saved).toBe(true);
+    expect(daemon.libraryCreate).toHaveBeenCalledWith(
+      "Solo 2",
+      expect.objectContaining({ dist: expect.objectContaining({ gain: 77 }) }),
+    );
+    expect(store.libraryEditor).toBeNull();
   });
 });
