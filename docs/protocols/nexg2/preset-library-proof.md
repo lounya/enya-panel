@@ -102,6 +102,16 @@ Root cause: `LinkTask::begin_write` returns `Busy` while `worker_busy` is set. A
 
 Fix: `a6911b2` retries `Busy` until `DEFAULT_WRITE_TIMEOUT` (5 s) for every plan. Regression test: `execute_write_retries_busy_for_a_fresh_state_plan`. The successful run above is on that build.
 
+## Rebased rerun
+
+After the API version bump to 5, the same procedure was repeated on `b6d1d84` with a separate capture directory, `/tmp/opencode/preset-library-hardware-rebased`.
+
+- Ids: 1:0 `49ba2711-4404-4b5d-9e11-cdb2632d20ec`, 1:2 `dbd93d34-2671-4932-bfea-b60cfa8c1bbe`; `captured_at` `2026-11-30T00:49:48Z` and `2026-11-30T00:49:50Z`.
+- Push result: bank 1, preset 2, name `Solo`; the pushed tone matched the pulled 1:0 tone for guaranteed fields, and the switch-away/back check matched.
+- Restore result: bank 1, preset 2, name `Riff`; the restored tone matched the 1:2 capture for guaranteed fields.
+- The key files are byte-identical to the first run: `tone-1-0.json` and `tone-after-push.json` `41e5566a79b5843d686591ec7a29789315219cc4a0920240de8f74db67145dc5`; `tone-1-2.json` and `tone-restored.json` `adc7bb195e4e80f9981882f56c5300b6aea9afc8566f2af6f8f861a751c343b3`; `push.json` `83c8e9976a87c367eb7932430ba69c6343a86aade0e4eeed951a4a037709c0d0`; `restore-1-2.json` `78a9474775de27655df30f3bb1f7f30bcc4e237991d095faa359766673863ae5`; `names-before.json` and `names-restored.json` `34c005170f767b3c2abd4ecada97828e466d792dd44c80dae9ecc7491439cb58`.
+- The probe name restore failed again with `Ble(Transport("Not Connected"))` after the daemon stop. The restore push had already restored `Riff`; the names diff was clean, and the active slot was back on 1:0. The full checksum list for this run is in the rebased directory's `sha256.txt`.
+
 ## Captures
 
 `sha256sum /tmp/opencode/preset-library-hardware/*.json`:
