@@ -5,7 +5,7 @@ use enya_client::{
     ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, CapabilityValue, Client, ClientError,
     DeviceSelector, LibraryPresetSummary, connect_or_spawn, resolve_socket_path,
 };
-use enya_core::CapabilityKind;
+use enya_core::{CapabilityKind, ToneState};
 use tokio::time::Instant;
 
 use crate::Exit;
@@ -94,9 +94,9 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
                 _ => Err(Exit::new(1, "unexpected response")),
             }
         }
-        Command::Tone => {
+        Command::Tone { device } => {
             let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
-            ensure_session(&client, DeviceSelector::Auto).await?;
+            ensure_session(&client, selector(device.device, device.ble_name)).await?;
             let response = client.call(ApiRequest::Tone).await.map_err(client_exit)?;
             match response {
                 ApiResponse::Tone { tone, missing } => {
@@ -133,9 +133,9 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
                 _ => Err(Exit::new(1, "unexpected response")),
             }
         }
-        Command::Presets => {
+        Command::Presets { device } => {
             let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
-            ensure_session(&client, DeviceSelector::Auto).await?;
+            ensure_session(&client, selector(device.device, device.ble_name)).await?;
             let response = client
                 .call(ApiRequest::Presets)
                 .await
@@ -207,9 +207,13 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
             }
         }
         Command::Preset { command } => match command {
-            PresetCommand::Select { bank, preset } => {
+            PresetCommand::Select {
+                bank,
+                preset,
+                device,
+            } => {
                 let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
-                ensure_session(&client, DeviceSelector::Auto).await?;
+                ensure_session(&client, selector(device.device, device.ble_name)).await?;
                 let response = client
                     .call(ApiRequest::PresetSelect { bank, preset })
                     .await
@@ -227,9 +231,10 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
                 preset,
                 name,
                 allow_destructive,
+                device,
             } => {
                 let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
-                ensure_session(&client, DeviceSelector::Auto).await?;
+                ensure_session(&client, selector(device.device, device.ble_name)).await?;
                 let response = client
                     .call(ApiRequest::PresetRename {
                         bank,
@@ -247,9 +252,13 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
                     _ => Err(Exit::new(1, "unexpected response")),
                 }
             }
-            PresetCommand::Pull { bank, preset } => {
+            PresetCommand::Pull {
+                bank,
+                preset,
+                device,
+            } => {
                 let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
-                ensure_session(&client, DeviceSelector::Auto).await?;
+                ensure_session(&client, selector(device.device, device.ble_name)).await?;
                 eprintln!("pull will switch the guitar to bank {bank} preset {preset}");
                 let response = client
                     .call_with_timeout(
@@ -271,9 +280,10 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
                 bank,
                 preset,
                 allow_destructive,
+                device,
             } => {
                 let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
-                ensure_session(&client, DeviceSelector::Auto).await?;
+                ensure_session(&client, selector(device.device, device.ble_name)).await?;
                 let response = client
                     .call_with_timeout(
                         ApiRequest::PresetPush {
@@ -410,6 +420,45 @@ async fn run_library(client: &Client, command: LibraryCommand, json: bool) -> Re
                 _ => Err(Exit::new(1, "unexpected response")),
             }
         }
+        LibraryCommand::Create { name, tone } => {
+            let tone = match tone {
+                Some(path) => Some(read_tone(&path)?),
+                None => None,
+            };
+            let response = client
+                .call(ApiRequest::LibraryCreate { name, tone })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::LibraryPreset { preset } => {
+                    println!("{}", render_library_preset(&preset, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
+        LibraryCommand::Update {
+            id,
+            tone,
+            expected_updated_at,
+        } => {
+            let tone = read_tone(&tone)?;
+            let response = client
+                .call(ApiRequest::LibraryUpdate {
+                    id,
+                    tone,
+                    expected_updated_at,
+                })
+                .await
+                .map_err(client_exit)?;
+            match response {
+                ApiResponse::LibraryPreset { preset } => {
+                    println!("{}", render_library_preset(&preset, json));
+                    Ok(())
+                }
+                _ => Err(Exit::new(1, "unexpected response")),
+            }
+        }
     }
 }
 
@@ -448,6 +497,13 @@ fn absolute_path(path: &Path) -> Result<String, Exit> {
         .to_str()
         .map(str::to_string)
         .ok_or_else(|| Exit::new(1, "path is not valid UTF-8"))
+}
+
+fn read_tone(path: &Path) -> Result<ToneState, Exit> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| Exit::new(1, format!("{}: {error}", path.display())))?;
+    serde_json::from_str(&text)
+        .map_err(|error| Exit::new(1, format!("{}: {error}", path.display())))
 }
 
 fn parse_capability_value(kind: &CapabilityKind, raw: &str) -> Result<CapabilityValue, Exit> {
@@ -661,5 +717,20 @@ mod tests {
     #[test]
     fn closed_maps_to_exit_three() {
         assert_eq!(client_exit(ClientError::Closed).code, 3);
+    }
+
+    #[test]
+    fn selector_maps_device_and_ble_name() {
+        assert_eq!(
+            selector(Some("abc".into()), None),
+            DeviceSelector::Id { id: "abc".into() }
+        );
+        assert_eq!(
+            selector(None, Some("NEXG2 System".into())),
+            DeviceSelector::BleName {
+                name: "NEXG2 System".into()
+            }
+        );
+        assert_eq!(selector(None, None), DeviceSelector::Auto);
     }
 }

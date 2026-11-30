@@ -39,10 +39,16 @@ pub enum Command {
         name: Option<String>,
     },
     State,
-    Tone,
+    Tone {
+        #[command(flatten)]
+        device: DeviceArgs,
+    },
     Tools,
     CloneEq,
-    Presets,
+    Presets {
+        #[command(flatten)]
+        device: DeviceArgs,
+    },
     Capabilities,
     Set {
         id: String,
@@ -67,6 +73,14 @@ pub enum DaemonCommand {
     Stop,
 }
 
+#[derive(Debug, Default, clap::Args)]
+pub struct DeviceArgs {
+    #[arg(long, conflicts_with = "ble_name")]
+    pub device: Option<String>,
+    #[arg(long = "ble-name")]
+    pub ble_name: Option<String>,
+}
+
 #[derive(Debug, clap::Subcommand)]
 pub enum PresetCommand {
     Select {
@@ -74,6 +88,8 @@ pub enum PresetCommand {
         bank: u8,
         #[arg(long)]
         preset: u8,
+        #[command(flatten)]
+        device: DeviceArgs,
     },
     Rename {
         #[arg(long)]
@@ -84,12 +100,16 @@ pub enum PresetCommand {
         name: String,
         #[arg(long)]
         allow_destructive: bool,
+        #[command(flatten)]
+        device: DeviceArgs,
     },
     Pull {
         #[arg(long)]
         bank: u8,
         #[arg(long)]
         preset: u8,
+        #[command(flatten)]
+        device: DeviceArgs,
     },
     Push {
         #[arg(long)]
@@ -100,6 +120,8 @@ pub enum PresetCommand {
         preset: u8,
         #[arg(long)]
         allow_destructive: bool,
+        #[command(flatten)]
+        device: DeviceArgs,
     },
 }
 
@@ -135,6 +157,19 @@ pub enum LibraryCommand {
         ids: Vec<String>,
         #[arg(long)]
         force: bool,
+    },
+    Create {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        tone: Option<PathBuf>,
+    },
+    Update {
+        id: String,
+        #[arg(long)]
+        tone: PathBuf,
+        #[arg(long)]
+        expected_updated_at: Option<String>,
     },
 }
 
@@ -262,7 +297,11 @@ mod tests {
         assert!(matches!(
             pull.command,
             Command::Preset {
-                command: PresetCommand::Pull { bank: 1, preset: 0 }
+                command: PresetCommand::Pull {
+                    bank: 1,
+                    preset: 0,
+                    ..
+                }
             }
         ));
 
@@ -287,8 +326,115 @@ mod tests {
                     bank: 1,
                     preset: 2,
                     allow_destructive: true,
+                    ..
                 }
             } if id == "id-1"
         ));
+    }
+
+    #[test]
+    fn parses_preset_rename_with_selector_and_slot_name() {
+        let rename = Cli::try_parse_from([
+            "enya",
+            "preset",
+            "rename",
+            "--bank",
+            "1",
+            "--preset",
+            "2",
+            "--name",
+            "Solo",
+            "--ble-name",
+            "NEXG2 System",
+            "--allow-destructive",
+        ])
+        .unwrap();
+        match rename.command {
+            Command::Preset {
+                command:
+                    PresetCommand::Rename {
+                        name,
+                        device,
+                        allow_destructive,
+                        ..
+                    },
+            } => {
+                assert_eq!(name, "Solo");
+                assert_eq!(device.ble_name.as_deref(), Some("NEXG2 System"));
+                assert_eq!(device.device, None);
+                assert!(allow_destructive);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        assert!(
+            Cli::try_parse_from([
+                "enya",
+                "preset",
+                "rename",
+                "--bank",
+                "1",
+                "--preset",
+                "2",
+                "--name",
+                "Solo",
+                "--device",
+                "abc",
+                "--ble-name",
+                "NEXG2 System",
+            ])
+            .is_err(),
+            "device and ble-name must conflict"
+        );
+    }
+
+    #[test]
+    fn parses_library_create_and_update() {
+        let create = Cli::try_parse_from([
+            "enya",
+            "library",
+            "create",
+            "--name",
+            "New",
+            "--tone",
+            "/tmp/tone.json",
+        ])
+        .unwrap();
+        match create.command {
+            Command::Library {
+                command: LibraryCommand::Create { name, tone },
+            } => {
+                assert_eq!(name, "New");
+                assert_eq!(tone, Some(PathBuf::from("/tmp/tone.json")));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let update = Cli::try_parse_from([
+            "enya",
+            "library",
+            "update",
+            "id-1",
+            "--tone",
+            "/tmp/tone.json",
+            "--expected-updated-at",
+            "2026-11-29T12:00:00Z",
+        ])
+        .unwrap();
+        match update.command {
+            Command::Library {
+                command:
+                    LibraryCommand::Update {
+                        id,
+                        tone,
+                        expected_updated_at,
+                    },
+            } => {
+                assert_eq!(id, "id-1");
+                assert_eq!(tone, PathBuf::from("/tmp/tone.json"));
+                assert_eq!(expected_updated_at.as_deref(), Some("2026-11-29T12:00:00Z"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }

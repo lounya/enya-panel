@@ -8,9 +8,9 @@ use enya_cli::{Cli, Command as CliCommand};
 use enya_client::wire::{read_message, write_message};
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ApiValue,
-    CapabilityActions, CapabilityValue, CapabilityView, ClientMessage, DeviceInfo, DeviceSummary,
-    LibraryImportResult, LibraryPreset, LibraryPresetSummary, PresetPushResult, ServerMessage,
-    StateIssue, StateIssueReason,
+    CapabilityActions, CapabilityValue, CapabilityView, ClientMessage, DeviceInfo, DeviceSelector,
+    DeviceSummary, LibraryImportResult, LibraryPreset, LibraryPresetSummary, PresetPushResult,
+    ProfileSource, ServerMessage, StateIssue, StateIssueReason,
 };
 use enya_core::{
     Capability, CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, DeviceIdentity,
@@ -445,13 +445,24 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                     ApiResponse::LibraryExport { exported: 1 }
                 }
             }
-            ApiRequest::LibraryCapabilities { .. }
-            | ApiRequest::LibraryUpdate { .. }
-            | ApiRequest::LibraryCreate { .. } => ApiResponse::Error {
-                code: ApiErrorCode::Unsupported,
-                message: "library editor not wired in this fake".into(),
-                details: None,
+            ApiRequest::LibraryCapabilities { .. } => ApiResponse::LibraryCapabilities {
+                profile_id: ProfileId("nexg2/0".into()),
+                hardware_verified: true,
+                profile_source: ProfileSource::Default,
+                capabilities: vec![],
+                neutral_tone: tone_state(),
             },
+            ApiRequest::LibraryCreate { name, tone } => {
+                let mut preset = library_preset("id-create");
+                preset.name = name;
+                preset.tone = tone.unwrap_or_else(tone_state);
+                ApiResponse::LibraryPreset { preset }
+            }
+            ApiRequest::LibraryUpdate { id, tone, .. } => {
+                let mut preset = library_preset(&id);
+                preset.tone = tone;
+                ApiResponse::LibraryPreset { preset }
+            }
             ApiRequest::PresetPull { .. } => ApiResponse::PresetPull {
                 preset: library_preset("id-pull"),
             },
@@ -510,7 +521,7 @@ fn parses_state_presets_and_capabilities() {
     ));
     assert!(matches!(
         Cli::try_parse_from(["enya", "presets"]).unwrap().command,
-        CliCommand::Presets
+        CliCommand::Presets { .. }
     ));
     assert!(matches!(
         Cli::try_parse_from(["enya", "capabilities"])
@@ -1216,4 +1227,106 @@ async fn library_reason_error_prints_the_code_and_reason() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("library"), "{stderr}");
     assert!(stderr.contains("library.not_found"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn library_create_and_update_round_trip() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let socket = daemon.socket.to_str().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let tone_path = dir.path().join("tone.json");
+    std::fs::write(&tone_path, serde_json::to_string(&tone_state()).unwrap()).unwrap();
+
+    let create = enya(&[
+        "--socket-path",
+        socket,
+        "--json",
+        "library",
+        "create",
+        "--name",
+        "New",
+        "--tone",
+        tone_path.to_str().unwrap(),
+    ]);
+    assert_eq!(create.status.code(), Some(0));
+    let response: ApiResponse = serde_json::from_slice(&create.stdout).unwrap();
+    assert!(matches!(response, ApiResponse::LibraryPreset { .. }));
+
+    let update = enya(&[
+        "--socket-path",
+        socket,
+        "--json",
+        "library",
+        "update",
+        "id-1",
+        "--tone",
+        tone_path.to_str().unwrap(),
+        "--expected-updated-at",
+        "2026-11-29T12:00:00Z",
+    ]);
+    assert_eq!(update.status.code(), Some(0));
+
+    let requests = daemon.requests();
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        ApiRequest::LibraryCreate { name, tone: Some(_) } if name == "New"
+    )));
+    assert!(requests.iter().any(|request| matches!(
+        request,
+        ApiRequest::LibraryUpdate {
+            id,
+            expected_updated_at: Some(timestamp),
+            ..
+        } if id == "id-1" && timestamp == "2026-11-29T12:00:00Z"
+    )));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_selector_reaches_tone_and_presets() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let socket = daemon.socket.to_str().unwrap();
+    let output = enya(&["--json", "--socket-path", socket, "tone", "--device", "abc"]);
+    assert_eq!(output.status.code(), Some(0));
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        socket,
+        "presets",
+        "--device",
+        "abc",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let connected = daemon
+        .requests()
+        .iter()
+        .filter(|request| {
+            matches!(
+                request,
+                ApiRequest::Connect {
+                    selector: DeviceSelector::Id { id }
+                } if id == "abc"
+            )
+        })
+        .count();
+    assert_eq!(connected, 2, "both commands must connect by device id");
+
+    let requests = daemon.requests();
+    let snapshots: Vec<usize> = requests
+        .iter()
+        .enumerate()
+        .filter(|(_, request)| matches!(request, ApiRequest::Tone | ApiRequest::Presets))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(snapshots.len(), 2);
+    for index in snapshots {
+        assert!(
+            requests[..index].iter().any(|request| matches!(
+                request,
+                ApiRequest::Connect {
+                    selector: DeviceSelector::Id { id }
+                } if id == "abc"
+            )),
+            "the device connect must arrive before the snapshot request"
+        );
+    }
 }
