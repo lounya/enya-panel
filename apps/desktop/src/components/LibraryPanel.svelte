@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import type { LibraryPresetSummary } from "../lib/api/LibraryPresetSummary";
+  import { trapFocus } from "../lib/focus_trap";
   import { m } from "../lib/paraglide/messages.js";
   import { validPresetName } from "../lib/preset_name";
   import type { PanelStore } from "../lib/store.svelte";
@@ -9,9 +10,11 @@
   let {
     store,
     target,
+    pullAvailable,
   }: {
     store: PanelStore;
     target: { bank: number; preset: number } | null;
+    pullAvailable: boolean;
   } = $props();
 
   let renaming = $state(false);
@@ -21,9 +24,17 @@
   let pushing = $state<LibraryPresetSummary | null>(null);
   let selected = $state<string[]>([]);
   let message = $state<string | null>(null);
+  let creating = $state(false);
+  let newName = $state("");
+  let nameModal = $state<HTMLElement | null>(null);
+  let newPresetButton = $state<HTMLButtonElement | null>(null);
 
   const pushDisabled = $derived(
-    target === null || !store.connected || !store.hardwareVerified || store.busy,
+    target === null ||
+      !store.connected ||
+      !store.hardwareVerified ||
+      store.busy ||
+      !store.libraryAvailable,
   );
 
   onMount(() => {
@@ -66,6 +77,44 @@
     renameTarget = null;
   }
 
+  function openCreate(): void {
+    store.clearError();
+    newName = "";
+    creating = true;
+  }
+
+  function closeCreate(): void {
+    if (store.busy) {
+      return;
+    }
+    creating = false;
+    newPresetButton?.focus();
+  }
+
+  $effect(() => {
+    if (!creating) {
+      return;
+    }
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeCreate();
+      }
+    };
+    window.addEventListener("keydown", onKeydown);
+    return () => window.removeEventListener("keydown", onKeydown);
+  });
+
+  async function createPreset(): Promise<void> {
+    if (!validPresetName(newName)) {
+      return;
+    }
+    const created = await store.startNewLibraryPreset(newName);
+    if (created) {
+      creating = false;
+    }
+  }
+
   async function saveRename(): Promise<void> {
     if (!renameTarget || !validPresetName(draftName)) {
       return;
@@ -89,7 +138,7 @@
   }
 
   async function pushPreset(): Promise<void> {
-    if (!pushing || !target) {
+    if (!pushing || !target || pushDisabled) {
       return;
     }
     const pushed = await store.pushPreset(
@@ -146,10 +195,18 @@
       {#if store.busy}
         <span class="busy">{m.library_busy()}</span>
       {/if}
-      <button onclick={importFile} disabled={store.busy}>
+      <button
+        data-library-new
+        bind:this={newPresetButton}
+        onclick={openCreate}
+        disabled={store.busy || !store.libraryAvailable}
+      >
+        {m.library_new_preset()}
+      </button>
+      <button onclick={importFile} disabled={store.busy || !store.libraryAvailable}>
         {m.library_import()}
       </button>
-      <button onclick={exportFile} disabled={store.busy}>
+      <button onclick={exportFile} disabled={store.busy || !store.libraryAvailable}>
         {selected.length > 0 ? m.library_export_selected() : m.library_export_all()}
       </button>
     </div>
@@ -158,13 +215,36 @@
   {#if message}
     <p class="notice">{message}</p>
   {/if}
+  {#if store.libraryNotice}
+    <p class="notice">{store.libraryNotice}</p>
+  {/if}
   {#if store.errorText}
     <p class="reason">{store.errorText}</p>
   {/if}
 
-  {#if store.library.length === 0}
-    <p class="muted">{m.library_empty()}</p>
-  {:else}
+  {#if !store.libraryAvailable}
+    <p class="reason">
+      {#if store.libraryLoading || !store.libraryErrorText}
+        {m.library_loading()}
+      {:else}
+        {store.libraryErrorText}
+      {/if}
+    </p>
+    <button
+      disabled={store.libraryLoading}
+      onclick={() => void store.refreshLibrary()}
+    >
+      {m.library_retry()}
+    </button>
+  {/if}
+
+  {#if store.library.length === 0 && store.libraryAvailable}
+    {#if pullAvailable}
+      <p class="muted">{m.library_empty_pull()}</p>
+    {:else}
+      <p class="muted">{m.library_empty_no_pull()}</p>
+    {/if}
+  {:else if store.library.length > 0}
     <ul class="rows">
       {#each store.library as preset (preset.id)}
         <li class="row">
@@ -194,13 +274,28 @@
             <button disabled={pushDisabled} onclick={() => (pushing = preset)}>
               {pushLabel()}
             </button>
-            <button disabled={store.busy} onclick={() => openRename(preset)}>
+            <button
+              disabled={store.busy || !store.libraryAvailable}
+              onclick={() => void store.openLibraryEditor(preset.id)}
+            >
+              {m.library_edit()}
+            </button>
+            <button
+              disabled={store.busy || !store.libraryAvailable}
+              onclick={() => openRename(preset)}
+            >
               {m.library_rename()}
             </button>
-            <button disabled={store.busy} onclick={() => void store.copyLibraryPreset(preset.id)}>
+            <button
+              disabled={store.busy || !store.libraryAvailable}
+              onclick={() => void store.copyLibraryPreset(preset.id)}
+            >
               {m.library_copy()}
             </button>
-            <button disabled={store.busy} onclick={() => (deleting = preset)}>
+            <button
+              disabled={store.busy || !store.libraryAvailable}
+              onclick={() => (deleting = preset)}
+            >
               {m.library_delete()}
             </button>
           </div>
@@ -276,8 +371,36 @@
       {/if}
       <div class="actions">
         <button onclick={() => (pushing = null)}>{m.library_cancel()}</button>
-        <button class="primary" disabled={store.busy} onclick={pushPreset}>
+        <button class="primary" disabled={pushDisabled} onclick={pushPreset}>
           {m.library_push()}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if creating}
+  <div class="backdrop" role="presentation">
+    <div class="modal" bind:this={nameModal} use:trapFocus role="dialog" aria-modal="true" aria-label={m.library_new_preset()}>
+      <h3>{m.library_new_preset()}</h3>
+      <label class="field">
+        <span>{m.library_name()}</span>
+        <input type="text" maxlength={16} bind:value={newName} />
+      </label>
+      {#if newName.length > 0 && !validPresetName(newName)}
+        <p class="reason">{m.preset_invalid_name()}</p>
+      {/if}
+      {#if store.errorText}
+        <p class="reason">{store.errorText}</p>
+      {/if}
+      <div class="actions">
+        <button onclick={closeCreate} disabled={store.busy}>{m.library_cancel()}</button>
+        <button
+          class="primary"
+          disabled={!validPresetName(newName) || store.busy}
+          onclick={createPreset}
+        >
+          {m.library_save()}
         </button>
       </div>
     </div>

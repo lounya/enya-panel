@@ -49,6 +49,15 @@
   );
   const pullName = $derived(pullTarget === null ? "" : nameFor(pullTarget));
 
+  const pullAvailable = $derived(
+    store.libraryAvailable &&
+      target !== null &&
+      !!selectAvailability?.available &&
+      store.connected &&
+      store.hardwareVerified &&
+      !store.busy,
+  );
+
   onMount(() => {
     void store.refreshState();
     void store.refreshPresets();
@@ -92,6 +101,10 @@
   }
 
   async function pullPreset(): Promise<void> {
+    if (!pullAvailable) {
+      pulling = false;
+      return;
+    }
     if (pullTarget === null || !selectAvailability?.available) {
       return;
     }
@@ -182,7 +195,7 @@
       </button>
       <button
         onclick={() => (pulling = true)}
-        disabled={pullTarget === null || !selectAvailability?.available || !store.connected || !store.hardwareVerified || store.busy}
+        disabled={store.busy || !pullAvailable}
       >
         {m.library_pull()}
       </button>
@@ -197,7 +210,7 @@
   {/if}
 </section>
 
-<LibraryPanel store={store} target={target} />
+<LibraryPanel store={store} target={target} {pullAvailable} />
 
 {#if renaming && renameTarget !== null}
   <div class="backdrop" role="presentation">
@@ -246,7 +259,7 @@
       {/if}
       <div class="actions">
         <button onclick={() => (pulling = false)}>{m.library_cancel()}</button>
-        <button class="primary" disabled={store.busy} onclick={pullPreset}>
+        <button class="primary" disabled={store.busy || !pullAvailable} onclick={pullPreset}>
           {m.library_pull()}
         </button>
       </div>

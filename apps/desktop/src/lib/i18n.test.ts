@@ -74,7 +74,7 @@ const gattCacheKeys = [
 ];
 
 const libraryLabels = [
-  "library_title", "library_empty",
+  "library_title",
   "library_empty_no_pull", "library_empty_pull", "library_loading",
   "library_retry", "library_new_preset", "library_edit",
   "library_pull", "library_pull_confirm",

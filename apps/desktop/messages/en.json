@@ -342,7 +342,6 @@
   "error.gatt_cache.property": "The Bluetooth cache for {device} lists characteristic {characteristic} without the {property} property. Forget the device and pair it again.",
 
   "library_title": "Local presets",
-  "library_empty": "No local presets yet. Pull a slot or import JSON.",
   "library_empty_no_pull": "No local presets yet. Create a new one or import JSON.",
   "library_empty_pull": "No local presets yet. Create a new one, import JSON, or pull a slot.",
   "library_loading": "Loading the library...",
