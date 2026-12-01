@@ -63,10 +63,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG already exists; delete it or bump the version" >&2
-            exit 1
-          fi
+          set -euo pipefail
+          state=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$TAG\") | .isDraft")
+          case "$state" in
+            "") ;;
+            true)
+              echo "draft release $TAG exists; delete the draft and re-run the tag" >&2
+              exit 1
+              ;;
+            false)
+              echo "release $TAG is already published; bump the version instead" >&2
+              exit 1
+              ;;
+            *)
+              echo "unexpected release state for $TAG: $state" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Install frontend dependencies
         run: |
@@ -110,10 +124,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG already exists; delete it or bump the version" >&2
-            exit 1
-          fi
+          set -euo pipefail
+          state=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$TAG\") | .isDraft")
+          case "$state" in
+            "") ;;
+            true)
+              echo "draft release $TAG exists; delete the draft and re-run the tag" >&2
+              exit 1
+              ;;
+            false)
+              echo "release $TAG is already published; bump the version instead" >&2
+              exit 1
+              ;;
+            *)
+              echo "unexpected release state for $TAG: $state" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Create draft release
         env:
