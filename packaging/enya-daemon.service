@@ -1,0 +1,12 @@
+[Unit]
+Description=Enya guitar daemon
+
+[Service]
+Type=simple
+Environment=RUST_LOG=info
+ExecStart=/usr/bin/enya-daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

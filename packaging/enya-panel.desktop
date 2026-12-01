@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Enya Panel
+Comment=Control Enya guitars over Bluetooth
+Exec=enya-panel
+TryExec=enya-panel
+Icon=enya-panel
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Audio;
+Keywords=enya;guitar;ble;tone;preset;
+StartupWMClass=enya-panel
