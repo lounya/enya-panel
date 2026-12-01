@@ -160,3 +160,7 @@ Firmware activation is not handled here. If the guitar has never been activated,
 ## License
 
 MIT. Copyright (c) 2026 lounya. See [LICENSE](LICENSE) for the full text.
+
+## Credits
+
+The code in this repository was written with DeepSeek V4.1 Flash.
