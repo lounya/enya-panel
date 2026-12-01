@@ -1003,7 +1003,12 @@ export class PanelStore {
     const preset = editor.preset;
     const epoch = this.libraryEditorEpoch;
     this.clearError();
-    this.libraryEditor = { ...editor, busy: true, error: null };
+    this.libraryEditor = {
+      ...editor,
+      busy: true,
+      error: null,
+      errorReason: null,
+    };
     const response = await this.call(() =>
       daemon.libraryUpdate(preset.id, editor.draft, preset.updated_at),
     );
