@@ -49,5 +49,5 @@ done
 %license %{_licensedir}/enya-panel/LICENSE
 
 %changelog
-* Tue Dec 01 2026 Lunya - 0.1.0-%{build_release}
+* Tue Dec 01 2026 lounya - 0.1.0-%{build_release}
 - Initial package

@@ -50,7 +50,7 @@ done
 cmp packaging/icons/hicolor/512x512/apps/enya-panel.png apps/desktop/src-tauri/icons/icon.png ||
   fail "512x512 icon differs from apps/desktop/src-tauri/icons/icon.png"
 
-grep -q 'Copyright (c) 2026 Lunya' LICENSE || fail "LICENSE is missing the copyright line"
+grep -q 'Copyright (c) 2026 lounya' LICENSE || fail "LICENSE is missing the copyright line"
 
 rpmspec -P "$spec" >/dev/null || fail "$spec does not parse"
 
