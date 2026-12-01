@@ -1,5 +1,7 @@
 # Enya Panel
 
+[![CI](https://github.com/lounya/enya-panel/actions/workflows/ci.yml/badge.svg)](https://github.com/lounya/enya-panel/actions/workflows/ci.yml)
+
 Linux control panel for the Enya NEXG SE guitar. Adjusts the sound over Bluetooth: tone, EQ, effects, mixer, presets, and instrument settings. Works offline, with no account and no cloud.
 
 The project replaces the Enya Music mobile app for the part that controls the hardware. The preset library is stored locally, and the guitar remains the source of truth for the sound.
@@ -38,10 +40,21 @@ Reads, writes, and persistence across a power cycle were verified on a physical 
 
 ## Install
 
-The package targets Fedora 45 x86_64. Build it first (see [Build from source](#build-from-source)). It is a local, unsigned build, so `dnf` will warn about skipped OpenPGP checks.
+The package targets Fedora 45 x86_64. Build it first (see [Build from source](#build-from-source)), or download the rpm from the `v0.1.0` GitHub release. The package is unsigned, so `dnf` will warn about skipped OpenPGP checks.
+
+From a release:
 
 ```bash
-sudo dnf install ./target/rpm/RPMS/x86_64/enya-panel-0.1.0-2.fc45.x86_64.rpm
+curl -LO https://github.com/lounya/enya-panel/releases/download/v0.1.0/enya-panel-0.1.0-1.fc45.x86_64.rpm
+curl -LO https://github.com/lounya/enya-panel/releases/download/v0.1.0/SHA256SUMS
+sha256sum -c SHA256SUMS
+sudo dnf install ./enya-panel-0.1.0-1.fc45.x86_64.rpm
+```
+
+From a local build:
+
+```bash
+sudo dnf install ./target/rpm/RPMS/x86_64/enya-panel-0.1.0-1.fc45.x86_64.rpm
 ```
 
 After installation:
@@ -70,6 +83,14 @@ If you enabled the unit manually, disable it before removing the package:
 systemctl --user disable --now enya-daemon
 ```
 
+If you already installed the local test build `0.1.0-2`, stop the daemon and disable the unit as described above, then remove the test package:
+
+```bash
+sudo dnf remove enya-panel
+```
+
+Then install the public `0.1.0-1`.
+
 ## Build from source
 
 You need Rust 1.100 (pinned in `rust-toolchain.toml`), Node.js with npm, and the Tauri system libraries:
@@ -82,9 +103,10 @@ sudo dnf install rust cargo nodejs npm webkit2gtk4.1-devel gtk3-devel \
 Build the package:
 
 ```bash
-bash scripts/build-rpm.sh             # release 1
-RELEASE=2 bash scripts/build-rpm.sh   # release 2
+bash scripts/build-rpm.sh
 ```
+
+The default release number is 1; pass `RELEASE=<n>` only when rebuilding the same version.
 
 The script builds the release binaries, runs the static checks, and writes the rpm to `target/rpm/RPMS/x86_64/`.
 
