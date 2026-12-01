@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fedora:
+    name: Fedora 45 gate and rpm
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: Show initial disk
+        run: df -h
+
+      - name: Install build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git ca-certificates tar curl systemd-rpm-macros gawk \
+            rust cargo rustfmt clippy nodejs npm \
+            webkit2gtk4.1-devel gtk3-devel librsvg2-devel libappindicator-gtk3-devel \
+            openssl-devel dbus-devel pkgconf-pkg-config gcc gcc-c++ make \
+            rpm-build desktop-file-utils systemd file diffutils
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Lint workflows
+        run: |
+          curl -sSfL -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
+          actionlint .github/workflows/*.yml
+
+      - name: Install frontend dependencies
+        run: |
+          cd apps/desktop
+          npm ci
+
+      - name: Run gates
+        run: bash scripts/check.sh
+
+      - name: Free debug build space
+        run: |
+          rm -rf target/debug apps/desktop/src-tauri/target/debug
+          df -h
+
+      - name: Build rpm
+        run: bash scripts/build-rpm.sh
+
+      - name: Show final disk
+        if: always()
+        run: df -h
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: enya-panel-rpm
+          path: target/rpm/RPMS/x86_64/*.rpm
+          if-no-files-found: error
+          overwrite: true
