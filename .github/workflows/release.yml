@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Fedora 45 release
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: Show initial disk
+        run: df -h
+
+      - name: Install build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git ca-certificates tar curl systemd-rpm-macros gawk \
+            rust cargo rustfmt clippy nodejs npm \
+            webkit2gtk4.1-devel gtk3-devel librsvg2-devel libappindicator-gtk3-devel \
+            openssl-devel dbus-devel pkgconf-pkg-config gcc gcc-c++ make \
+            rpm-build desktop-file-utils systemd file diffutils gh
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag_version="${TAG#v}"
+          spec_version=$(rpmspec -q --srpm --qf '%{VERSION}' packaging/enya-panel.spec)
+          if [ "$tag_version" != "$spec_version" ]; then
+            echo "tag $TAG does not match spec version $spec_version" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "tag $TAG is not on main" >&2
+            exit 1
+          }
+
+      - name: Check existing release early
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists; delete it or bump the version" >&2
+            exit 1
+          fi
+
+      - name: Install frontend dependencies
+        run: |
+          cd apps/desktop
+          npm ci
+
+      - name: Run gates
+        run: bash scripts/check.sh
+
+      - name: Free debug build space
+        run: |
+          rm -rf target/debug apps/desktop/src-tauri/target/debug
+          df -h
+
+      - name: Build rpm
+        env:
+          RELEASE: "1"
+        run: bash scripts/build-rpm.sh
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          (cd target/rpm/RPMS/x86_64 && sha256sum ./*.rpm) > SHA256SUMS
+          tmp=$(mktemp -d)
+          cp target/rpm/RPMS/x86_64/*.rpm "$tmp/"
+          (cd "$tmp" && sha256sum -c "$GITHUB_WORKSPACE/SHA256SUMS")
+          rm -rf "$tmp"
+          mkdir -p dist
+          cp target/rpm/RPMS/x86_64/*.rpm SHA256SUMS dist/
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: enya-panel-release-${{ github.ref_name }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Check existing release again
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists; delete it or bump the version" >&2
+            exit 1
+          fi
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --verify-tag \
+            --title "Enya Panel $TAG" \
+            --generate-notes \
+            --notes "Unsigned CI build. Verify with sha256sum -c SHA256SUMS."
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release upload "$TAG" dist/*.rpm dist/SHA256SUMS
+
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          names=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          echo "$names"
+          rpm_name=$(basename dist/*.rpm)
+          grep -Fqx "$rpm_name" <<<"$names"
+          grep -Fqx "SHA256SUMS" <<<"$names"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false
