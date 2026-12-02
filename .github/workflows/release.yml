@@ -42,6 +42,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Prepare git refs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch origin main
+
       - name: Check tag
         env:
           TAG: ${{ github.ref_name }}
