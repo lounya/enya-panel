@@ -26,7 +26,9 @@ pub fn render_factory_list(output: &FactoryListOutput, json: bool) -> String {
     lines.extend(output.presets.iter().map(|preset| {
         format!(
             "bank {} preset {}: {}",
-            preset.bank, preset.preset, preset.name
+            preset.bank + 1,
+            preset.preset + 1,
+            preset.name
         )
     }));
     lines.join("\n")

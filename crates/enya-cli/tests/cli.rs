@@ -1927,3 +1927,19 @@ async fn factory_list_json_has_device_presets_and_writes_verified() {
     assert_eq!(presets[19]["preset"], 4);
     assert_eq!(presets[19]["name"], "Pad");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_list_human_uses_one_based_slots() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "list",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("bank 1 preset 1: Dread"), "{stdout}");
+    assert!(stdout.contains("bank 4 preset 5: Pad"), "{stdout}");
+    assert!(!stdout.contains("bank 0 preset 0"), "{stdout}");
+}
