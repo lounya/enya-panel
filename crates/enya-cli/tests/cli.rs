@@ -9,8 +9,9 @@ use enya_client::wire::{read_message, write_message};
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ApiValue,
     CapabilityActions, CapabilityValue, CapabilityView, ClientMessage, DeviceInfo, DeviceSelector,
-    DeviceSummary, LibraryImportResult, LibraryPreset, LibraryPresetSummary, PresetPushResult,
-    ProfileSource, ServerMessage, StateIssue, StateIssueReason,
+    DeviceSummary, FactoryPresetDevice, FactoryPresetSummary, FactoryRestoreResult,
+    LibraryImportResult, LibraryPreset, LibraryPresetSummary, PresetPushResult, ProfileSource,
+    ServerMessage, StateIssue, StateIssueReason,
 };
 use enya_core::{
     Capability, CapabilityBinding, CapabilityId, CapabilityKind, CloneEqState, DeviceIdentity,
@@ -494,6 +495,47 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                             preset,
                             name: "Solo".into(),
                             tone: tone_state(),
+                        },
+                    }
+                }
+            }
+            ApiRequest::FactoryPresets => ApiResponse::FactoryPresets {
+                device: FactoryPresetDevice {
+                    model: "ENYA_NEXG_SE".into(),
+                    firmware: "V0.0.5".into(),
+                    boot: "V1.0.0".into(),
+                    app: "V1.0.4".into(),
+                    captured_at: "2026-11-27T00:00:00Z".into(),
+                },
+                presets: vec![FactoryPresetSummary {
+                    bank: 0,
+                    preset: 0,
+                    name: "Dread".into(),
+                }],
+                writes_verified: true,
+            },
+            ApiRequest::FactoryRestore {
+                bank,
+                preset,
+                allow_destructive,
+            } => {
+                if !allow_destructive {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::ConfirmationRequired,
+                        message: "confirmation required".into(),
+                        details: None,
+                    }
+                } else {
+                    ApiResponse::FactoryRestore {
+                        result: FactoryRestoreResult {
+                            bank,
+                            preset,
+                            name: "Dread".into(),
+                            tone: tone_state(),
+                            tone_set: ToneSetState {
+                                bank,
+                                presets: [0, 0, 0, 0],
+                            },
                         },
                     }
                 }

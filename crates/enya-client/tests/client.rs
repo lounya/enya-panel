@@ -489,8 +489,8 @@ fn call_timeout_is_ninety_seconds() {
 }
 
 #[test]
-fn api_version_is_six() {
-    assert_eq!(API_VERSION, 6);
+fn api_version_is_seven() {
+    assert_eq!(API_VERSION, 7);
 }
 
 #[test]

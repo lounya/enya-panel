@@ -6,7 +6,7 @@ use enya_core::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const API_VERSION: u32 = 6;
+pub const API_VERSION: u32 = 7;
 pub type RequestId = u64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -99,6 +99,12 @@ pub enum ApiRequest {
         preset: u8,
         allow_destructive: bool,
     },
+    FactoryPresets,
+    FactoryRestore {
+        bank: u8,
+        preset: u8,
+        allow_destructive: bool,
+    },
     Shutdown,
 }
 
@@ -187,6 +193,14 @@ pub enum ApiResponse {
     },
     PresetPush {
         result: PresetPushResult,
+    },
+    FactoryPresets {
+        device: FactoryPresetDevice,
+        presets: Vec<FactoryPresetSummary>,
+        writes_verified: bool,
+    },
+    FactoryRestore {
+        result: FactoryRestoreResult,
     },
     Value {
         value: ApiValue,
@@ -322,6 +336,31 @@ pub struct PresetPushResult {
     pub preset: u8,
     pub name: String,
     pub tone: ToneState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FactoryPresetDevice {
+    pub model: String,
+    pub firmware: String,
+    pub boot: String,
+    pub app: String,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FactoryPresetSummary {
+    pub bank: u8,
+    pub preset: u8,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FactoryRestoreResult {
+    pub bank: u8,
+    pub preset: u8,
+    pub name: String,
+    pub tone: ToneState,
+    pub tone_set: ToneSetState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -483,6 +522,7 @@ impl ApiRequest {
                 overwrite: true, ..
             }
             | Self::LibraryCapabilities { .. } => true,
+            Self::FactoryPresets => true,
             Self::SetCapability { .. }
             | Self::PresetSelect { .. }
             | Self::PresetRename { .. }
@@ -497,6 +537,7 @@ impl ApiRequest {
             | Self::LibraryCreate { .. }
             | Self::PresetPull { .. }
             | Self::PresetPush { .. }
+            | Self::FactoryRestore { .. }
             | Self::Hello { .. }
             | Self::Shutdown => false,
         }
@@ -581,8 +622,81 @@ mod tests {
     }
 
     #[test]
-    fn api_version_is_six() {
-        assert_eq!(API_VERSION, 6);
+    fn api_version_is_seven() {
+        assert_eq!(API_VERSION, 7);
+    }
+
+    #[test]
+    fn factory_requests_round_trip() {
+        let request = ApiRequest::FactoryPresets;
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(json, r#"{"type":"factory_presets"}"#);
+        assert_eq!(serde_json::from_str::<ApiRequest>(&json).unwrap(), request);
+
+        let request = ApiRequest::FactoryRestore {
+            bank: 3,
+            preset: 2,
+            allow_destructive: true,
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"factory_restore","data":{"bank":3,"preset":2,"allow_destructive":true}}"#
+        );
+        assert_eq!(serde_json::from_str::<ApiRequest>(&json).unwrap(), request);
+    }
+
+    #[test]
+    fn factory_presets_is_retryable_but_factory_restore_is_not() {
+        assert!(ApiRequest::FactoryPresets.is_retryable());
+        assert!(
+            !ApiRequest::FactoryRestore {
+                bank: 0,
+                preset: 0,
+                allow_destructive: true,
+            }
+            .is_retryable()
+        );
+    }
+
+    #[test]
+    fn factory_responses_round_trip() {
+        let responses = vec![
+            ApiResponse::FactoryPresets {
+                device: FactoryPresetDevice {
+                    model: "ENYA_NEXG_SE".into(),
+                    firmware: "V0.0.5".into(),
+                    boot: "V1.0.0".into(),
+                    app: "V1.0.4".into(),
+                    captured_at: "2026-11-27T00:00:00Z".into(),
+                },
+                presets: vec![FactoryPresetSummary {
+                    bank: 3,
+                    preset: 2,
+                    name: "Photo".into(),
+                }],
+                writes_verified: true,
+            },
+            ApiResponse::FactoryRestore {
+                result: FactoryRestoreResult {
+                    bank: 3,
+                    preset: 2,
+                    name: "Photo".into(),
+                    tone: complete_tone(),
+                    tone_set: ToneSetState {
+                        bank: 3,
+                        presets: [0, 0, 0, 2],
+                    },
+                },
+            },
+        ];
+        for response in responses {
+            let json = serde_json::to_string(&response).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ApiResponse>(&json).unwrap(),
+                response
+            );
+        }
     }
 
     #[test]
