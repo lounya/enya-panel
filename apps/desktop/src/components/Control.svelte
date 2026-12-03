@@ -8,6 +8,7 @@
   import { resetTarget, resetValue, type ResetTarget } from "../lib/reset";
   import { getPath } from "../lib/state_paths";
   import type { PanelStore } from "../lib/store.svelte";
+  import { parseRangeInput, sliderOutOfRange } from "../lib/tone_draft";
 
   type ResetAdapter = {
     target: ResetTarget | null;
@@ -40,18 +41,27 @@
   } = $props();
 
   let draft = $state<number | null>(null);
+  let rangeDraft = $state("");
 
   const path = $derived(view.required_state_paths[0]);
   const current = $derived(readNumber());
+  const sliderKind = $derived(
+    view.capability.kind.kind === "slider" ? view.capability.kind : null,
+  );
+  // the dry level can be 175 while the control advertises 0..100
+  const outOfRange = $derived(
+    sliderKind !== null && sliderOutOfRange(sliderKind, current),
+  );
   const availability: AvailabilityResult = $derived(
     disabled ??
       (store
         ? capabilityAvailability(view, store.hardwareVerified, store.state, store.missing)
         : { available: true }),
   );
-  const controlDisabled = $derived(
+  const baseDisabled = $derived(
     !availability.available || (busy ?? store?.busy ?? false),
   );
+  const controlDisabled = $derived(baseDisabled || outOfRange);
   const label = $derived(labelFor(view.capability.label_key));
   const baseline = $derived(store?.baselineFor(view.capability.id));
   const target = $derived(reset ? reset.target : store ? resetTarget(view, baseline) : null);
@@ -80,15 +90,32 @@
     draft = Number((event.currentTarget as HTMLInputElement).value);
   }
 
-  async function write(value: CapabilityValue): Promise<boolean> {
+  async function write(
+    value: CapabilityValue,
+    baseline: number | null = current,
+  ): Promise<boolean> {
     if (onSet) {
       return (await onSet(view, value)) ?? false;
     }
     if (!store) {
       return false;
     }
-    store.rememberBaseline(view.capability.id, current);
+    store.rememberBaseline(view.capability.id, baseline);
     return store.setCapability(view.capability.id, value, false);
+  }
+
+  async function applyRange(): Promise<void> {
+    if (sliderKind === null || baseDisabled) {
+      return;
+    }
+    const value = parseRangeInput(rangeDraft, sliderKind.min, sliderKind.max);
+    if (value === null) {
+      return;
+    }
+    const sent = await write({ type: "integer", data: value }, value);
+    if (sent) {
+      rangeDraft = "";
+    }
   }
 
   async function commitSlider(event: Event): Promise<void> {
@@ -188,11 +215,41 @@
       min={kind.min}
       max={kind.max}
       step={kind.step}
-      value={draft ?? current ?? kind.min}
+      value={outOfRange ? kind.max : (draft ?? current ?? kind.min)}
       disabled={controlDisabled}
       oninput={preview}
       onchange={commitSlider}
     />
+    {#if outOfRange}
+      {@const parsed = parseRangeInput(rangeDraft, kind.min, kind.max)}
+      <p class="warning">
+        {m.control_out_of_range({
+          value: shown(current),
+          min: String(kind.min),
+          max: String(kind.max),
+        })}
+      </p>
+      <div class="override">
+        <input
+          type="number"
+          min={kind.min}
+          max={kind.max}
+          step={kind.step}
+          value={rangeDraft}
+          disabled={baseDisabled}
+          aria-label={label}
+          oninput={(event) =>
+            (rangeDraft = (event.currentTarget as HTMLInputElement).value)}
+        />
+        <button
+          type="button"
+          disabled={baseDisabled || parsed === null}
+          onclick={applyRange}
+        >
+          {m.control_apply()}
+        </button>
+      </div>
+    {/if}
   {:else if view.capability.kind.kind === "enum"}
     {@const kind = view.capability.kind}
     {@const id = `control-${view.capability.id}`}
@@ -294,6 +351,22 @@
   input[type="range"] {
     width: 100%;
     accent-color: var(--accent);
+  }
+
+  .override {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .override input {
+    width: 6rem;
+    font: inherit;
+    color: inherit;
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.35rem 0.5rem;
   }
 
   input[type="checkbox"] {

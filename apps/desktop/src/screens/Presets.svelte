@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import FactoryPanel from "../components/FactoryPanel.svelte";
   import LibraryPanel from "../components/LibraryPanel.svelte";
   import type { PresetGridSpec } from "../lib/api/PresetGridSpec";
   import { actionAvailability } from "../lib/availability";
@@ -211,6 +212,8 @@
 </section>
 
 <LibraryPanel store={store} target={target} {pullAvailable} />
+
+<FactoryPanel {store} />
 
 {#if renaming && renameTarget !== null}
   <div class="backdrop" role="presentation">
