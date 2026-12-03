@@ -1,7 +1,7 @@
 use crate::capability::{build_capability_views, is_stage3_id, is_tools_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
-use crate::factory::{FactoryCatalog, FactoryPresetsInfo};
+use crate::factory::{FactoryCatalog, FactoryPresetsInfo, validate_factory_tone};
 use crate::get::command_for;
 use crate::library::{Library, LibraryError, NewLibraryPreset};
 use enya_ble_api::transport::TimeoutTransport;
@@ -1385,20 +1385,18 @@ impl Service {
         let _transfer = self.begin_transfer()?;
         let mut slot = self.session.lock().await;
         let outcome: Result<PresetPushResult, ServiceError> = async {
-            let (executor, profile) = {
+            let profile = {
                 let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
                 if !session.profile.hardware_verified {
                     return Err(ServiceError::Unavailable("hardware_verified".into()));
                 }
-                (session.executor.clone(), session.profile.clone())
+                session.profile.clone()
             };
             let record = self.library_get(id).await?;
             validate_preset_name(&record.name).map_err(|error| ServiceError::Library {
                 reason: "library.invalid_name".into(),
                 message: error.to_string(),
             })?;
-            ensure_complete_tone(&record.tone)?;
-            validate_snapshot_against_profile(&record.tone, &profile)?;
             for block in ToneBlock::ALL {
                 let spec = self
                     .command_map
@@ -1410,35 +1408,22 @@ impl Service {
                     return Err(ServiceError::Unavailable("effect_verified".into()));
                 }
             }
-            let expected_set = self.preset_select_once(&mut slot, bank, preset).await?;
-            let actual_set = Self::read_tone_set(&executor).await?;
-            if actual_set != expected_set {
-                return Err(preset_changed());
-            }
-            let record_name = record.name.clone();
-            let mut final_tone = record.tone;
-            for block in ToneBlock::ALL {
-                let current = Self::read_tone_set(&executor).await?;
-                if current != expected_set {
-                    return Err(preset_changed());
-                }
-                let actual = self
-                    .commit_full_tone_block(&mut slot, block, &final_tone)
-                    .await?;
-                merge_tone(&mut final_tone, &actual);
-            }
-            let current = Self::read_tone_set(&executor).await?;
-            if current != expected_set {
-                return Err(preset_changed());
-            }
-            let name = self
-                .preset_rename_locked(&mut slot, bank, preset, &record_name, true)
+            let written = self
+                .write_preset_locked(
+                    &mut slot,
+                    bank,
+                    preset,
+                    &record.name,
+                    &record.tone,
+                    PresetValidation::Library(&profile),
+                    PresetVerification::Guaranteed,
+                )
                 .await?;
             Ok(PresetPushResult {
                 bank,
                 preset,
-                name: name.name,
-                tone: final_tone,
+                name: written.name.name,
+                tone: written.tone,
             })
         }
         .await;
@@ -1446,6 +1431,80 @@ impl Service {
             Ok(result) => Ok(result),
             Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn write_preset_locked(
+        &self,
+        slot: &mut SessionSlot,
+        bank: u8,
+        preset: u8,
+        name: &str,
+        tone: &ToneState,
+        validation: PresetValidation<'_>,
+        verification: PresetVerification,
+    ) -> Result<PresetWriteOutcome, ServiceError> {
+        ensure_complete_tone(tone)?;
+        match validation {
+            PresetValidation::Library(profile) => {
+                validate_snapshot_against_profile(tone, profile)?;
+            }
+            PresetValidation::Factory => {
+                validate_factory_tone(tone).map_err(|error| {
+                    ServiceError::Unavailable(format!("factory_tone_invalid: {error}"))
+                })?;
+            }
+        }
+        let executor = {
+            let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+            session.executor.clone()
+        };
+        let expected_set = self.preset_select_once(slot, bank, preset).await?;
+        let mut observed_set = Self::check_preset_set(slot, &executor, &expected_set).await?;
+        let mut collected = ToneState::default();
+        for block in ToneBlock::ALL {
+            observed_set = Self::check_preset_set(slot, &executor, &expected_set).await?;
+            let result = self
+                .commit_full_tone_block(slot, block, tone, &mut collected, verification)
+                .await;
+            if collected != ToneState::default() {
+                slot.state.tone = Some(collected);
+            }
+            result?;
+            if verification == PresetVerification::Exact {
+                observed_set = Self::check_preset_set(slot, &executor, &expected_set).await?;
+            }
+        }
+        if verification == PresetVerification::Guaranteed {
+            observed_set = Self::check_preset_set(slot, &executor, &expected_set).await?;
+        }
+        let name = self
+            .preset_rename_locked(slot, bank, preset, name, true)
+            .await?;
+        if verification == PresetVerification::Exact {
+            observed_set = Self::check_preset_set(slot, &executor, &expected_set).await?;
+        }
+        slot.state.tone = Some(collected);
+        slot.state.tone_set = Some(observed_set.clone());
+        Ok(PresetWriteOutcome {
+            name,
+            tone: collected,
+            tone_set: observed_set,
+        })
+    }
+
+    async fn check_preset_set(
+        slot: &mut SessionSlot,
+        executor: &Executor,
+        expected: &ToneSetState,
+    ) -> Result<ToneSetState, ServiceError> {
+        let actual = Self::read_tone_set(executor).await?;
+        if actual != *expected {
+            clear_preset_chain(&mut slot.state);
+            return Err(preset_changed());
+        }
+        slot.state.tone_set = Some(actual.clone());
+        Ok(actual)
     }
 
     async fn write_full_tone_block(
@@ -1490,6 +1549,8 @@ impl Service {
         slot: &mut SessionSlot,
         block: ToneBlock,
         snapshot: &ToneState,
+        tone: &mut ToneState,
+        verification: PresetVerification,
     ) -> Result<ToneState, ServiceError> {
         let executor = {
             let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
@@ -1524,7 +1585,11 @@ impl Service {
                 ServiceError::Unavailable("ambiguous_read_back".into()),
             ));
         }
-        block_matches(block, &expected, &first)?;
+        merge_tone(tone, &first);
+        match verification {
+            PresetVerification::Guaranteed => block_matches(block, &expected, &first)?,
+            PresetVerification::Exact => block_matches_exact(block, &expected, &first)?,
+        }
         Ok(first)
     }
 
@@ -3376,6 +3441,26 @@ fn clear_preset_chain(state: &mut DeviceState) {
     state.tone_set = None;
 }
 
+#[derive(Clone, Copy)]
+enum PresetValidation<'a> {
+    Library(&'a DeviceProfile),
+    #[allow(dead_code)] // consumed by factory restore
+    Factory,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PresetVerification {
+    Guaranteed,
+    Exact,
+}
+
+struct PresetWriteOutcome {
+    pub name: ToneNameState,
+    pub tone: ToneState,
+    #[allow(dead_code)] // consumed by factory restore
+    pub tone_set: ToneSetState,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToneBlock {
     GuitarEq,
@@ -3878,6 +3963,24 @@ fn block_matches(
     if switch == 0 {
         return Ok(());
     }
+    if block.has_kind() && tone_block_kind(expected, block) != tone_block_kind(actual, block) {
+        return Err(block_mismatch(block));
+    }
+    for param in block_params(block, tone_block_kind(actual, block)) {
+        let expected_value = tone_block_field(expected, block, param)?;
+        let actual_value = tone_block_field(actual, block, param)?;
+        if expected_value != actual_value {
+            return Err(block_mismatch(block));
+        }
+    }
+    Ok(())
+}
+
+fn block_matches_exact(
+    block: ToneBlock,
+    expected: &ToneState,
+    actual: &ToneState,
+) -> Result<(), ServiceError> {
     if block.has_kind() && tone_block_kind(expected, block) != tone_block_kind(actual, block) {
         return Err(block_mismatch(block));
     }
@@ -5399,6 +5502,63 @@ mod tests {
                 details: ApiErrorDetails::ToneBlock { block, reason }
             } if block == "dist" && reason == "mismatch"
         ));
+    }
+
+    #[test]
+    fn exact_matches_disabled_fields_but_guaranteed_does_not() {
+        let mut expected = full_tone();
+        expected.comp = Some(CompState {
+            switch: 0,
+            attack: 10,
+            release: 10,
+            level: 50,
+            ratio: 5,
+            threshold: 50,
+        });
+        let mut actual = expected;
+        actual.comp = Some(CompState {
+            switch: 0,
+            attack: 1,
+            release: 10,
+            level: 50,
+            ratio: 5,
+            threshold: 50,
+        });
+        assert!(block_matches(ToneBlock::Comp, &expected, &actual).is_ok());
+        let error = block_matches_exact(ToneBlock::Comp, &expected, &actual).unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneBlock { block, reason }
+            } if block == "comp" && reason == "mismatch"
+        ));
+    }
+
+    #[test]
+    fn exact_ignores_non_applicable_fx_fields() {
+        let mut expected = full_tone();
+        expected.fx = Some(FxState {
+            switch: 1,
+            kind: 2,
+            pre_delay: 0,
+            level: 0,
+            rate: 75,
+            depth: 13,
+            range: 0,
+            mix: 0,
+        });
+        let mut actual = expected;
+        actual.fx = Some(FxState {
+            switch: 1,
+            kind: 2,
+            pre_delay: 99,
+            level: 99,
+            rate: 75,
+            depth: 13,
+            range: 99,
+            mix: 99,
+        });
+        assert!(block_matches_exact(ToneBlock::Fx, &expected, &actual).is_ok());
     }
 
     #[test]

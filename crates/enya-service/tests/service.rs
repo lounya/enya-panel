@@ -4093,6 +4093,132 @@ async fn push_writes_all_blocks_and_renames_the_slot() {
 }
 
 #[tokio::test]
+async fn preset_push_checks_tone_set_after_last_block_before_rename() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.set_tone_set_payload_after_reads(14, vec![1, 0, 0, 2, 0]);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.preset_changed"
+    ));
+    assert!(
+        !transport
+            .writes()
+            .iter()
+            .any(|write| write.bytes.get(4..6) == Some(&[0x00, 0x32])),
+        "no name write after the preset changed"
+    );
+}
+
+#[tokio::test]
+async fn preset_push_checks_tone_set_after_select_before_first_block() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    transport.set_tone_set_payload_after_reads(2, vec![1, 0, 0, 2, 0]);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::Library { reason, .. } if reason == "library.preset_changed"
+    ));
+    let wrote_block = transport.writes().iter().any(|write| {
+        let Some(opcode) = write.bytes.get(4..6) else {
+            return false;
+        };
+        opcode[0] == 0x00 && matches!(opcode[1], 0x11..=0x18 | 0x25..=0x27)
+    });
+    assert!(
+        !wrote_block,
+        "no block write after the post-select check failed"
+    );
+    let snapshot = service.test_snapshot().await;
+    assert!(snapshot.state.tone.is_none());
+    assert!(snapshot.state.tone_set.is_none());
+}
+
+#[tokio::test]
+async fn preset_push_populates_state_tone_and_tone_set() {
+    let (service, _transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let pulled = service.preset_pull(1, 0).await.unwrap();
+    let result = service.preset_push(&pulled.id, 1, 2, true).await.unwrap();
+    let snapshot = service.test_snapshot().await;
+    let tone = snapshot.state.tone.expect("state.tone after a push");
+    assert_eq!(tone, result.tone, "state.tone equals the read-back");
+    let tone_set = snapshot
+        .state
+        .tone_set
+        .expect("state.tone_set after a push");
+    assert_eq!(tone_set.bank, 1);
+    assert_eq!(tone_set.presets[1], 2);
+}
+
+#[tokio::test]
+async fn preset_push_partial_error_state_includes_written_block() {
+    let (service, transport) = service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let mut tone = complete_tone();
+    tone.comp = Some(enya_core::CompState {
+        switch: 1,
+        attack: 30,
+        release: 20,
+        level: 30,
+        ratio: 5,
+        threshold: 40,
+    });
+    let id = service
+        .test_insert_library_preset("Solo", tone)
+        .await
+        .unwrap();
+    transport.ignore_write_once(0x0012);
+    let error = service.preset_push(&id, 1, 2, true).await.unwrap_err();
+    assert!(matches!(
+        error,
+        ServiceError::EffectNotApplied {
+            details: ApiErrorDetails::ToneBlock { block, reason }
+        } if block == "comp" && reason == "mismatch"
+    ));
+    let snapshot = service.test_snapshot().await;
+    let state_tone = snapshot
+        .state
+        .tone
+        .expect("written blocks are cached on failure");
+    assert_eq!(
+        state_tone.comp,
+        Some(enya_core::CompState {
+            switch: 0,
+            attack: 10,
+            release: 10,
+            level: 50,
+            ratio: 5,
+            threshold: 50,
+        }),
+        "state.tone.comp is the read-back, not the target"
+    );
+    assert!(state_tone.guitar_eq.is_some());
+    assert!(state_tone.voice_eq.is_some());
+    assert!(state_tone.bt_eq.is_some());
+    assert!(state_tone.voice_reverb.is_some());
+    assert!(state_tone.dist.is_none());
+    assert!(state_tone.octave.is_none());
+    assert!(state_tone.fx.is_none());
+    assert!(state_tone.dry.is_none());
+    assert!(state_tone.delay.is_none());
+    assert!(state_tone.reverb.is_none());
+    let tone_set = snapshot.state.tone_set.expect("last observed set");
+    assert_eq!(tone_set.bank, 1);
+    assert_eq!(tone_set.presets[1], 2);
+}
+
+#[tokio::test]
 async fn push_reports_a_rename_failure_after_the_tone_is_written() {
     let (service, transport) = service_with_memory_library().await;
     service.connect(DeviceSelector::Auto).await.unwrap();
