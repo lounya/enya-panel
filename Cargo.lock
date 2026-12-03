@@ -433,6 +433,7 @@ dependencies = [
  "clap",
  "enya-client",
  "enya-core",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

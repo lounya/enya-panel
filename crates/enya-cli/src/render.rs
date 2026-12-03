@@ -10,6 +10,58 @@ use enya_core::{
 };
 use serde_json::json;
 
+use crate::run::{FactoryBatchReport, FactoryListOutput};
+
+pub fn render_factory_list(output: &FactoryListOutput, json: bool) -> String {
+    if json {
+        return serde_json::to_string(output).expect("serialize factory list");
+    }
+    let mut lines = vec![
+        format!(
+            "device: {} firmware: {} boot: {} app: {}",
+            output.device.model, output.device.firmware, output.device.boot, output.device.app,
+        ),
+        format!("writes_verified: {}", output.writes_verified),
+    ];
+    lines.extend(output.presets.iter().map(|preset| {
+        format!(
+            "bank {} preset {}: {}",
+            preset.bank, preset.preset, preset.name
+        )
+    }));
+    lines.join("\n")
+}
+
+pub fn render_factory_batch(report: &FactoryBatchReport, total: usize, json: bool) -> String {
+    if json {
+        return serde_json::to_string(report).expect("serialize factory batch");
+    }
+    let mut lines: Vec<String> = report
+        .restored
+        .iter()
+        .map(|result| result.name.clone())
+        .collect();
+    if !report.restored.is_empty() || report.failed.is_none() {
+        lines.push(format!(
+            "Wrote {}/{} factory slots",
+            report.restored.len(),
+            total,
+        ));
+    }
+    if let Some(failed) = &report.failed {
+        match (failed.bank, failed.preset) {
+            (Some(bank), Some(preset)) => lines.push(format!(
+                "failed at bank {} preset {}: {}",
+                bank + 1,
+                preset + 1,
+                failed.error,
+            )),
+            _ => lines.push(format!("failed before restoring: {}", failed.error)),
+        }
+    }
+    lines.join("\n")
+}
+
 pub fn render_scan(devices: &[DeviceSummary], json: bool) -> String {
     if json {
         return serde_json::to_string(&ApiResponse::Devices {

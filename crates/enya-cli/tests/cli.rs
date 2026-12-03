@@ -31,6 +31,30 @@ fn enya(args: &[&str]) -> Output {
         .expect("run enya")
 }
 
+fn enya_with_env(args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_enya"));
+    command.args(args);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.output().expect("run enya")
+}
+
+fn json_output(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).expect("json stdout")
+}
+
+fn factory_restores(daemon: &FakeDaemon) -> Vec<(u8, u8)> {
+    daemon
+        .requests()
+        .iter()
+        .filter_map(|request| match request {
+            ApiRequest::FactoryRestore { bank, preset, .. } => Some((*bank, *preset)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn summary() -> DeviceSummary {
     DeviceSummary {
         id: "mock-nexg-se".into(),
@@ -132,6 +156,67 @@ fn library_preset(id: &str) -> LibraryPreset {
     }
 }
 
+const FACTORY_NAMES: [[&str; 5]; 4] = [
+    ["Dread", "Auditorium", "Jumbo", "Finger", "Jazz"],
+    ["Solo", "Crunch", "Riff", "Country", "Endless"],
+    ["R&B", "Depth", "Wah", "Breath", "Reverse"],
+    ["Ambience", "Funk", "Photo", "Up Down", "Pad"],
+];
+
+fn factory_device() -> FactoryPresetDevice {
+    FactoryPresetDevice {
+        model: "ENYA_NEXG_SE".into(),
+        firmware: "V0.0.5".into(),
+        boot: "V1.0.0".into(),
+        app: "V1.0.4".into(),
+        captured_at: "2026-11-27T00:00:00Z".into(),
+    }
+}
+
+fn factory_summaries() -> Vec<FactoryPresetSummary> {
+    (0u8..=3)
+        .flat_map(|bank| {
+            (0u8..=4).map(move |preset| FactoryPresetSummary {
+                bank,
+                preset,
+                name: FACTORY_NAMES[bank as usize][preset as usize].into(),
+            })
+        })
+        .collect()
+}
+
+fn factory_name(bank: u8, preset: u8) -> String {
+    FACTORY_NAMES[bank as usize][preset as usize].into()
+}
+
+fn factory_tone_set(bank: u8, preset: u8) -> ToneSetState {
+    let mut presets = [0u8; 4];
+    presets[bank as usize] = preset;
+    ToneSetState { bank, presets }
+}
+
+fn factory_info() -> DeviceInfo {
+    DeviceInfo {
+        version: VersionInfo {
+            device_name: "ENYA_NEXG_SE".into(),
+            boot_version: "V1.0.0".into(),
+            app_version: "V1.0.4".into(),
+            device_version: "V0.0.5".into(),
+            run_mode: "normal".into(),
+        },
+        active_state: Some(1),
+        identity: DeviceIdentity {
+            device_level: 2,
+            device_id: "0102030405060708".into(),
+        },
+        global: GlobalSettings {
+            battery: 75,
+            master_volume: 40,
+            ..GlobalSettings::default()
+        },
+    }
+}
+
 fn capability(id: &str, kind: CapabilityKind) -> CapabilityView {
     CapabilityView {
         capability: Capability {
@@ -157,10 +242,23 @@ fn capability(id: &str, kind: CapabilityKind) -> CapabilityView {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum FactoryTestError {
+    #[default]
+    Slot,
+    Timeout,
+    TransferInProgress,
+}
+
 #[derive(Clone, Default)]
 struct FakeControl {
     requests: Arc<Mutex<Vec<ApiRequest>>>,
     fail_rename: Arc<AtomicBool>,
+    factory_fail_at: Arc<Mutex<Option<(u8, u8)>>>,
+    factory_failure: Arc<Mutex<FactoryTestError>>,
+    factory_identity: Arc<AtomicBool>,
+    factory_unverified: Arc<AtomicBool>,
+    factory_catalog_error: Arc<AtomicBool>,
 }
 
 struct FakeDaemon {
@@ -251,7 +349,11 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
             },
             ApiRequest::Connect { .. } => ApiResponse::Connected { device: summary() },
             ApiRequest::Info => ApiResponse::Info {
-                info: device_info(),
+                info: if control.factory_identity.load(Ordering::SeqCst) {
+                    factory_info()
+                } else {
+                    device_info()
+                },
             },
             ApiRequest::Get { path, .. } => ApiResponse::Value {
                 value: match path.as_str() {
@@ -270,7 +372,7 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
             },
             ApiRequest::Capabilities => ApiResponse::Capabilities {
                 profile_id: ProfileId("nexg2/0".into()),
-                hardware_verified: true,
+                hardware_verified: !control.factory_unverified.load(Ordering::SeqCst),
                 capabilities: vec![
                     capability("mixer.switch", CapabilityKind::Toggle),
                     capability(
@@ -499,43 +601,64 @@ async fn serve(stream: UnixStream, socket: PathBuf, control: FakeControl) {
                     }
                 }
             }
-            ApiRequest::FactoryPresets => ApiResponse::FactoryPresets {
-                device: FactoryPresetDevice {
-                    model: "ENYA_NEXG_SE".into(),
-                    firmware: "V0.0.5".into(),
-                    boot: "V1.0.0".into(),
-                    app: "V1.0.4".into(),
-                    captured_at: "2026-11-27T00:00:00Z".into(),
-                },
-                presets: vec![FactoryPresetSummary {
-                    bank: 0,
-                    preset: 0,
-                    name: "Dread".into(),
-                }],
-                writes_verified: true,
-            },
+            ApiRequest::FactoryPresets => {
+                if control.factory_catalog_error.load(Ordering::SeqCst) {
+                    ApiResponse::Error {
+                        code: ApiErrorCode::Unavailable,
+                        message: "factory catalog unavailable".into(),
+                        details: Some(ApiErrorDetails::Reason {
+                            reason: "factory_catalog_invalid".into(),
+                        }),
+                    }
+                } else {
+                    ApiResponse::FactoryPresets {
+                        device: factory_device(),
+                        presets: factory_summaries(),
+                        writes_verified: true,
+                    }
+                }
+            }
             ApiRequest::FactoryRestore {
                 bank,
                 preset,
                 allow_destructive,
             } => {
+                let fail_at = *control.factory_fail_at.lock().unwrap();
+                let failure = *control.factory_failure.lock().unwrap();
                 if !allow_destructive {
                     ApiResponse::Error {
                         code: ApiErrorCode::ConfirmationRequired,
                         message: "confirmation required".into(),
                         details: None,
                     }
+                } else if fail_at == Some((bank, preset)) {
+                    match failure {
+                        FactoryTestError::Slot => ApiResponse::Error {
+                            code: ApiErrorCode::Internal,
+                            message: "slot write failed".into(),
+                            details: None,
+                        },
+                        FactoryTestError::Timeout => ApiResponse::Error {
+                            code: ApiErrorCode::Timeout,
+                            message: "request timed out".into(),
+                            details: None,
+                        },
+                        FactoryTestError::TransferInProgress => ApiResponse::Error {
+                            code: ApiErrorCode::Library,
+                            message: "transfer in progress".into(),
+                            details: Some(ApiErrorDetails::Reason {
+                                reason: "library.transfer_in_progress".into(),
+                            }),
+                        },
+                    }
                 } else {
                     ApiResponse::FactoryRestore {
                         result: FactoryRestoreResult {
                             bank,
                             preset,
-                            name: "Dread".into(),
+                            name: factory_name(bank, preset),
                             tone: tone_state(),
-                            tone_set: ToneSetState {
-                                bank,
-                                presets: [0, 0, 0, 0],
-                            },
+                            tone_set: factory_tone_set(bank, preset),
                         },
                     }
                 }
@@ -1371,4 +1494,436 @@ async fn device_selector_reaches_tone_and_presets() {
             "the device connect must arrive before the snapshot request"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_list_does_not_connect() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "list",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["presets"].as_array().unwrap().len(), 20);
+    assert_eq!(parsed["writes_verified"], true);
+    let requests = daemon.requests();
+    assert!(requests.contains(&ApiRequest::FactoryPresets));
+    assert!(
+        !requests
+            .iter()
+            .any(|request| matches!(request, ApiRequest::Connect { .. })),
+        "factory list must not connect to the guitar"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_requires_confirmation() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["restored"].as_array().unwrap().len(), 0);
+    assert_eq!(parsed["failed"]["stage"], "preflight");
+    assert!(parsed["failed"]["bank"].is_null());
+    assert!(parsed["failed"]["preset"].is_null());
+    assert!(
+        parsed["failed"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("--allow-destructive")
+    );
+    assert!(
+        daemon.requests().is_empty(),
+        "confirmation must be refused before connecting"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_bank_restores_five_in_order() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    daemon
+        .control
+        .factory_identity
+        .store(true, Ordering::SeqCst);
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "1",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let parsed = json_output(&output);
+    let restored = parsed["restored"].as_array().unwrap();
+    assert_eq!(restored.len(), 5);
+    let slots: Vec<(u8, u8)> = restored
+        .iter()
+        .map(|result| {
+            (
+                result["bank"].as_u64().unwrap() as u8,
+                result["preset"].as_u64().unwrap() as u8,
+            )
+        })
+        .collect();
+    assert_eq!(slots, vec![(1, 0), (1, 1), (1, 2), (1, 3), (1, 4)]);
+    assert_eq!(restored[0]["name"], "Solo");
+    assert_eq!(restored[4]["name"], "Endless");
+    assert_eq!(restored[4]["tone_set"]["bank"], 1);
+    assert_eq!(restored[4]["tone_set"]["presets"][1], 4);
+    assert!(parsed["failed"].is_null());
+
+    let requests = daemon.requests();
+    let first_restore = requests
+        .iter()
+        .position(|request| matches!(request, ApiRequest::FactoryRestore { .. }))
+        .expect("a restore request");
+    for expected in [
+        ApiRequest::FactoryPresets,
+        ApiRequest::Capabilities,
+        ApiRequest::Info,
+    ] {
+        let position = requests
+            .iter()
+            .position(|request| request == &expected)
+            .expect("preflight request");
+        assert!(
+            position < first_restore,
+            "preflight must complete before the first restore"
+        );
+    }
+    assert_eq!(factory_restores(&daemon), slots);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("restoring 1/5: Solo (2:1)"), "{stderr}");
+    assert!(stderr.contains("restoring 5/5: Endless (2:5)"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_all_restores_twenty_in_order() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    daemon
+        .control
+        .factory_identity
+        .store(true, Ordering::SeqCst);
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--all",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let parsed = json_output(&output);
+    let restored = parsed["restored"].as_array().unwrap();
+    assert_eq!(restored.len(), 20);
+    let expected: Vec<(u8, u8)> = (0u8..=3)
+        .flat_map(|bank| (0u8..=4).map(move |preset| (bank, preset)))
+        .collect();
+    assert_eq!(factory_restores(&daemon), expected);
+    assert_eq!(restored[0]["name"], "Dread");
+    assert_eq!(restored[19]["name"], "Pad");
+    assert!(parsed["failed"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_stops_on_error_and_prints_slot() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    daemon
+        .control
+        .factory_identity
+        .store(true, Ordering::SeqCst);
+    *daemon.control.factory_fail_at.lock().unwrap() = Some((1, 2));
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "1",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["restored"].as_array().unwrap().len(), 2);
+    assert_eq!(parsed["failed"]["stage"], "slot");
+    assert_eq!(parsed["failed"]["bank"], 1);
+    assert_eq!(parsed["failed"]["preset"], 2);
+    assert!(
+        parsed["failed"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("slot write failed")
+    );
+    assert_eq!(
+        factory_restores(&daemon),
+        vec![(1, 0), (1, 1), (1, 2)],
+        "the batch must stop at the failed slot without retrying"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("restoring 3/5"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_stops_on_timeout_error_and_does_not_retry() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    daemon
+        .control
+        .factory_identity
+        .store(true, Ordering::SeqCst);
+    *daemon.control.factory_fail_at.lock().unwrap() = Some((0, 0));
+    *daemon.control.factory_failure.lock().unwrap() = FactoryTestError::Timeout;
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "0",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["failed"]["stage"], "slot");
+    assert_eq!(parsed["failed"]["bank"], 0);
+    assert_eq!(parsed["failed"]["preset"], 0);
+    assert!(
+        parsed["failed"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("may still be writing this slot")
+    );
+    assert_eq!(
+        factory_restores(&daemon),
+        vec![(0, 0)],
+        "a timeout must not be retried"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_stops_on_transfer_in_progress() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    daemon
+        .control
+        .factory_identity
+        .store(true, Ordering::SeqCst);
+    *daemon.control.factory_fail_at.lock().unwrap() = Some((0, 0));
+    *daemon.control.factory_failure.lock().unwrap() = FactoryTestError::TransferInProgress;
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "0",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["failed"]["stage"], "slot");
+    assert_eq!(parsed["failed"]["bank"], 0);
+    assert_eq!(parsed["failed"]["preset"], 0);
+    assert!(
+        parsed["failed"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("still writing the previous slot")
+    );
+    assert_eq!(
+        factory_restores(&daemon),
+        vec![(0, 0)],
+        "transfer_in_progress must not be retried"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_preflight_error_has_null_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("enya.sock");
+    let missing_daemon = dir.path().join("missing-enya-daemon");
+    let output = enya_with_env(
+        &[
+            "--json",
+            "--socket-path",
+            socket.to_str().unwrap(),
+            "factory",
+            "restore",
+            "--bank",
+            "0",
+            "--allow-destructive",
+        ],
+        &[
+            ("ENYA_DAEMON_PATH", missing_daemon.to_str().unwrap()),
+            ("XDG_RUNTIME_DIR", dir.path().to_str().unwrap()),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["failed"]["stage"], "preflight");
+    assert!(parsed["failed"]["bank"].is_null());
+    assert!(parsed["failed"]["preset"].is_null());
+    assert_eq!(parsed["restored"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_list_failure_is_preflight() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    daemon
+        .control
+        .factory_catalog_error
+        .store(true, Ordering::SeqCst);
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--all",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["failed"]["stage"], "preflight");
+    assert!(parsed["failed"]["bank"].is_null());
+    assert!(parsed["failed"]["preset"].is_null());
+    assert_eq!(parsed["restored"].as_array().unwrap().len(), 0);
+    assert!(
+        factory_restores(&daemon).is_empty(),
+        "a catalog failure must stop before any slot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_profile_or_device_mismatch_is_preflight() {
+    let unverified = FakeDaemon::start(tempfile::tempdir().unwrap());
+    unverified
+        .control
+        .factory_identity
+        .store(true, Ordering::SeqCst);
+    unverified
+        .control
+        .factory_unverified
+        .store(true, Ordering::SeqCst);
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        unverified.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "0",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["failed"]["stage"], "preflight");
+    assert!(parsed["failed"]["bank"].is_null());
+    assert!(parsed["failed"]["preset"].is_null());
+    assert!(
+        parsed["failed"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("hardware")
+    );
+
+    let mismatch = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        mismatch.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "0",
+        "--allow-destructive",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let parsed = json_output(&output);
+    assert_eq!(parsed["failed"]["stage"], "preflight");
+    assert!(parsed["failed"]["bank"].is_null());
+    assert!(parsed["failed"]["preset"].is_null());
+    assert!(
+        parsed["failed"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("match")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_restore_propagates_device_selector() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    daemon
+        .control
+        .factory_identity
+        .store(true, Ordering::SeqCst);
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "restore",
+        "--bank",
+        "0",
+        "--preset",
+        "0",
+        "--allow-destructive",
+        "--ble-name",
+        "NEXG SE System",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        daemon.requests().iter().any(|request| matches!(
+            request,
+            ApiRequest::Connect {
+                selector: DeviceSelector::BleName { name }
+            } if name == "NEXG SE System"
+        )),
+        "the CLI must connect with the requested BLE name"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_list_json_has_device_presets_and_writes_verified() {
+    let daemon = FakeDaemon::start(tempfile::tempdir().unwrap());
+    let output = enya(&[
+        "--json",
+        "--socket-path",
+        daemon.socket.to_str().unwrap(),
+        "factory",
+        "list",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let parsed = json_output(&output);
+    assert!(parsed.get("type").is_none(), "the list is a plain object");
+    assert_eq!(parsed["device"]["model"], "ENYA_NEXG_SE");
+    assert_eq!(parsed["device"]["firmware"], "V0.0.5");
+    assert_eq!(parsed["writes_verified"], true);
+    let presets = parsed["presets"].as_array().unwrap();
+    assert_eq!(presets.len(), 20);
+    assert_eq!(presets[0]["bank"], 0);
+    assert_eq!(presets[0]["preset"], 0);
+    assert_eq!(presets[0]["name"], "Dread");
+    assert_eq!(presets[19]["bank"], 3);
+    assert_eq!(presets[19]["preset"], 4);
+    assert_eq!(presets[19]["name"], "Pad");
 }

@@ -1,26 +1,59 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
 use enya_client::{
     ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, CapabilityValue, Client, ClientError,
-    DeviceSelector, LibraryPresetSummary, connect_or_spawn, resolve_socket_path,
+    DeviceSelector, FactoryPresetDevice, FactoryPresetSummary, FactoryRestoreResult,
+    LibraryPresetSummary, connect_or_spawn, resolve_socket_path,
 };
 use enya_core::{CapabilityKind, ToneState};
+use serde::Serialize;
 use tokio::time::Instant;
 
 use crate::Exit;
-use crate::args::{Cli, Command, DaemonCommand, LibraryCommand, PresetCommand};
+use crate::args::{
+    Cli, Command, DaemonCommand, DeviceArgs, FactoryCommand, LibraryCommand, PresetCommand,
+};
 use crate::render::{
-    format_capability_value, render_capabilities, render_clone_eq, render_info,
-    render_library_copy, render_library_export, render_library_import, render_library_list,
-    render_library_preset, render_library_push, render_library_rename, render_not_running,
-    render_presets, render_scan, render_started, render_state, render_status, render_stopped,
-    render_tone, render_tools, render_value,
+    format_capability_value, render_capabilities, render_clone_eq, render_factory_batch,
+    render_factory_list, render_info, render_library_copy, render_library_export,
+    render_library_import, render_library_list, render_library_preset, render_library_push,
+    render_library_rename, render_not_running, render_presets, render_scan, render_started,
+    render_state, render_status, render_stopped, render_tone, render_tools, render_value,
 };
 
 const STOP_POLL: Duration = Duration::from_millis(50);
 const STOP_DEADLINE: Duration = Duration::from_secs(5);
 const PRESET_TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Serialize)]
+pub struct FactoryListOutput {
+    pub device: FactoryPresetDevice,
+    pub presets: Vec<FactoryPresetSummary>,
+    pub writes_verified: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FactoryBatchReport {
+    pub restored: Vec<FactoryRestoreResult>,
+    pub failed: Option<FactoryFailure>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FactoryFailure {
+    pub stage: FactoryFailureStage,
+    pub bank: Option<u8>,
+    pub preset: Option<u8>,
+    pub error: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FactoryFailureStage {
+    Preflight,
+    Slot,
+}
 
 pub async fn run(cli: Cli) -> Result<(), Exit> {
     let Cli {
@@ -309,7 +342,274 @@ pub async fn run(cli: Cli) -> Result<(), Exit> {
             let client = connect_or_spawn(&socket).await.map_err(client_exit)?;
             run_library(&client, command, json).await
         }
+        Command::Factory { command } => run_factory(&socket, command, json).await,
     }
+}
+
+pub async fn run_factory(socket: &Path, command: FactoryCommand, json: bool) -> Result<(), Exit> {
+    match command {
+        FactoryCommand::List => {
+            let client = connect_or_spawn(socket).await.map_err(client_exit)?;
+            let response = client
+                .call(ApiRequest::FactoryPresets)
+                .await
+                .map_err(client_exit)?;
+            let ApiResponse::FactoryPresets {
+                device,
+                presets,
+                writes_verified,
+            } = response
+            else {
+                return Err(Exit::new(1, "unexpected response"));
+            };
+            let output = FactoryListOutput {
+                device,
+                presets,
+                writes_verified,
+            };
+            println!("{}", render_factory_list(&output, json));
+            Ok(())
+        }
+        FactoryCommand::Restore {
+            bank,
+            preset,
+            all,
+            allow_destructive,
+            device,
+        } => {
+            restore_factory(
+                socket,
+                factory_slots(bank, preset, all),
+                allow_destructive,
+                device,
+                json,
+            )
+            .await
+        }
+    }
+}
+
+async fn restore_factory(
+    socket: &Path,
+    slots: Vec<(u8, u8)>,
+    allow_destructive: bool,
+    device: DeviceArgs,
+    json: bool,
+) -> Result<(), Exit> {
+    let total = slots.len();
+    if !allow_destructive {
+        return Err(factory_preflight_failure(
+            json,
+            total,
+            "restore requires --allow-destructive".into(),
+        ));
+    }
+    let client = match connect_or_spawn(socket).await {
+        Ok(client) => client,
+        Err(error) => return Err(factory_preflight_exit(json, total, client_exit(error))),
+    };
+    if let Err(exit) = ensure_session(&client, selector(device.device, device.ble_name)).await {
+        return Err(factory_preflight_exit(json, total, exit));
+    }
+    let catalog = match client.call(ApiRequest::FactoryPresets).await {
+        Ok(ApiResponse::FactoryPresets {
+            device,
+            presets,
+            writes_verified,
+        }) => Some((device, presets, writes_verified)),
+        Ok(_) => None,
+        Err(error) => return Err(factory_preflight_exit(json, total, client_exit(error))),
+    };
+    let Some((catalog_device, catalog_presets, writes_verified)) = catalog else {
+        return Err(factory_preflight_failure(
+            json,
+            total,
+            "unexpected response".into(),
+        ));
+    };
+    if !writes_verified {
+        return Err(factory_preflight_failure(
+            json,
+            total,
+            "factory writes are not verified".into(),
+        ));
+    }
+    let capabilities = match client.call(ApiRequest::Capabilities).await {
+        Ok(ApiResponse::Capabilities {
+            hardware_verified, ..
+        }) => hardware_verified,
+        Ok(_) => {
+            return Err(factory_preflight_failure(
+                json,
+                total,
+                "unexpected response".into(),
+            ));
+        }
+        Err(error) => return Err(factory_preflight_exit(json, total, client_exit(error))),
+    };
+    if !capabilities {
+        return Err(factory_preflight_failure(
+            json,
+            total,
+            "hardware is not verified".into(),
+        ));
+    }
+    let info = match client.call(ApiRequest::Info).await {
+        Ok(ApiResponse::Info { info }) => info,
+        Ok(_) => {
+            return Err(factory_preflight_failure(
+                json,
+                total,
+                "unexpected response".into(),
+            ));
+        }
+        Err(error) => return Err(factory_preflight_exit(json, total, client_exit(error))),
+    };
+    if info.version.device_name != catalog_device.model
+        || info.version.device_version != catalog_device.firmware
+    {
+        return Err(factory_preflight_failure(
+            json,
+            total,
+            "device does not match the factory catalog".into(),
+        ));
+    }
+    if info.active_state != Some(1) {
+        return Err(factory_preflight_failure(
+            json,
+            total,
+            "the guitar is not in the active state".into(),
+        ));
+    }
+    let names: HashMap<(u8, u8), String> = catalog_presets
+        .into_iter()
+        .map(|preset| ((preset.bank, preset.preset), preset.name))
+        .collect();
+    let mut restored = Vec::new();
+    for (index, (bank, preset)) in slots.iter().copied().enumerate() {
+        let name = names
+            .get(&(bank, preset))
+            .cloned()
+            .unwrap_or_else(|| format!("#{}", index + 1));
+        eprintln!(
+            "restoring {}/{}: {} ({}:{})",
+            index + 1,
+            total,
+            name,
+            bank + 1,
+            preset + 1
+        );
+        let response = client
+            .call_with_timeout(
+                ApiRequest::FactoryRestore {
+                    bank,
+                    preset,
+                    allow_destructive,
+                },
+                PRESET_TRANSFER_TIMEOUT,
+            )
+            .await;
+        match response {
+            Ok(ApiResponse::FactoryRestore { result }) => restored.push(result),
+            Ok(_) => {
+                return Err(factory_slot_failure(
+                    json,
+                    total,
+                    restored,
+                    bank,
+                    preset,
+                    "unexpected response".into(),
+                    1,
+                ));
+            }
+            Err(error) => {
+                let message = slot_error_text(&error);
+                let code = client_exit_code(&error);
+                return Err(factory_slot_failure(
+                    json, total, restored, bank, preset, message, code,
+                ));
+            }
+        }
+    }
+    let report = FactoryBatchReport {
+        restored,
+        failed: None,
+    };
+    println!("{}", render_factory_batch(&report, total, json));
+    Ok(())
+}
+
+fn factory_slots(bank: Option<u8>, preset: Option<u8>, all: bool) -> Vec<(u8, u8)> {
+    if all {
+        (0u8..=3)
+            .flat_map(|bank| (0u8..=4).map(move |preset| (bank, preset)))
+            .collect()
+    } else if let Some(bank) = bank {
+        match preset {
+            Some(preset) => vec![(bank, preset)],
+            None => (0u8..=4).map(|preset| (bank, preset)).collect(),
+        }
+    } else {
+        Vec::new()
+    }
+}
+
+fn factory_preflight_failure(json: bool, total: usize, error: String) -> Exit {
+    factory_preflight_exit(json, total, Exit::new(1, error))
+}
+
+fn factory_preflight_exit(json: bool, total: usize, exit: Exit) -> Exit {
+    let report = FactoryBatchReport {
+        restored: Vec::new(),
+        failed: Some(FactoryFailure {
+            stage: FactoryFailureStage::Preflight,
+            bank: None,
+            preset: None,
+            error: exit.message.clone().unwrap_or_default(),
+        }),
+    };
+    println!("{}", render_factory_batch(&report, total, json));
+    exit
+}
+
+fn factory_slot_failure(
+    json: bool,
+    total: usize,
+    restored: Vec<FactoryRestoreResult>,
+    bank: u8,
+    preset: u8,
+    error: String,
+    code: u8,
+) -> Exit {
+    let report = FactoryBatchReport {
+        restored,
+        failed: Some(FactoryFailure {
+            stage: FactoryFailureStage::Slot,
+            bank: Some(bank),
+            preset: Some(preset),
+            error: error.clone(),
+        }),
+    };
+    println!("{}", render_factory_batch(&report, total, json));
+    Exit::new(code, error)
+}
+
+fn slot_error_text(error: &ClientError) -> String {
+    if matches!(error, ClientError::Timeout) {
+        return "the daemon may still be writing this slot; wait and rerun".into();
+    }
+    let ClientError::Api(api) = error else {
+        return error_message(error);
+    };
+    if api.code == ApiErrorCode::Timeout {
+        return "the daemon may still be writing this slot; wait and rerun".into();
+    }
+    if let Some(ApiErrorDetails::Reason { reason }) = &api.details
+        && reason == "library.transfer_in_progress"
+    {
+        return "the daemon is still writing the previous slot; wait and rerun".into();
+    }
+    error_message(error)
 }
 
 async fn run_library(client: &Client, command: LibraryCommand, json: bool) -> Result<(), Exit> {
@@ -627,14 +927,17 @@ fn selector(device: Option<String>, name: Option<String>) -> DeviceSelector {
 }
 
 fn client_exit(error: ClientError) -> Exit {
-    let code = match &error {
+    Exit::new(client_exit_code(&error), error_message(&error))
+}
+
+fn client_exit_code(error: &ClientError) -> u8 {
+    match error {
         ClientError::Unavailable(_)
         | ClientError::Closed
         | ClientError::Timeout
         | ClientError::Spawn(_) => 3,
         _ => 1,
-    };
-    Exit::new(code, error_message(&error))
+    }
 }
 
 fn error_message(error: &ClientError) -> String {

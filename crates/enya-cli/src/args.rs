@@ -64,6 +64,10 @@ pub enum Command {
         #[command(subcommand)]
         command: LibraryCommand,
     },
+    Factory {
+        #[command(subcommand)]
+        command: FactoryCommand,
+    },
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -118,6 +122,33 @@ pub enum PresetCommand {
         bank: u8,
         #[arg(long)]
         preset: u8,
+        #[arg(long)]
+        allow_destructive: bool,
+        #[command(flatten)]
+        device: DeviceArgs,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum FactoryCommand {
+    List,
+    #[command(group = clap::ArgGroup::new("scope").required(true).args(["bank", "all"]))]
+    Restore {
+        #[arg(
+            long,
+            value_parser = clap::value_parser!(u8).range(0..=3),
+            conflicts_with = "all"
+        )]
+        bank: Option<u8>,
+        #[arg(
+            long,
+            value_parser = clap::value_parser!(u8).range(0..=4),
+            requires = "bank",
+            conflicts_with = "all"
+        )]
+        preset: Option<u8>,
+        #[arg(long)]
+        all: bool,
         #[arg(long)]
         allow_destructive: bool,
         #[command(flatten)]
@@ -385,6 +416,117 @@ mod tests {
             ])
             .is_err(),
             "device and ble-name must conflict"
+        );
+    }
+
+    #[test]
+    fn parses_factory_list_and_restore_forms() {
+        let list = Cli::try_parse_from(["enya", "factory", "list"]).unwrap();
+        assert!(matches!(
+            list.command,
+            Command::Factory {
+                command: FactoryCommand::List
+            }
+        ));
+
+        let bank = Cli::try_parse_from(["enya", "factory", "restore", "--bank", "1"]).unwrap();
+        match bank.command {
+            Command::Factory {
+                command:
+                    FactoryCommand::Restore {
+                        bank,
+                        preset,
+                        all,
+                        allow_destructive,
+                        device,
+                    },
+            } => {
+                assert_eq!(bank, Some(1));
+                assert_eq!(preset, None);
+                assert!(!all);
+                assert!(!allow_destructive);
+                assert_eq!(device.device, None);
+                assert_eq!(device.ble_name, None);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let slot = Cli::try_parse_from([
+            "enya",
+            "factory",
+            "restore",
+            "--bank",
+            "3",
+            "--preset",
+            "2",
+            "--allow-destructive",
+            "--device",
+            "X",
+        ])
+        .unwrap();
+        match slot.command {
+            Command::Factory {
+                command:
+                    FactoryCommand::Restore {
+                        bank,
+                        preset,
+                        allow_destructive,
+                        device,
+                        ..
+                    },
+            } => {
+                assert_eq!(bank, Some(3));
+                assert_eq!(preset, Some(2));
+                assert!(allow_destructive);
+                assert_eq!(device.device.as_deref(), Some("X"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let all = Cli::try_parse_from([
+            "enya",
+            "factory",
+            "restore",
+            "--all",
+            "--allow-destructive",
+            "--ble-name",
+            "NEXG SE System",
+        ])
+        .unwrap();
+        match all.command {
+            Command::Factory {
+                command:
+                    FactoryCommand::Restore {
+                        bank,
+                        preset,
+                        all,
+                        allow_destructive,
+                        device,
+                    },
+            } => {
+                assert_eq!(bank, None);
+                assert_eq!(preset, None);
+                assert!(all);
+                assert!(allow_destructive);
+                assert_eq!(device.ble_name.as_deref(), Some("NEXG SE System"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn factory_restore_rejects_preset_without_bank() {
+        assert!(
+            Cli::try_parse_from(["enya", "factory", "restore", "--preset", "2"]).is_err(),
+            "--preset must require --bank"
+        );
+    }
+
+    #[test]
+    fn factory_restore_rejects_bank_with_all() {
+        assert!(
+            Cli::try_parse_from(["enya", "factory", "restore", "--bank", "1", "--all"]).is_err(),
+            "--bank and --all must conflict"
         );
     }
 
