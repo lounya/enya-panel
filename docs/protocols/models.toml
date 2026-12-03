@@ -110,8 +110,12 @@ names = ["SP1S-G_BLE"]
 service_uuids = []
 expected_fields = []
 
-# Stage 2 capability manifest. `hardware_verified` stays false until Task 6
-# records the prologue evidence.
+# Stage 2 capability manifest. `hardware_verified` is per profile: nexg2/0 is
+# true because the hardware proofs in nexg2/ were captured on a NEXG SE V0.0.5
+# that advertised as NEXG2 System and resolved to nexg2/0. See write-proof.md,
+# tone-write-proof.md, persistence-proof.md, mixer-proof.md,
+# settings-tools-proof.md, tone-set-proof.md and preset-library-proof.md.
+# A profile without its own hardware proof stays false.
 [capability_sets.nexg2_stage2]
 
 [[capability_sets.nexg2_stage2.capabilities]]

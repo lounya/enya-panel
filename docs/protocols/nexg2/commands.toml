@@ -771,9 +771,9 @@ params = [
 kind = "ack"
 
 # Stage 3 tone writes. Opcodes are 0x00XX with 0x20XX responses; layouts follow
-# the decompiled app and the stage 3 design. Only set_dist has a hardware
-# proof, so every other write keeps verified = false and effect_verified =
-# false until its proof task records one. See distortion-proof.md.
+# the decompiled app and the stage 3 design. Every write below is verified on a
+# NEXG SE V0.0.5 by write, echo, read-back and restore; see tone-write-proof.md,
+# distortion-proof.md, clone-eq-proof.md and settings-tools-proof.md.
 [[commands]]
 id = "set_guitar_eq"
 request_opcode = 0x0011
@@ -1181,8 +1181,10 @@ response = "0100000d000c000c000c000c000c000c000c000c000c003c"
 
 # Stage 3 global, lamp and tools writes. The global write is five bytes plus a
 # zero battery byte; the read-back keeps the real battery. The tools write is
-# seven bytes and always sends board_key 0 for setting changes. No proof yet,
-# so all three stay verified = false and effect_verified = false.
+# seven bytes and always sends board_key 0 for setting changes. Global and lamp
+# are verified on a NEXG SE V0.0.5 by write, echo, read-back and restore.
+# set_tools stays unverified: the NEXG SE has no drum machine or looper and its
+# firmware echoes 0x0028 with the unchanged state. See settings-tools-proof.md.
 [[commands]]
 id = "set_global_settings"
 request_opcode = 0x0021
