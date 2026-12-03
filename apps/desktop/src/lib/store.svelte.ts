@@ -364,6 +364,13 @@ export class PanelStore {
     );
   }
 
+  get factoryRestoreErrorVisible(): boolean {
+    return (
+      this.factoryErrorActive &&
+      (this.factoryFailedSlot !== null || this.factoryErrorText !== null)
+    );
+  }
+
   get refreshing(): boolean {
     return this.refreshingCount > 0;
   }
@@ -639,6 +646,7 @@ export class PanelStore {
   }
 
   async refreshFactoryPresets(): Promise<void> {
+    this.factoryErrorActive = false;
     const response = await this.call(() => daemon.factoryPresets());
     if (!response) {
       this.factoryLoadError = this.factoryErrorText ?? this.errorText;
@@ -1659,6 +1667,7 @@ export class PanelStore {
   private fail(response: ApiResponse): void {
     if (response.type === "error") {
       this.factoryErrorActive = false;
+      this.factoryFailedSlot = null;
       this.errorCode = response.data.code;
       this.errorMessage = response.data.message;
       this.errorDetails = response.data.details;
@@ -1684,6 +1693,7 @@ export class PanelStore {
     } catch (failure) {
       const error = asApiError(failure);
       this.factoryErrorActive = false;
+      this.factoryFailedSlot = null;
       this.errorCode = error.code;
       this.errorMessage = error.message;
       this.errorDetails = error.details;

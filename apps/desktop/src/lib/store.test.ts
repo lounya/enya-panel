@@ -2047,6 +2047,57 @@ describe("panel store factory", () => {
     await store.restoreFactorySlot(0, 0);
     expect(store.factoryFailedSlot).toBe("1:1");
     expect(store.factoryErrorActive).toBe(true);
+    expect(store.factoryRestoreErrorVisible).toBe(true);
+  });
+
+  it("hides a stale restore failure after a later library error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
+    store.libraryAvailable = true;
+    vi.mocked(daemon.factoryRestore).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "comp", reason: "mismatch" },
+        },
+      },
+    } as never);
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryFailedSlot).toBe("1:1");
+    expect(store.factoryRestoreErrorVisible).toBe(true);
+
+    vi.mocked(daemon.presetPush).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "dist", reason: "mismatch" },
+        },
+      },
+    } as never);
+    await store.pushPreset("preset-1", 0, 0);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryRestoreErrorVisible).toBe(false);
+    expect(store.errorText).toContain("Push stopped at");
+  });
+
+  it("keeps a non-busy block reason after a completed restore", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(factoryRestore(0, 0));
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 1, total: 1 });
+    store.connection = "offline";
+    expect(store.factoryBlockReason).toBe("not_connected");
   });
 
   it("reports state_missing instead of inactive", () => {
