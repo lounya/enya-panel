@@ -152,3 +152,19 @@ export function presetPush(
     allowDestructive,
   });
 }
+
+export function factoryPresets(): Promise<ApiResponse> {
+  return invoke<ApiResponse>("factory_presets");
+}
+
+export function factoryRestore(
+  bank: number,
+  preset: number,
+  allowDestructive: boolean,
+): Promise<ApiResponse> {
+  return invoke<ApiResponse>("factory_restore", {
+    bank,
+    preset,
+    allowDestructive,
+  });
+}
