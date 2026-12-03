@@ -1,0 +1,2272 @@
+{
+  "device": {
+    "app": "V1.0.4",
+    "boot": "V1.0.0",
+    "firmware": "V0.0.5",
+    "id": "hci0/dev_F8_42_86_79_D7_F0",
+    "name": "NEXG SE System"
+  },
+  "failures": [],
+  "presets": [
+    {
+      "bank": 0,
+      "name": "Dread",
+      "preset": 0,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 100,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            10,
+            10,
+            10,
+            13,
+            8,
+            13,
+            10,
+            10,
+            9,
+            5
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 60,
+          "hp": 30,
+          "level": 60,
+          "lp": 90,
+          "pre_delay": 20,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 0,
+      "name": "Auditorium",
+      "preset": 1,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 75,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            12,
+            12,
+            13,
+            13,
+            12,
+            10,
+            11,
+            11,
+            8
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 60,
+          "hp": 30,
+          "level": 70,
+          "lp": 60,
+          "pre_delay": 20,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 0,
+      "name": "Jumbo",
+      "preset": 2,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 20,
+          "level": 20,
+          "ratio": 30,
+          "release": 60,
+          "switch": 1,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 100,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            12,
+            13,
+            13,
+            13,
+            10,
+            8,
+            9,
+            7,
+            7
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 60,
+          "hp": 30,
+          "level": 35,
+          "lp": 90,
+          "pre_delay": 20,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 0,
+      "name": "Finger",
+      "preset": 3,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 20,
+          "level": 12,
+          "ratio": 30,
+          "release": 40,
+          "switch": 1,
+          "threshold": 25
+        },
+        "delay": {
+          "feedback": 15,
+          "level": 15,
+          "switch": 1,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 73,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            13,
+            12,
+            13,
+            13,
+            15,
+            13,
+            9,
+            10,
+            7,
+            4
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 70,
+          "hp": 50,
+          "level": 80,
+          "lp": 100,
+          "pre_delay": 70,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 0,
+      "name": "Jazz",
+      "preset": 4,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 100,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            12,
+            13,
+            16,
+            15,
+            7,
+            2,
+            0,
+            1,
+            0
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 60,
+          "hp": 30,
+          "level": 35,
+          "lp": 90,
+          "pre_delay": 20,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 1,
+      "name": "Solo",
+      "preset": 0,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 13,
+          "level": 13,
+          "switch": 1,
+          "time": 450,
+          "type": 0
+        },
+        "dist": {
+          "gain": 65,
+          "level": 100,
+          "mix": 100,
+          "switch": 1,
+          "tone": 25
+        },
+        "dry": {
+          "level": 25,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            12,
+            12,
+            12,
+            5,
+            12,
+            15,
+            9,
+            8,
+            6
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 30,
+          "hp": 40,
+          "level": 65,
+          "lp": 60,
+          "pre_delay": 30,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 1,
+      "name": "Crunch",
+      "preset": 1,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 100,
+          "mix": 100,
+          "switch": 1,
+          "tone": 33
+        },
+        "dry": {
+          "level": 60,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            9,
+            9,
+            12,
+            3,
+            11,
+            7,
+            8,
+            5,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 30,
+          "hp": 30,
+          "level": 40,
+          "lp": 30,
+          "pre_delay": 50,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 1,
+      "name": "Riff",
+      "preset": 2,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 85,
+          "ratio": 50,
+          "release": 30,
+          "switch": 0,
+          "threshold": 60
+        },
+        "delay": {
+          "feedback": 50,
+          "level": 50,
+          "switch": 0,
+          "time": 110,
+          "type": 0
+        },
+        "dist": {
+          "gain": 75,
+          "level": 100,
+          "mix": 100,
+          "switch": 1,
+          "tone": 49
+        },
+        "dry": {
+          "level": 55,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            5,
+            4,
+            9,
+            10,
+            7,
+            9,
+            6,
+            2,
+            6,
+            6
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 45,
+          "hp": 50,
+          "level": 50,
+          "lp": 50,
+          "pre_delay": 0,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 1,
+      "name": "Country",
+      "preset": 3,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 13,
+          "level": 47,
+          "ratio": 50,
+          "release": 25,
+          "switch": 1,
+          "threshold": 63
+        },
+        "delay": {
+          "feedback": 30,
+          "level": 60,
+          "switch": 1,
+          "time": 180,
+          "type": 0
+        },
+        "dist": {
+          "gain": 0,
+          "level": 60,
+          "mix": 53,
+          "switch": 1,
+          "tone": 20
+        },
+        "dry": {
+          "level": 100,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            11,
+            13,
+            11,
+            9,
+            14,
+            14,
+            12,
+            7,
+            4
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 65,
+          "hp": 50,
+          "level": 40,
+          "lp": 50,
+          "pre_delay": 50,
+          "switch": 0,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 1,
+      "name": "Endless",
+      "preset": 4,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 50,
+          "level": 40,
+          "switch": 1,
+          "time": 300,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 75,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            10,
+            9,
+            11,
+            11,
+            13,
+            14,
+            10,
+            7,
+            7,
+            5
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 70,
+          "hp": 90,
+          "level": 80,
+          "lp": 50,
+          "pre_delay": 30,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 2,
+      "name": "R&B",
+      "preset": 0,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 100,
+          "level": 20,
+          "ratio": 8,
+          "release": 20,
+          "switch": 0,
+          "threshold": 40
+        },
+        "delay": {
+          "feedback": 25,
+          "level": 30,
+          "switch": 1,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 0,
+          "level": 100,
+          "mix": 100,
+          "switch": 0,
+          "tone": 10
+        },
+        "dry": {
+          "level": 70,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 5,
+          "level": 0,
+          "mix": 8,
+          "pre_delay": 0,
+          "range": 30,
+          "rate": 75,
+          "switch": 0,
+          "type": 3
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            11,
+            10,
+            13,
+            13,
+            14,
+            8,
+            8,
+            8,
+            11
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 70,
+          "hp": 45,
+          "level": 80,
+          "lp": 60,
+          "pre_delay": 50,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 2,
+      "name": "Depth",
+      "preset": 1,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 0,
+          "level": 15,
+          "ratio": 0,
+          "release": 0,
+          "switch": 0,
+          "threshold": 0
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 100,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 70,
+          "level": 65,
+          "mix": 0,
+          "pre_delay": 15,
+          "range": 0,
+          "rate": 20,
+          "switch": 1,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            13,
+            14,
+            10,
+            14,
+            9,
+            7,
+            8,
+            7,
+            6
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 50,
+          "hp": 20,
+          "level": 80,
+          "lp": 75,
+          "pre_delay": 0,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 2,
+      "name": "Wah",
+      "preset": 2,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 45,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 60,
+          "level": 0,
+          "mix": 65,
+          "pre_delay": 0,
+          "range": 70,
+          "rate": 60,
+          "switch": 1,
+          "type": 3
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            13,
+            11,
+            14,
+            6,
+            8,
+            10,
+            8,
+            8,
+            11
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 45,
+          "hp": 28,
+          "level": 26,
+          "lp": 85,
+          "pre_delay": 0,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 2,
+      "name": "Breath",
+      "preset": 3,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 55,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 87,
+          "level": 0,
+          "mix": 0,
+          "pre_delay": 0,
+          "range": 0,
+          "rate": 67,
+          "switch": 1,
+          "type": 1
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            11,
+            9,
+            13,
+            13,
+            15,
+            11,
+            9,
+            7,
+            8
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 80,
+          "hp": 40,
+          "level": 70,
+          "lp": 80,
+          "pre_delay": 0,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 2,
+      "name": "Reverse",
+      "preset": 4,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 25,
+          "level": 25,
+          "switch": 1,
+          "time": 600,
+          "type": 1
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 100,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            10,
+            10,
+            8,
+            12,
+            13,
+            9,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 30,
+          "hp": 30,
+          "level": 50,
+          "lp": 30,
+          "pre_delay": 50,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 3,
+      "name": "Ambience",
+      "preset": 0,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 100,
+          "level": 20,
+          "ratio": 8,
+          "release": 20,
+          "switch": 0,
+          "threshold": 40
+        },
+        "delay": {
+          "feedback": 25,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 0,
+          "level": 100,
+          "mix": 100,
+          "switch": 0,
+          "tone": 10
+        },
+        "dry": {
+          "level": 88,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 15,
+          "level": 70,
+          "mix": 0,
+          "pre_delay": 45,
+          "range": 0,
+          "rate": 30,
+          "switch": 1,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            11,
+            10,
+            14,
+            10,
+            13,
+            10,
+            8,
+            7,
+            7
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 70,
+          "hp": 45,
+          "level": 80,
+          "lp": 60,
+          "pre_delay": 50,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 3,
+      "name": "Funk",
+      "preset": 1,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 13,
+          "level": 45,
+          "ratio": 100,
+          "release": 10,
+          "switch": 1,
+          "threshold": 76
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 100,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 13,
+          "level": 60,
+          "mix": 0,
+          "pre_delay": 50,
+          "range": 0,
+          "rate": 75,
+          "switch": 0,
+          "type": 0
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            10,
+            9,
+            14,
+            18,
+            13,
+            11,
+            10,
+            8,
+            7
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 45,
+          "hp": 28,
+          "level": 50,
+          "lp": 85,
+          "pre_delay": 0,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 3,
+      "name": "Photo",
+      "preset": 2,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 10,
+          "level": 50,
+          "ratio": 5,
+          "release": 10,
+          "switch": 0,
+          "threshold": 50
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 0,
+          "level": 100,
+          "mix": 100,
+          "switch": 1,
+          "tone": 10
+        },
+        "dry": {
+          "level": 175,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 100,
+          "level": 0,
+          "mix": 0,
+          "pre_delay": 0,
+          "range": 0,
+          "rate": 9,
+          "switch": 1,
+          "type": 2
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            9,
+            8,
+            14,
+            14,
+            16,
+            10,
+            9,
+            9,
+            5
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 0,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 65,
+          "hp": 80,
+          "level": 60,
+          "lp": 80,
+          "pre_delay": 50,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 3,
+      "name": "Up Down",
+      "preset": 3,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 100,
+          "level": 20,
+          "ratio": 8,
+          "release": 20,
+          "switch": 1,
+          "threshold": 40
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 0,
+          "level": 100,
+          "mix": 100,
+          "switch": 0,
+          "tone": 10
+        },
+        "dry": {
+          "level": 53,
+          "switch": 1
+        },
+        "fx": {
+          "depth": 5,
+          "level": 0,
+          "mix": 8,
+          "pre_delay": 0,
+          "range": 30,
+          "rate": 75,
+          "switch": 1,
+          "type": 3
+        },
+        "guitar_eq": {
+          "bands": [
+            9,
+            10,
+            10,
+            12,
+            12,
+            9,
+            5,
+            5,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 1,
+          "wet": 50
+        },
+        "reverb": {
+          "decay": 65,
+          "hp": 50,
+          "level": 65,
+          "lp": 75,
+          "pre_delay": 50,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    },
+    {
+      "bank": 3,
+      "name": "Pad",
+      "preset": 4,
+      "tone": {
+        "bt_eq": {
+          "bands": [
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12,
+            12
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "comp": {
+          "attack": 0,
+          "level": 20,
+          "ratio": 0,
+          "release": 0,
+          "switch": 1,
+          "threshold": 0
+        },
+        "delay": {
+          "feedback": 40,
+          "level": 30,
+          "switch": 0,
+          "time": 500,
+          "type": 0
+        },
+        "dist": {
+          "gain": 30,
+          "level": 10,
+          "mix": 100,
+          "switch": 0,
+          "tone": 50
+        },
+        "dry": {
+          "level": 0,
+          "switch": 0
+        },
+        "fx": {
+          "depth": 20,
+          "level": 0,
+          "mix": 0,
+          "pre_delay": 0,
+          "range": 0,
+          "rate": 75,
+          "switch": 1,
+          "type": 2
+        },
+        "guitar_eq": {
+          "bands": [
+            11,
+            9,
+            14,
+            5,
+            7,
+            6,
+            14,
+            14,
+            14,
+            15
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "octave": {
+          "dry": 100,
+          "switch": 1,
+          "wet": 20
+        },
+        "reverb": {
+          "decay": 100,
+          "hp": 65,
+          "level": 100,
+          "lp": 70,
+          "pre_delay": 0,
+          "switch": 1,
+          "type": 1
+        },
+        "voice_eq": {
+          "bands": [
+            7,
+            12,
+            13,
+            12,
+            10,
+            9,
+            10,
+            8,
+            9,
+            10
+          ],
+          "level": 60,
+          "switch": 1,
+          "type": 0
+        },
+        "voice_reverb": {
+          "level": 50,
+          "switch": 1,
+          "type": 0
+        }
+      }
+    }
+  ]
+}
