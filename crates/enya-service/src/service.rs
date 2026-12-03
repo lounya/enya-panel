@@ -1,7 +1,10 @@
 use crate::capability::{build_capability_views, is_stage3_id, is_tools_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
-use crate::factory::{FactoryCatalog, FactoryPresetsInfo, validate_factory_tone};
+use crate::factory::{
+    FactoryCatalog, FactoryPresetDevice, FactoryPresetsInfo, FactoryRestoreResult,
+    validate_factory_tone,
+};
 use crate::get::command_for;
 use crate::library::{Library, LibraryError, NewLibraryPreset};
 use enya_ble_api::transport::TimeoutTransport;
@@ -1433,6 +1436,81 @@ impl Service {
         }
     }
 
+    pub async fn factory_restore(
+        &self,
+        bank: u8,
+        preset: u8,
+        allow_destructive: bool,
+    ) -> Result<FactoryRestoreResult, ServiceError> {
+        if !allow_destructive {
+            return Err(ServiceError::ConfirmationRequired);
+        }
+        let catalog = self
+            .factory_catalog
+            .as_ref()
+            .map_err(|_| ServiceError::Unavailable("factory_catalog_invalid".into()))?;
+        let entry = catalog
+            .preset(bank, preset)
+            .ok_or_else(|| ServiceError::Unavailable("factory_slot_missing".into()))?;
+        let _transfer = self.begin_transfer()?;
+        let mut slot = self.session.lock().await;
+        let outcome: Result<FactoryRestoreResult, ServiceError> = async {
+            self.prepare_session(&mut slot).await?;
+            let executor = {
+                let session = slot.session.as_ref().ok_or(ServiceError::NotConnected)?;
+                if !session.profile.hardware_verified {
+                    return Err(ServiceError::Unavailable("hardware_verified".into()));
+                }
+                session.executor.clone()
+            };
+            Self::require_factory_device(&mut slot.state, &executor, catalog.device()).await?;
+            Self::require_active_guitar(&mut slot.state, &executor).await?;
+            for block in ToneBlock::ALL {
+                let spec = self
+                    .command_map
+                    .spec(block.write_command())
+                    .ok_or_else(|| {
+                        ServiceError::Unavailable(format!("{}.command_missing", block.name()))
+                    })?;
+                if !spec.effect_verified {
+                    return Err(ServiceError::Unavailable("effect_verified".into()));
+                }
+            }
+            for id in [CommandId::SetToneSet, CommandId::SaveToneName] {
+                let spec = self
+                    .command_map
+                    .spec(id)
+                    .ok_or_else(|| ServiceError::Unavailable("effect_verified".into()))?;
+                if !spec.effect_verified {
+                    return Err(ServiceError::Unavailable("effect_verified".into()));
+                }
+            }
+            let written = self
+                .write_preset_locked(
+                    &mut slot,
+                    bank,
+                    preset,
+                    &entry.name,
+                    &entry.tone,
+                    PresetValidation::Factory,
+                    PresetVerification::Exact,
+                )
+                .await?;
+            Ok(FactoryRestoreResult {
+                bank,
+                preset,
+                name: written.name.name,
+                tone: written.tone,
+                tone_set: written.tone_set,
+            })
+        }
+        .await;
+        match outcome {
+            Ok(result) => Ok(result),
+            Err(error) => Err(self.normalize_session_error(&mut slot, error).await),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn write_preset_locked(
         &self,
@@ -1461,6 +1539,9 @@ impl Service {
         };
         let expected_set = self.preset_select_once(slot, bank, preset).await?;
         let mut observed_set = Self::check_preset_set(slot, &executor, &expected_set).await?;
+        if verification == PresetVerification::Exact {
+            Self::check_read_only_types(&executor, tone).await?;
+        }
         let mut collected = ToneState::default();
         for block in ToneBlock::ALL {
             observed_set = Self::check_preset_set(slot, &executor, &expected_set).await?;
@@ -1593,6 +1674,24 @@ impl Service {
         Ok(first)
     }
 
+    async fn check_read_only_types(
+        executor: &Executor,
+        tone: &ToneState,
+    ) -> Result<(), ServiceError> {
+        for block in ToneBlock::ALL {
+            if !block.is_read_only_kind() {
+                continue;
+            }
+            let actual = Self::read_tone_block(executor, block).await?;
+            let expected_kind = tone_block_kind(tone, block).ok_or_else(state_missing)?;
+            let actual_kind = tone_block_kind(&actual, block).ok_or_else(state_missing)?;
+            if actual_kind != expected_kind {
+                return Err(ServiceError::Unavailable("read_only_type_mismatch".into()));
+            }
+        }
+        Ok(())
+    }
+
     pub async fn wireless_pair(
         &self,
         part_type: u8,
@@ -1690,6 +1789,43 @@ impl Service {
             Some(STAGE3_DEVICE_NAME) => Ok(()),
             _ => Err(ServiceError::Unavailable("device_identity".into())),
         }
+    }
+
+    async fn require_factory_device(
+        state: &mut DeviceState,
+        executor: &Executor,
+        device: &FactoryPresetDevice,
+    ) -> Result<(), ServiceError> {
+        if state.version.is_none() {
+            let plan = Self::read_plan(Command {
+                id: CommandId::GetVersion,
+                params: CommandParams::None,
+            });
+            match Self::execute_read(executor, &plan).await {
+                Ok(PlanOutcome::Completed { events }) => {
+                    for event in &events {
+                        state.apply(event);
+                    }
+                }
+                Err(error) => return Err(identity_error(error)),
+            }
+        }
+        let Some(version) = state.version.as_ref() else {
+            return Err(ServiceError::Unavailable("device_identity".into()));
+        };
+        if version.device_name != device.model || version.device_version != device.firmware {
+            return Err(ServiceError::Unavailable("factory_device_mismatch".into()));
+        }
+        if version.boot_version != device.boot || version.app_version != device.app {
+            tracing::warn!(
+                boot = %version.boot_version,
+                app = %version.app_version,
+                expected_boot = %device.boot,
+                expected_app = %device.app,
+                "factory device boot or app version differs"
+            );
+        }
+        Ok(())
     }
 
     async fn read_tone_set(executor: &Executor) -> Result<ToneSetState, ServiceError> {
@@ -3444,7 +3580,6 @@ fn clear_preset_chain(state: &mut DeviceState) {
 #[derive(Clone, Copy)]
 enum PresetValidation<'a> {
     Library(&'a DeviceProfile),
-    #[allow(dead_code)] // consumed by factory restore
     Factory,
 }
 
@@ -3457,7 +3592,6 @@ enum PresetVerification {
 struct PresetWriteOutcome {
     pub name: ToneNameState,
     pub tone: ToneState,
-    #[allow(dead_code)] // consumed by factory restore
     pub tone_set: ToneSetState,
 }
 
@@ -5642,6 +5776,19 @@ mod tests {
         let profile = profiles.get(&ProfileId("nexg2/0".into())).unwrap();
         validate_snapshot_against_profile(&neutral_tone(), profile)
             .expect("neutral tone must be valid for nexg2/0");
+    }
+
+    #[test]
+    fn profile_validation_still_rejects_dry_level_175() {
+        let catalog = FactoryCatalog::embedded().expect("catalog");
+        let photo = catalog.preset(3, 2).expect("photo");
+        let profiles = ProfileStore::from_toml(ServiceConfig::embedded().profiles_toml).unwrap();
+        let profile = profiles.get(&ProfileId("nexg_se/0".into())).unwrap();
+        let error = validate_snapshot_against_profile(&photo.tone, profile).unwrap_err();
+        assert!(
+            matches!(error, ServiceError::Library { ref reason, .. } if reason == "library.invalid_value"),
+            "unexpected error: {error:?}"
+        );
     }
 
     const TEST_COMMANDS: &str = include_str!("../../../docs/protocols/nexg2/commands.toml");

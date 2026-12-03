@@ -27,6 +27,7 @@ const TEST_COMMANDS: &str = include_str!("../../../docs/protocols/nexg2/commands
 const TEST_OVERRIDES: &str = include_str!("fixtures/test-overrides.toml");
 const PARTIAL_COMMANDS: &str = include_str!("fixtures/stage2-commands-partial.toml");
 const VERIFIED_PROFILES: &str = include_str!("fixtures/stage2-models-verified.toml");
+const FACTORY_PROFILES: &str = include_str!("fixtures/factory-models-verified.toml");
 
 async fn test_service(
     devices: Vec<(String, Option<String>)>,
@@ -115,13 +116,42 @@ async fn nexg_se_service_with_memory_library() -> (Arc<Service>, Arc<CannedTrans
     let transport = Arc::new(CannedTransport::nexg_se());
     let config = ServiceConfig {
         command_map_toml: TEST_COMMANDS,
-        profiles_toml: ServiceConfig::embedded().profiles_toml,
+        profiles_toml: VERIFIED_PROFILES,
         default_scan_timeout: Duration::from_millis(100),
         db_path: Some(":memory:".into()),
         ..ServiceConfig::mock()
     };
     let service = Arc::new(Service::new(transport.clone(), config).unwrap());
     (service, transport)
+}
+
+fn factory_nexg_se_service(transport: CannedTransport) -> Service {
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: FACTORY_PROFILES,
+        db_path: Some(":memory:".into()),
+        ..ServiceConfig::mock()
+    };
+    Service::new(Arc::new(transport), config).unwrap()
+}
+
+fn factory_nexg_se_service_with_map(
+    transport: CannedTransport,
+    command_map: Nexg2CommandMap,
+) -> Service {
+    let config = ServiceConfig {
+        command_map_toml: TEST_COMMANDS,
+        profiles_toml: FACTORY_PROFILES,
+        db_path: Some(":memory:".into()),
+        ..ServiceConfig::mock()
+    };
+    Service::with_factory_catalog_for_test(
+        Arc::new(transport),
+        config,
+        command_map,
+        FactoryCatalog::embedded().map_err(|error| error.to_string()),
+    )
+    .unwrap()
 }
 
 fn complete_tone() -> ToneState {
@@ -5172,4 +5202,288 @@ async fn bad_catalog_is_isolated() {
     service.scan(Duration::from_millis(100)).await.unwrap();
     service.connect(DeviceSelector::Auto).await.unwrap();
     assert_eq!(service.presets().await.unwrap().len(), 20);
+}
+
+async fn connected_factory_service(transport: CannedTransport) -> Service {
+    let service = factory_nexg_se_service(transport);
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    service
+}
+
+fn wrote_opcode(transport: &CannedTransport, opcode: u16) -> bool {
+    let low = opcode as u8;
+    transport
+        .writes()
+        .iter()
+        .any(|write| write.bytes.get(4..6) == Some(&[0x00, low]))
+}
+
+#[tokio::test]
+async fn factory_restore_writes_photo_and_reads_back() {
+    let service = connected_factory_service(CannedTransport::nexg_se_factory()).await;
+    let result = service.factory_restore(3, 2, true).await.unwrap();
+    assert_eq!(result.bank, 3);
+    assert_eq!(result.preset, 2);
+    assert_eq!(result.name, "Photo");
+    assert_eq!(result.tone.dry.unwrap().level, 175);
+    assert_eq!(result.tone_set.bank, 3);
+    assert_eq!(result.tone_set.presets[3], 2);
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_wrong_device_name() {
+    let transport = CannedTransport::nexg_se_factory().with_version_name("ENYA_NEXG2");
+    let service = connected_factory_service(transport.clone()).await;
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "factory_device_mismatch"),
+        "unexpected error: {error:?}"
+    );
+    assert!(!wrote_opcode(&transport, 0x0031), "no select write");
+    assert!(!wrote_opcode(&transport, 0x0011), "no block write");
+    assert!(!wrote_opcode(&transport, 0x0032), "no name write");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_wrong_firmware() {
+    let transport = CannedTransport::nexg_se_factory().with_device_version("V0.0.6");
+    let service = connected_factory_service(transport.clone()).await;
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "factory_device_mismatch"),
+        "unexpected error: {error:?}"
+    );
+    assert!(!wrote_opcode(&transport, 0x0031), "no select write");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_unverified_profile() {
+    let (service, _transport) = nexg_se_service_with_memory_library().await;
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "hardware_verified"),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn factory_restore_passes_under_nexg2_profile_when_identity_matches() {
+    let transport = CannedTransport::with_identity("ENYA_NEXG_SE").with_device_version("V0.0.5");
+    let service = connected_factory_service(transport).await;
+    assert_eq!(
+        service.capabilities().await.unwrap().profile_id.0,
+        "nexg2/0"
+    );
+    let result = service.factory_restore(3, 2, true).await.unwrap();
+    assert_eq!(result.name, "Photo");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_unverified_set_tone_set() {
+    let command_map = Nexg2CommandMap::from_toml_with_overrides(
+        TEST_COMMANDS,
+        "[[commands]]\nid = \"set_tone_set\"\neffect_verified = false\n",
+    )
+    .unwrap();
+    let transport = CannedTransport::nexg_se_factory();
+    let service = factory_nexg_se_service_with_map(transport.clone(), command_map);
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "effect_verified"),
+        "unexpected error: {error:?}"
+    );
+    assert!(!wrote_opcode(&transport, 0x0031), "no select write");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_unverified_save_tone_name() {
+    let command_map = Nexg2CommandMap::from_toml_with_overrides(
+        TEST_COMMANDS,
+        "[[commands]]\nid = \"save_tone_name\"\neffect_verified = false\n",
+    )
+    .unwrap();
+    let transport = CannedTransport::nexg_se_factory();
+    let service = factory_nexg_se_service_with_map(transport.clone(), command_map);
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "effect_verified"),
+        "unexpected error: {error:?}"
+    );
+    assert!(!wrote_opcode(&transport, 0x0031), "no select write");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_inactive_guitar() {
+    let transport = CannedTransport::nexg_se_factory();
+    transport.set_active_state(0);
+    let service = connected_factory_service(transport.clone()).await;
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "active_state"),
+        "unexpected error: {error:?}"
+    );
+    assert!(!wrote_opcode(&transport, 0x0031), "no select write");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_read_only_type_mismatch() {
+    let transport = CannedTransport::nexg_se_factory();
+    transport.set_tone_payload(0x1011, eq_payload(1, 1, [12; 10], 60));
+    let service = connected_factory_service(transport.clone()).await;
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "read_only_type_mismatch"),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        wrote_opcode(&transport, 0x0031),
+        "the select write happened"
+    );
+    assert!(!wrote_opcode(&transport, 0x0011), "no block write");
+    assert!(!wrote_opcode(&transport, 0x0032), "no name write");
+}
+
+#[tokio::test]
+async fn factory_restore_reads_read_only_type_after_select() {
+    let transport = CannedTransport::nexg_se_factory();
+    transport.set_tone_payload(0x1011, eq_payload(1, 1, [12; 10], 60));
+    transport.set_tone_payload_after_write(0x0031, 0x1011, eq_payload(1, 0, [12; 10], 60));
+    let service = connected_factory_service(transport).await;
+    let result = service.factory_restore(3, 2, true).await.unwrap();
+    assert_eq!(result.name, "Photo");
+    assert_eq!(result.tone.guitar_eq.unwrap().kind, 0);
+}
+
+#[tokio::test]
+async fn factory_restore_accepts_dry_level_175() {
+    let service = connected_factory_service(CannedTransport::nexg_se_factory()).await;
+    let result = service.factory_restore(3, 2, true).await.unwrap();
+    assert_eq!(result.tone.dry.unwrap().level, 175);
+}
+
+#[tokio::test]
+async fn factory_restore_exact_checks_disabled_fields() {
+    let transport = CannedTransport::nexg_se_factory();
+    // comp switch is 0 in Photo; the attack sentinel still must be compared.
+    transport.set_tone_payload(0x1012, vec![0, 0, 0, 99, 0, 10, 0, 50, 0, 5, 0, 50]);
+    transport.ignore_write_once(0x0012);
+    let service = connected_factory_service(transport).await;
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneBlock { ref block, ref reason }
+            } if block == "comp" && reason == "mismatch"
+        ),
+        "unexpected error: {error:?}"
+    );
+    let snapshot = service.test_snapshot().await;
+    let tone = snapshot.state.tone.expect("written blocks are cached");
+    assert_eq!(tone.comp.unwrap().attack, 99);
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_tone_set_change_after_block() {
+    let transport = CannedTransport::nexg_se_factory();
+    transport.set_tone_set_payload_after_write(0x0016, vec![1, 0, 0, 2, 0]);
+    let service = connected_factory_service(transport.clone()).await;
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Library { ref reason, .. } if reason == "library.preset_changed"),
+        "unexpected error: {error:?}"
+    );
+    assert!(!wrote_opcode(&transport, 0x0032), "no name write");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_tone_set_change_after_rename() {
+    let transport = CannedTransport::nexg_se_factory();
+    transport.set_tone_set_payload_after_write(0x0032, vec![1, 0, 0, 2, 0]);
+    let service = connected_factory_service(transport).await;
+    let error = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Library { ref reason, .. } if reason == "library.preset_changed"),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn factory_restore_updates_state_tone() {
+    let service = connected_factory_service(CannedTransport::nexg_se_factory()).await;
+    let result = service.factory_restore(3, 2, true).await.unwrap();
+    let snapshot = service.test_snapshot().await;
+    assert_eq!(snapshot.state.tone, Some(result.tone));
+    assert_eq!(snapshot.state.tone_set, Some(result.tone_set));
+}
+
+#[tokio::test]
+async fn factory_restore_does_not_touch_library() {
+    let service = connected_factory_service(CannedTransport::nexg_se_factory()).await;
+    let id = service
+        .test_insert_library_preset("Solo", complete_tone())
+        .await
+        .unwrap();
+    service.factory_restore(3, 2, true).await.unwrap();
+    let loaded = service.library_get(&id).await.unwrap();
+    assert_eq!(loaded.name, "Solo");
+    assert_eq!(loaded.tone, complete_tone());
+}
+
+#[tokio::test]
+async fn factory_restore_does_not_write_global_or_mixer() {
+    let transport = CannedTransport::nexg_se_factory();
+    let service = connected_factory_service(transport.clone()).await;
+    service.factory_restore(3, 2, true).await.unwrap();
+    for opcode in [0x0002, 0x0020, 0x0021, 0x0022, 0x0024] {
+        assert!(
+            !wrote_opcode(&transport, opcode),
+            "unexpected write for {opcode:#06x}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn factory_restore_holds_transfer_while_running() {
+    let transport = CannedTransport::nexg_se_factory();
+    transport.set_response_delay(Duration::from_millis(50));
+    let service = Arc::new(connected_factory_service(transport).await);
+    let first = tokio::spawn({
+        let service = service.clone();
+        async move { service.factory_restore(3, 2, true).await }
+    });
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let second = service.factory_restore(3, 2, true).await.unwrap_err();
+    assert!(
+        matches!(second, ServiceError::Library { ref reason, .. } if reason == "library.transfer_in_progress"),
+        "unexpected error: {second:?}"
+    );
+    first.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn factory_restore_releases_transfer_between_slots() {
+    let service = connected_factory_service(CannedTransport::nexg_se_factory()).await;
+    service.factory_restore(3, 2, true).await.unwrap();
+    service.factory_restore(0, 0, true).await.unwrap();
+}
+
+#[tokio::test]
+async fn factory_restore_requires_allow_destructive() {
+    let service = connected_factory_service(CannedTransport::nexg_se_factory()).await;
+    let error = service.factory_restore(3, 2, false).await.unwrap_err();
+    assert!(matches!(error, ServiceError::ConfirmationRequired));
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_unknown_slot() {
+    let service = factory_nexg_se_service(CannedTransport::nexg_se_factory());
+    let error = service.factory_restore(0, 5, true).await.unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "factory_slot_missing"),
+        "unexpected error: {error:?}"
+    );
 }

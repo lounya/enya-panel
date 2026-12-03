@@ -1,4 +1,4 @@
-use enya_core::ToneState;
+use enya_core::{ToneSetState, ToneState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -30,6 +30,15 @@ pub struct FactoryPresetsInfo {
     pub device: FactoryPresetDevice,
     pub presets: Vec<FactoryPresetSummary>,
     pub writes_verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryRestoreResult {
+    pub bank: u8,
+    pub preset: u8,
+    pub name: String,
+    pub tone: ToneState,
+    pub tone_set: ToneSetState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
