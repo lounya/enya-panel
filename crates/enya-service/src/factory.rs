@@ -25,6 +25,13 @@ pub struct FactoryPresetSummary {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryPresetsInfo {
+    pub device: FactoryPresetDevice,
+    pub presets: Vec<FactoryPresetSummary>,
+    pub writes_verified: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FactoryPreset {
     pub bank: u8,

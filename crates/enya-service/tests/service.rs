@@ -17,7 +17,7 @@ use enya_protocol::frame::{FrameCodec, RawFrame};
 use enya_protocol::link::LinkError;
 use enya_protocol::plan::PlanError;
 use enya_service::{
-    Service, ServiceConfig, ServiceError, ServiceStatus, is_stage3_id, is_tools_id,
+    FactoryCatalog, Service, ServiceConfig, ServiceError, ServiceStatus, is_stage3_id, is_tools_id,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -4992,4 +4992,58 @@ fn tone_enum_options_are_numeric_strings() {
             }
         }
     }
+}
+
+#[test]
+fn factory_presets_lists_twenty_summaries() {
+    let service = Service::new(Arc::new(CannedTransport::nexg2()), ServiceConfig::mock()).unwrap();
+    let info = service.factory_presets().unwrap();
+    assert_eq!(info.presets.len(), 20);
+    let first = &info.presets[0];
+    assert_eq!(
+        (first.bank, first.preset, first.name.as_str()),
+        (0, 0, "Dread")
+    );
+    let last = &info.presets[19];
+    assert_eq!((last.bank, last.preset, last.name.as_str()), (3, 4, "Pad"));
+    assert!(info.writes_verified);
+}
+
+#[test]
+fn factory_presets_reports_writes_unverified() {
+    let command_map = Nexg2CommandMap::from_toml_with_overrides(
+        TEST_COMMANDS,
+        "[[commands]]\nid = \"save_tone_name\"\neffect_verified = false\n",
+    )
+    .unwrap();
+    let catalog = FactoryCatalog::embedded().map_err(|error| error.to_string());
+    let service = Service::with_factory_catalog_for_test(
+        Arc::new(CannedTransport::nexg2()),
+        ServiceConfig::mock(),
+        command_map,
+        catalog,
+    )
+    .unwrap();
+    let info = service.factory_presets().unwrap();
+    assert_eq!(info.presets.len(), 20);
+    assert!(!info.writes_verified);
+}
+
+#[tokio::test]
+async fn bad_catalog_is_isolated() {
+    let service = Service::with_factory_catalog_for_test(
+        Arc::new(CannedTransport::nexg2()),
+        ServiceConfig::mock(),
+        Nexg2CommandMap::from_toml(TEST_COMMANDS).unwrap(),
+        Err("bad".into()),
+    )
+    .unwrap();
+    let error = service.factory_presets().unwrap_err();
+    assert!(
+        matches!(error, ServiceError::Unavailable(ref reason) if reason == "factory_catalog_invalid"),
+        "unexpected error: {error:?}"
+    );
+    service.scan(Duration::from_millis(100)).await.unwrap();
+    service.connect(DeviceSelector::Auto).await.unwrap();
+    assert_eq!(service.presets().await.unwrap().len(), 20);
 }

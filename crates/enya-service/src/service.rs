@@ -1,6 +1,7 @@
 use crate::capability::{build_capability_views, is_stage3_id, is_tools_id};
 use crate::config::ServiceConfig;
 use crate::error::ServiceError;
+use crate::factory::{FactoryCatalog, FactoryPresetsInfo};
 use crate::get::command_for;
 use crate::library::{Library, LibraryError, NewLibraryPreset};
 use enya_ble_api::transport::TimeoutTransport;
@@ -51,6 +52,7 @@ pub struct Service {
     transport: Arc<dyn BleTransport>,
     config: ServiceConfig,
     command_map: Arc<Nexg2CommandMap>,
+    factory_catalog: Result<FactoryCatalog, String>,
     profiles: ProfileStore,
     session: AsyncMutex<SessionSlot>,
     scan_guard: AsyncMutex<()>,
@@ -174,6 +176,26 @@ impl Service {
         config: ServiceConfig,
         command_map: Nexg2CommandMap,
     ) -> Result<Self, ServiceError> {
+        let catalog = FactoryCatalog::embedded().map_err(|error| error.to_string());
+        Self::with_parts(transport, config, command_map, catalog)
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub fn with_factory_catalog_for_test(
+        transport: Arc<dyn BleTransport>,
+        config: ServiceConfig,
+        command_map: Nexg2CommandMap,
+        catalog: Result<FactoryCatalog, String>,
+    ) -> Result<Self, ServiceError> {
+        Self::with_parts(transport, config, command_map, catalog)
+    }
+
+    fn with_parts(
+        transport: Arc<dyn BleTransport>,
+        config: ServiceConfig,
+        command_map: Nexg2CommandMap,
+        factory_catalog: Result<FactoryCatalog, String>,
+    ) -> Result<Self, ServiceError> {
         let profiles = ProfileStore::from_toml(config.profiles_toml)?;
         let library = match Library::open(config.db_path.clone()) {
             Ok(library) => LibrarySlot::Ready(library),
@@ -191,6 +213,7 @@ impl Service {
             transport,
             config,
             command_map: Arc::new(command_map),
+            factory_catalog,
             profiles,
             session: AsyncMutex::new(SessionSlot::default()),
             scan_guard: AsyncMutex::new(()),
@@ -993,6 +1016,31 @@ impl Service {
                 Err(ServiceError::Unavailable("snapshot_timeout".into()))
             }
         }
+    }
+
+    pub fn factory_presets(&self) -> Result<FactoryPresetsInfo, ServiceError> {
+        let catalog = self
+            .factory_catalog
+            .as_ref()
+            .map_err(|_| ServiceError::Unavailable("factory_catalog_invalid".into()))?;
+        Ok(FactoryPresetsInfo {
+            device: catalog.device().clone(),
+            presets: catalog.summaries(),
+            writes_verified: self.factory_writes_verified(),
+        })
+    }
+
+    fn factory_writes_verified(&self) -> bool {
+        let verified = |id| {
+            self.command_map
+                .spec(id)
+                .is_some_and(|spec| spec.effect_verified)
+        };
+        ToneBlock::ALL
+            .iter()
+            .all(|block| verified(block.write_command()))
+            && verified(CommandId::SetToneSet)
+            && verified(CommandId::SaveToneName)
     }
 
     pub async fn preset_select(&self, bank: u8, preset: u8) -> Result<ToneSetState, ServiceError> {
@@ -5434,5 +5482,40 @@ mod tests {
         let profile = profiles.get(&ProfileId("nexg2/0".into())).unwrap();
         validate_snapshot_against_profile(&neutral_tone(), profile)
             .expect("neutral tone must be valid for nexg2/0");
+    }
+
+    const TEST_COMMANDS: &str = include_str!("../../../docs/protocols/nexg2/commands.toml");
+
+    #[test]
+    fn catalog_encodes_for_every_tone_write() {
+        use enya_protocol::command_map::CommandMap;
+
+        let command_map = Nexg2CommandMap::from_toml(TEST_COMMANDS).unwrap();
+        let catalog = FactoryCatalog::embedded().expect("catalog");
+        for preset in catalog.presets() {
+            for block in ToneBlock::ALL {
+                let params = tone_block_payload(block, &preset.tone).unwrap_or_else(|error| {
+                    panic!(
+                        "({}, {}) {}: {error}",
+                        preset.bank,
+                        preset.preset,
+                        block.name()
+                    )
+                });
+                command_map
+                    .encode(&Command {
+                        id: block.write_command(),
+                        params,
+                    })
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "({}, {}) {}: {error}",
+                            preset.bank,
+                            preset.preset,
+                            block.name()
+                        )
+                    });
+            }
+        }
     }
 }
