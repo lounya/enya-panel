@@ -8,6 +8,9 @@ import type { CloneEqState } from "./api/CloneEqState";
 import type { DeviceSelector } from "./api/DeviceSelector";
 import type { DeviceState } from "./api/DeviceState";
 import type { DeviceSummary } from "./api/DeviceSummary";
+import type { FactoryPresetDevice } from "./api/FactoryPresetDevice";
+import type { FactoryPresetSummary } from "./api/FactoryPresetSummary";
+import type { FactoryRestoreResult } from "./api/FactoryRestoreResult";
 import type { LibraryImportResult } from "./api/LibraryImportResult";
 import type { LibraryPreset } from "./api/LibraryPreset";
 import type { LibraryPresetSummary } from "./api/LibraryPresetSummary";
@@ -57,13 +60,31 @@ const toneBlockKeys: Record<string, string> = {
   reverb: "capability.tone.reverb",
 };
 
-function translated(key: string, fallback: string): string {
-  const text = labelFor(key);
-  return text === key ? fallback : text;
+export type ErrorContext = "library" | "factory";
+
+function translated(
+  key: string,
+  fallback: string,
+  params?: Record<string, string>,
+): string {
+  const text = labelFor(key, params);
+  if (text !== key) {
+    return text;
+  }
+  if (!params) {
+    return fallback;
+  }
+  return fallback.replace(/\{(\w+)\}/g, (match, name: string) => params[name] ?? match);
 }
 
-function detailText(details: ApiErrorDetails): string | null {
+function detailText(details: ApiErrorDetails, context: ErrorContext): string | null {
   if (details.type === "reason") {
+    if (context === "factory" && details.data.reason === "library.transfer_in_progress") {
+      return translated(
+        "factory_restore_in_progress",
+        "The daemon is still writing the previous slot; wait and rerun.",
+      );
+    }
     return (
       labelForOrNull(`error.reason.${details.data.reason}`) ??
       labelForOrNull(details.data.reason)
@@ -85,21 +106,43 @@ function detailText(details: ApiErrorDetails): string | null {
       `library.reason.${details.data.reason}`,
       details.data.reason,
     );
+    if (context === "factory") {
+      return translated(
+        "factory_restore_failed",
+        "Restore stopped at {block}: {reason}. The slot may be partially updated.",
+        { block, reason },
+      );
+    }
     return labelFor("library_push_failed", { block, reason });
   }
   if (details.type === "tone_name") {
+    if (context === "factory") {
+      return translated(
+        "factory_restore_rename_failed",
+        "The tone was written, but the slot name was not changed.",
+      );
+    }
     return labelFor("library_push_rename_failed");
   }
   return null;
 }
 
-export function errorText(response: ApiResponse): string | null {
+export function errorText(
+  response: ApiResponse,
+  context: ErrorContext = "library",
+): string | null {
   if (response.type !== "error") {
     return null;
   }
   const { code, message, details } = response.data;
+  if (context === "factory" && code === "timeout") {
+    return translated(
+      "factory_restore_timed_out",
+      "The guitar did not answer in time. The daemon may still be writing this slot; wait and rerun.",
+    );
+  }
   if (details) {
-    const detail = detailText(details);
+    const detail = detailText(details, context);
     if (detail) {
       return detail;
     }
@@ -154,6 +197,32 @@ export type LibraryEditor = {
   errorReason: string | null;
 };
 
+export type FactoryRestoreScope = "slot" | "bank" | "all";
+
+export type FactoryBlockReason =
+  | "not_connected"
+  | "state_missing"
+  | "profile_unverified"
+  | "not_loaded"
+  | "device_mismatch"
+  | "inactive"
+  | "writes_unverified"
+  | "busy";
+
+export type FactoryProgress = {
+  scope: FactoryRestoreScope;
+  current: number;
+  total: number;
+  slot: string;
+  name: string;
+};
+
+export type FactoryOutcome = {
+  kind: "wrote" | "cancelled";
+  written: number;
+  total: number;
+};
+
 export class PanelStore {
   connection = $state<ConnectionState>("offline");
   locale = $state<PanelLocale>(initialLocale());
@@ -182,6 +251,16 @@ export class PanelStore {
   errorDetails = $state<ApiErrorDetails | null>(null);
   busy = $state(false);
   scanning = $state(false);
+  factoryDevice = $state<FactoryPresetDevice | null>(null);
+  factoryPresets = $state<FactoryPresetSummary[]>([]);
+  factoryWritesVerified = $state(false);
+  factoryLoaded = $state(false);
+  factoryLoadError = $state<string | null>(null);
+  factoryRestoring = $state<FactoryProgress | null>(null);
+  factoryRestoreCancelling = $state(false);
+  factoryRestoreCancelled = $state(false);
+  factoryFailedSlot = $state<string | null>(null);
+  factoryOutcome = $state<FactoryOutcome | null>(null);
 
   private lastPresetKey: string | null = null;
   private refreshingCount = $state(0);
@@ -222,6 +301,66 @@ export class PanelStore {
 
   get connected(): boolean {
     return this.connection === "connected";
+  }
+
+  get factoryDeviceMatches(): boolean {
+    const catalog = this.factoryDevice;
+    const version = this.state?.version;
+    if (!catalog || !version) {
+      return false;
+    }
+    if (!catalog.model || !catalog.firmware || !version.device_name || !version.device_version) {
+      return false;
+    }
+    return (
+      catalog.model === version.device_name &&
+      catalog.firmware === version.device_version
+    );
+  }
+
+  get factoryBlockReason(): FactoryBlockReason | null {
+    if (!this.connected) {
+      return "not_connected";
+    }
+    if (!this.state || !this.state.version || this.state.active_state == null) {
+      return "state_missing";
+    }
+    if (!this.factoryLoaded) {
+      return "not_loaded";
+    }
+    if (!this.hardwareVerified) {
+      return "profile_unverified";
+    }
+    if (!this.factoryDeviceMatches) {
+      return "device_mismatch";
+    }
+    if (this.state.active_state !== 1) {
+      return "inactive";
+    }
+    if (!this.factoryWritesVerified) {
+      return "writes_unverified";
+    }
+    if (this.busy || this.factoryRestoring) {
+      return "busy";
+    }
+    return null;
+  }
+
+  get factoryErrorText(): string | null {
+    if (this.errorCode === null) {
+      return null;
+    }
+    return errorText(
+      {
+        type: "error",
+        data: {
+          code: this.errorCode,
+          message: this.errorMessage ?? "",
+          details: this.errorDetails,
+        },
+      },
+      "factory",
+    );
   }
 
   get refreshing(): boolean {
@@ -495,6 +634,24 @@ export class PanelStore {
       return;
     }
     this.fail(response);
+  }
+
+  async refreshFactoryPresets(): Promise<void> {
+    const response = await this.call(() => daemon.factoryPresets());
+    if (!response) {
+      this.factoryLoadError = this.factoryErrorText ?? this.errorText;
+      return;
+    }
+    if (response.type === "factory_presets") {
+      this.factoryDevice = response.data.device;
+      this.factoryPresets = response.data.presets;
+      this.factoryWritesVerified = response.data.writes_verified;
+      this.factoryLoaded = true;
+      this.factoryLoadError = null;
+      return;
+    }
+    this.failFactory(response);
+    this.factoryLoadError = this.factoryErrorText ?? this.errorText;
   }
 
   async refreshLibrary(fresh = false): Promise<void> {
@@ -1293,6 +1450,156 @@ export class PanelStore {
       );
     }
     return true;
+  }
+
+  restoreFactorySlot(bank: number, preset: number): Promise<void> {
+    return this.runFactoryBatch("slot", [{ bank, preset }]);
+  }
+
+  restoreFactoryBank(bank: number): Promise<void> {
+    return this.runFactoryBatch(
+      "bank",
+      Array.from({ length: 5 }, (_, preset) => ({ bank, preset })),
+    );
+  }
+
+  restoreAllFactory(): Promise<void> {
+    const slots: Array<{ bank: number; preset: number }> = [];
+    for (let bank = 0; bank < 4; bank += 1) {
+      for (let preset = 0; preset < 5; preset += 1) {
+        slots.push({ bank, preset });
+      }
+    }
+    return this.runFactoryBatch("all", slots);
+  }
+
+  cancelFactoryRestore(): void {
+    const scope = this.factoryRestoring?.scope;
+    if (scope !== "bank" && scope !== "all") {
+      return;
+    }
+    this.factoryRestoreCancelling = true;
+  }
+
+  private async runFactoryBatch(
+    scope: FactoryRestoreScope,
+    slots: Array<{ bank: number; preset: number }>,
+  ): Promise<void> {
+    this.clearError();
+    this.factoryRestoreCancelled = false;
+    this.factoryRestoreCancelling = false;
+    this.factoryOutcome = null;
+    this.factoryFailedSlot = null;
+    this.busy = true;
+    let written = 0;
+    let failed = false;
+    try {
+      for (let index = 0; index < slots.length; index += 1) {
+        if (this.factoryRestoreCancelling) {
+          this.factoryRestoreCancelled = true;
+          break;
+        }
+        const { bank, preset } = slots[index];
+        const slot = `${bank + 1}:${preset + 1}`;
+        this.factoryRestoring = {
+          scope,
+          current: index + 1,
+          total: slots.length,
+          slot,
+          name: this.factorySlotName(bank, preset),
+        };
+        const response = await this.call(() =>
+          daemon.factoryRestore(bank, preset, true),
+        );
+        if (!response) {
+          const captured = {
+            errorCode: this.errorCode,
+            errorMessage: this.errorMessage,
+            errorDetails: this.errorDetails,
+            errorEpoch: this.errorEpoch,
+            libraryErrorText: this.libraryErrorText,
+          };
+          await this.refreshFactoryAfterBatch();
+          this.errorCode = captured.errorCode;
+          this.errorMessage = captured.errorMessage;
+          this.errorDetails = captured.errorDetails;
+          this.errorEpoch = captured.errorEpoch;
+          this.libraryErrorText = captured.libraryErrorText;
+          this.factoryFailedSlot = slot;
+          failed = true;
+          break;
+        }
+        if (response.type !== "factory_restore") {
+          // The slot error is the primary failure; a read-back error must not
+          // replace it, and a factory path never touches the library panel.
+          await this.refreshFactoryAfterBatch();
+          this.failFactory(response);
+          this.factoryFailedSlot = slot;
+          failed = true;
+          break;
+        }
+        this.applyFactoryResult(response.data.result);
+        written += 1;
+      }
+      if (!failed) {
+        this.factoryOutcome = {
+          kind: written === slots.length ? "wrote" : "cancelled",
+          written,
+          total: slots.length,
+        };
+        await this.refreshFactoryAfterBatch();
+      }
+    } finally {
+      this.factoryRestoring = null;
+      this.factoryRestoreCancelling = false;
+      this.busy = false;
+    }
+  }
+
+  private factorySlotName(bank: number, preset: number): string {
+    const entry = this.presets.find(
+      (candidate) => candidate.bank === bank && candidate.preset === preset,
+    );
+    return entry?.name || `#${preset + 1}`;
+  }
+
+  private applyFactoryResult(result: FactoryRestoreResult): void {
+    this.factoryPresets = this.factoryPresets.map((entry) =>
+      entry.bank === result.bank && entry.preset === result.preset
+        ? { ...entry, name: result.name }
+        : entry,
+    );
+    this.presets = this.presets.map((entry) =>
+      entry.bank === result.bank && entry.preset === result.preset
+        ? { ...entry, name: result.name }
+        : entry,
+    );
+    if (this.state) {
+      this.state = {
+        ...this.state,
+        tone_set: result.tone_set,
+        tone: result.tone,
+      };
+    }
+    this.baselines = {};
+    this.lastPresetKey = null;
+  }
+
+  private async refreshFactoryAfterBatch(): Promise<void> {
+    await Promise.all([
+      this.refreshState(),
+      this.refreshTone(),
+      this.refreshPresets(),
+    ]);
+  }
+
+  private failFactory(response: ApiResponse): void {
+    if (response.type === "error") {
+      this.errorCode = response.data.code;
+      this.errorMessage = response.data.message;
+      this.errorDetails = response.data.details;
+      this.errorEpoch += 1;
+    }
   }
 
   private replaceMissing(prefixes: string | string[], missing: StateIssue[]): void {
