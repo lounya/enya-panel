@@ -261,6 +261,7 @@ export class PanelStore {
   factoryRestoreCancelled = $state(false);
   factoryFailedSlot = $state<string | null>(null);
   factoryOutcome = $state<FactoryOutcome | null>(null);
+  factoryErrorActive = $state(false);
 
   private lastPresetKey: string | null = null;
   private refreshingCount = $state(0);
@@ -415,6 +416,7 @@ export class PanelStore {
     this.errorDetails = null;
     this.statusErrorEpoch = null;
     this.libraryNotice = null;
+    this.factoryErrorActive = false;
   }
 
   startStatusPolling(): void {
@@ -648,9 +650,12 @@ export class PanelStore {
       this.factoryWritesVerified = response.data.writes_verified;
       this.factoryLoaded = true;
       this.factoryLoadError = null;
+      this.factoryFailedSlot = null;
+      this.factoryOutcome = null;
+      this.factoryErrorActive = false;
       return;
     }
-    this.failFactory(response);
+    this.failFactoryLoad(response);
     this.factoryLoadError = this.factoryErrorText ?? this.errorText;
   }
 
@@ -1490,6 +1495,7 @@ export class PanelStore {
     this.factoryRestoreCancelling = false;
     this.factoryOutcome = null;
     this.factoryFailedSlot = null;
+    this.factoryErrorActive = false;
     this.busy = true;
     let written = 0;
     let failed = false;
@@ -1526,6 +1532,7 @@ export class PanelStore {
           this.errorEpoch = captured.errorEpoch;
           this.libraryErrorText = captured.libraryErrorText;
           this.factoryFailedSlot = slot;
+          this.factoryErrorActive = true;
           failed = true;
           break;
         }
@@ -1594,6 +1601,15 @@ export class PanelStore {
   }
 
   private failFactory(response: ApiResponse): void {
+    this.assignFactoryError(response);
+    this.factoryErrorActive = true;
+  }
+
+  private failFactoryLoad(response: ApiResponse): void {
+    this.assignFactoryError(response);
+  }
+
+  private assignFactoryError(response: ApiResponse): void {
     if (response.type === "error") {
       this.errorCode = response.data.code;
       this.errorMessage = response.data.message;
@@ -1642,6 +1658,7 @@ export class PanelStore {
 
   private fail(response: ApiResponse): void {
     if (response.type === "error") {
+      this.factoryErrorActive = false;
       this.errorCode = response.data.code;
       this.errorMessage = response.data.message;
       this.errorDetails = response.data.details;
@@ -1666,6 +1683,7 @@ export class PanelStore {
       return await request();
     } catch (failure) {
       const error = asApiError(failure);
+      this.factoryErrorActive = false;
       this.errorCode = error.code;
       this.errorMessage = error.message;
       this.errorDetails = error.details;

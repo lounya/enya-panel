@@ -112,6 +112,8 @@ impl FactoryCatalog {
             validate_factory_tone(&preset.tone)
                 .map_err(|error| error.at(preset.bank, preset.preset))?;
         }
+        let mut presets = file.presets;
+        presets.sort_by_key(|preset| (preset.bank, preset.preset));
         Ok(Self {
             device: FactoryPresetDevice {
                 model: file.device.model,
@@ -120,7 +122,7 @@ impl FactoryCatalog {
                 app: file.device.app,
                 captured_at: file.captured_at,
             },
-            presets: file.presets,
+            presets,
         })
     }
 
@@ -386,6 +388,46 @@ mod tests {
             assert_eq!(preset.name, entry.name);
             assert_eq!(preset.tone, entry.tone);
         }
+    }
+
+    #[test]
+    fn catalog_device_matches_meta() {
+        let meta: Value = serde_json::from_str(META).expect("meta json");
+        let catalog = FactoryCatalog::embedded().expect("catalog");
+        let device = catalog.device();
+        assert_eq!(device.model, meta["device"]["model"].as_str().unwrap());
+        assert_eq!(
+            device.firmware,
+            meta["device"]["firmware"].as_str().unwrap()
+        );
+        assert_eq!(device.boot, meta["device"]["boot"].as_str().unwrap());
+        assert_eq!(device.app, meta["device"]["app"].as_str().unwrap());
+        assert_eq!(device.captured_at, meta["captured_at"].as_str().unwrap());
+
+        // device_id is not exposed on FactoryPresetDevice; the catalog must still
+        // carry it so the provenance check covers the whole captured tuple.
+        let value = catalog_value();
+        assert_eq!(value["device"]["device_id"], meta["device"]["device_id"]);
+    }
+
+    #[test]
+    fn parse_sorts_presets_by_slot() {
+        let mut value = catalog_value();
+        value["presets"]
+            .as_array_mut()
+            .expect("preset array")
+            .reverse();
+        let catalog = parse_value(&value).expect("catalog");
+        let slots: Vec<_> = catalog
+            .presets()
+            .iter()
+            .map(|preset| (preset.bank, preset.preset))
+            .collect();
+        assert_eq!(slots.first(), Some(&(0, 0)));
+        assert_eq!(slots.last(), Some(&(3, 4)));
+        let mut sorted = slots.clone();
+        sorted.sort_unstable();
+        assert_eq!(slots, sorted);
     }
 
     #[test]

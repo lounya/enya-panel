@@ -179,7 +179,7 @@
     </button>
   {/if}
 
-  {#if blockReason && !store.factoryRestoring}
+  {#if blockReason && !store.factoryRestoring && !store.factoryLoadError && !store.factoryOutcome}
     <p class="reason">{reasonText(blockReason)}</p>
   {/if}
 
@@ -228,7 +228,7 @@
             total: String(outcome.total),
           })}
     </p>
-  {:else if store.factoryFailedSlot || store.factoryErrorText}
+  {:else if store.factoryFailedSlot || (store.factoryErrorActive && store.factoryErrorText)}
     <p
       class="reason"
       role="status"

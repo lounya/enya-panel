@@ -1965,10 +1965,88 @@ describe("panel store factory", () => {
     await store.restoreFactoryBank(0);
     expect(daemon.factoryRestore).toHaveBeenCalledTimes(2);
     expect(store.factoryFailedSlot).toBe("1:2");
+    expect(store.factoryErrorActive).toBe(true);
     expect(store.errorCode).toBe("effect_not_applied");
     expect(store.factoryErrorText).toContain("Restore stopped at");
     expect(store.factoryErrorText).toContain("Compressor");
     expect(store.libraryErrorText).toBeNull();
+  });
+
+  it("does not show a library push error as a factory restore error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
+    store.libraryAvailable = true;
+    vi.mocked(daemon.presetPush).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "comp", reason: "mismatch" },
+        },
+      },
+    } as never);
+    await store.pushPreset("preset-1", 0, 0);
+    expect(store.errorCode).toBe("effect_not_applied");
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.errorText).toContain("Push stopped at");
+  });
+
+  it("does not show a factory list load failure as a restore error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.factoryPresets).mockResolvedValue({
+      type: "error",
+      data: { code: "timeout", message: "timed out", details: null },
+    } as never);
+    await store.refreshFactoryPresets();
+    expect(store.factoryLoadError).toBeTruthy();
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryOutcome).toBeNull();
+  });
+
+  it("clears stale restore state after a successful factory load", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    store.factoryFailedSlot = "1:2";
+    store.factoryOutcome = { kind: "wrote", written: 5, total: 5 };
+    store.factoryErrorActive = true;
+    vi.mocked(daemon.factoryPresets).mockResolvedValue({
+      type: "factory_presets",
+      data: { device: factoryDevice, presets: factoryCatalog(), writes_verified: true },
+    } as never);
+    await store.refreshFactoryPresets();
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryOutcome).toBeNull();
+    expect(store.factoryErrorActive).toBe(false);
+  });
+
+  it("clears the previous restore failure when a new batch starts", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    store.factoryFailedSlot = "1:2";
+    store.factoryOutcome = { kind: "wrote", written: 5, total: 5 };
+    store.factoryErrorActive = true;
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(factoryRestore(0, 0));
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 1, total: 1 });
+  });
+
+  it("marks a transport failure during a restore as a factory error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.mocked(daemon.factoryRestore).mockRejectedValue(new Error("socket closed"));
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryFailedSlot).toBe("1:1");
+    expect(store.factoryErrorActive).toBe(true);
   });
 
   it("reports state_missing instead of inactive", () => {

@@ -38,18 +38,7 @@ pub fn render_factory_batch(report: &FactoryBatchReport, total: usize, json: boo
     if json {
         return serde_json::to_string(report).expect("serialize factory batch");
     }
-    let mut lines: Vec<String> = report
-        .restored
-        .iter()
-        .map(|result| result.name.clone())
-        .collect();
-    if !report.restored.is_empty() || report.failed.is_none() {
-        lines.push(format!(
-            "Wrote {}/{} factory slots",
-            report.restored.len(),
-            total,
-        ));
-    }
+    let mut lines: Vec<String> = Vec::new();
     if let Some(failed) = &report.failed {
         match (failed.bank, failed.preset) {
             (Some(bank), Some(preset)) => lines.push(format!(
@@ -60,6 +49,22 @@ pub fn render_factory_batch(report: &FactoryBatchReport, total: usize, json: boo
             )),
             _ => lines.push(format!("failed before restoring: {}", failed.error)),
         }
+    }
+    lines.extend(report.restored.iter().map(|result| result.name.clone()));
+    if report.failed.is_some() {
+        if !report.restored.is_empty() {
+            lines.push(format!(
+                "Wrote {}/{} factory slots before stopping",
+                report.restored.len(),
+                total,
+            ));
+        }
+    } else {
+        lines.push(format!(
+            "Wrote {}/{} factory slots",
+            report.restored.len(),
+            total,
+        ));
     }
     lines.join("\n")
 }
@@ -749,10 +754,10 @@ pub fn render_stopped(stopped: bool, json: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use enya_client::StateIssueReason;
+    use enya_client::{FactoryRestoreResult, StateIssueReason};
     use enya_core::{
         CloneEqState, DeviceIdentity, DistState, EqState, GlobalSettings, LampState, StatePath,
-        ToneState, ToolsState, VersionInfo,
+        ToneSetState, ToneState, ToolsState, VersionInfo,
     };
 
     fn summary() -> DeviceSummary {
@@ -1011,5 +1016,53 @@ mod tests {
             false,
         );
         assert!(rendered.contains("lamp.red 2"), "{rendered}");
+    }
+
+    fn restored(bank: u8, preset: u8, name: &str) -> FactoryRestoreResult {
+        FactoryRestoreResult {
+            bank,
+            preset,
+            name: name.into(),
+            tone: ToneState::default(),
+            tone_set: ToneSetState {
+                bank,
+                presets: [0; 4],
+            },
+        }
+    }
+
+    #[test]
+    fn factory_batch_failure_is_printed_before_the_partial_count() {
+        let report = FactoryBatchReport {
+            restored: vec![restored(0, 0, "Dread"), restored(0, 1, "Finger")],
+            failed: Some(crate::run::FactoryFailure {
+                stage: crate::run::FactoryFailureStage::Slot,
+                bank: Some(0),
+                preset: Some(2),
+                error: "timeout".into(),
+            }),
+        };
+        let rendered = render_factory_batch(&report, 5, false);
+        let failure = rendered.find("failed at bank 1 preset 3: timeout").unwrap();
+        let count = rendered
+            .find("Wrote 2/5 factory slots before stopping")
+            .unwrap();
+        assert!(failure < count, "{rendered}");
+        assert!(
+            !rendered.contains("Wrote 2/5 factory slots\n"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn factory_batch_success_still_reports_the_count() {
+        let report = FactoryBatchReport {
+            restored: vec![restored(0, 0, "Dread")],
+            failed: None,
+        };
+        assert_eq!(
+            render_factory_batch(&report, 1, false),
+            "Dread\nWrote 1/1 factory slots"
+        );
     }
 }

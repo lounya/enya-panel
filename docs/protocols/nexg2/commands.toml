@@ -771,7 +771,7 @@ params = [
 kind = "ack"
 
 # Stage 3 tone writes. Opcodes are 0x00XX with 0x20XX responses; layouts follow
-# the decompiled app and the stage 3 design. Every write below is verified on a
+# the decompiled app and the stage 3 design. Every tone write below is verified on a
 # NEXG SE V0.0.5 by write, echo, read-back and restore; see tone-write-proof.md,
 # distortion-proof.md, clone-eq-proof.md and settings-tools-proof.md.
 [[commands]]

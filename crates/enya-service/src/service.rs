@@ -5696,6 +5696,39 @@ mod tests {
     }
 
     #[test]
+    fn exact_rejects_applicable_fx_field_mismatch() {
+        let mut expected = full_tone();
+        expected.fx = Some(FxState {
+            switch: 1,
+            kind: 2,
+            pre_delay: 0,
+            level: 0,
+            rate: 75,
+            depth: 13,
+            range: 0,
+            mix: 0,
+        });
+        let mut actual = expected;
+        actual.fx = Some(FxState {
+            switch: 1,
+            kind: 2,
+            pre_delay: 0,
+            level: 0,
+            rate: 60,
+            depth: 13,
+            range: 0,
+            mix: 0,
+        });
+        let error = block_matches_exact(ToneBlock::Fx, &expected, &actual).unwrap_err();
+        assert!(matches!(
+            error,
+            ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneBlock { block, reason }
+            } if block == "fx" && reason == "mismatch"
+        ));
+    }
+
+    #[test]
     fn capability_ids_map_to_blocks() {
         assert_eq!(
             ToneBlock::from_capability_id("tone.eq.guitar.band0"),
