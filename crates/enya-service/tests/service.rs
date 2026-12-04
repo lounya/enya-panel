@@ -5225,7 +5225,7 @@ async fn factory_restore_writes_photo_and_reads_back() {
     assert_eq!(result.bank, 3);
     assert_eq!(result.preset, 2);
     assert_eq!(result.name, "Photo");
-    assert_eq!(result.tone.dry.unwrap().level, 175);
+    assert_eq!(result.tone.dry.unwrap().level, 100);
     assert_eq!(result.tone_set.bank, 3);
     assert_eq!(result.tone_set.presets[3], 2);
 }
@@ -5358,10 +5358,46 @@ async fn factory_restore_reads_read_only_type_after_select() {
 }
 
 #[tokio::test]
-async fn factory_restore_accepts_dry_level_175() {
-    let service = connected_factory_service(CannedTransport::nexg_se_factory()).await;
+async fn factory_restore_normalizes_dry_level_to_device_max() {
+    let transport = CannedTransport::nexg_se_factory();
+    let service = connected_factory_service(transport.clone()).await;
     let result = service.factory_restore(3, 2, true).await.unwrap();
-    assert_eq!(result.tone.dry.unwrap().level, 175);
+    assert_eq!(result.tone.dry.unwrap().level, 100);
+    let frame = written_frames(&transport)
+        .into_iter()
+        .find(|frame| frame.opcode == 0x0016)
+        .expect("dry write");
+    assert_eq!(&frame.payload[2..4], &[0, 100]);
+}
+
+#[tokio::test]
+async fn factory_restore_normalizes_name_to_device_safe_chars() {
+    let transport = CannedTransport::nexg_se_factory();
+    let service = connected_factory_service(transport.clone()).await;
+    let result = service.factory_restore(2, 0, true).await.unwrap();
+    assert_eq!(result.name, "R B");
+    let frame = written_frames(&transport)
+        .into_iter()
+        .find(|frame| frame.opcode == 0x0032)
+        .expect("name write");
+    assert_eq!(&frame.payload[3..6], b"R B");
+}
+
+#[tokio::test]
+async fn factory_restore_rejects_normalized_name_read_back_mismatch() {
+    let transport = CannedTransport::nexg_se_factory();
+    transport.ignore_tone_name_writes();
+    let service = connected_factory_service(transport).await;
+    let error = service.factory_restore(2, 0, true).await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ServiceError::EffectNotApplied {
+                details: ApiErrorDetails::ToneName { ref expected, .. }
+            } if expected.name == "R B"
+        ),
+        "unexpected error: {error:?}"
+    );
 }
 
 #[tokio::test]

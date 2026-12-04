@@ -1579,11 +1579,6 @@ export class PanelStore {
   }
 
   private applyFactoryResult(result: FactoryRestoreResult): void {
-    this.factoryPresets = this.factoryPresets.map((entry) =>
-      entry.bank === result.bank && entry.preset === result.preset
-        ? { ...entry, name: result.name }
-        : entry,
-    );
     this.presets = this.presets.map((entry) =>
       entry.bank === result.bank && entry.preset === result.preset
         ? { ...entry, name: result.name }

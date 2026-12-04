@@ -8,6 +8,22 @@ const PRESET_COUNT: usize = 20;
 const BANK_COUNT: u8 = 4;
 const SLOT_COUNT: u8 = 5;
 const NAME_MAX_BYTES: usize = 16;
+// NEXG SE firmware clamps 0x0016 dry.level to 100 (max table at 0x60011838).
+const NEXG_SE_DRY_LEVEL_MAX: u16 = 100;
+
+// 0x0032 replaces unsupported name characters with spaces. `&` in catalog
+// slot 2:0 is the only such character in the captured 20 presets.
+fn device_safe_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_') {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FactoryPresetDevice {
@@ -47,6 +63,24 @@ pub struct FactoryPreset {
     pub preset: u8,
     pub name: String,
     pub tone: ToneState,
+}
+
+impl FactoryPreset {
+    /// The catalog keeps the captured factory value; the device clamps
+    /// `dry.level` to 100 on write, so restore uses the clamped tone.
+    pub fn restore_tone(&self) -> ToneState {
+        let mut tone = self.tone;
+        if let Some(dry) = tone.dry.as_mut() {
+            dry.level = dry.level.min(NEXG_SE_DRY_LEVEL_MAX);
+        }
+        tone
+    }
+
+    /// The catalog keeps the captured name; 0x0032 replaces characters the
+    /// firmware does not accept, so restore uses the sanitized name.
+    pub fn restore_name(&self) -> String {
+        device_safe_name(&self.name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +143,7 @@ impl FactoryCatalog {
                 });
             }
             validate_name(preset.bank, preset.preset, &preset.name)?;
+            validate_restore_name(preset.bank, preset.preset, &preset.name)?;
             validate_factory_tone(&preset.tone)
                 .map_err(|error| error.at(preset.bank, preset.preset))?;
         }
@@ -200,6 +235,29 @@ fn validate_name(bank: u8, preset: u8, name: &str) -> Result<(), FactoryCatalogE
         Some("name is not printable ASCII")
     } else if name.starts_with(' ') || name.ends_with(' ') {
         Some("name has a leading or trailing space")
+    } else {
+        None
+    };
+    match reason {
+        Some(reason) => Err(FactoryCatalogError::InvalidName {
+            bank,
+            preset,
+            reason,
+        }),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn validate_restore_name(
+    bank: u8,
+    preset: u8,
+    name: &str,
+) -> Result<(), FactoryCatalogError> {
+    let safe = device_safe_name(name);
+    let reason = if safe.is_empty() {
+        Some("normalized name is empty")
+    } else if safe.starts_with(' ') || safe.ends_with(' ') {
+        Some("normalized name has a leading or trailing space")
     } else {
         None
     };
@@ -505,6 +563,45 @@ mod tests {
         let mut value = catalog_value();
         preset_value(&mut value, 0, 0)["tone"]["reverb"]["type"] = json!(2);
         expect_rejected(&value);
+    }
+
+    #[test]
+    fn restore_tone_normalizes_dry_level_to_device_max() {
+        let catalog = FactoryCatalog::embedded().expect("catalog");
+        let photo = catalog.preset(3, 2).expect("photo");
+        assert_eq!(photo.tone.dry.unwrap().level, 175);
+        let mut expected = photo.tone;
+        expected.dry.as_mut().unwrap().level = 100;
+        assert_eq!(photo.restore_tone(), expected);
+    }
+
+    #[test]
+    fn restore_name_normalizes_unsupported_characters() {
+        let catalog = FactoryCatalog::embedded().expect("catalog");
+        let rb = catalog.preset(2, 0).expect("R&B");
+        assert_eq!(rb.name, "R&B");
+        assert_eq!(rb.restore_name(), "R B");
+
+        let photo = catalog.preset(3, 2).expect("photo");
+        assert_eq!(photo.restore_name(), "Photo");
+        let up_down = catalog.preset(3, 3).expect("up down");
+        assert_eq!(up_down.restore_name(), "Up Down");
+    }
+
+    #[test]
+    fn rejects_catalog_name_that_normalizes_to_invalid() {
+        assert_eq!(device_safe_name("&"), " ");
+        assert_eq!(device_safe_name("&Dread"), " Dread");
+        assert_eq!(device_safe_name("Dread&"), "Dread ");
+        for name in ["&", "&Dread", "Dread&"] {
+            let mut value = catalog_value();
+            preset_value(&mut value, 2, 0)["name"] = json!(name);
+            let error = parse_value(&value).expect_err("normalized name must be rejected");
+            assert!(
+                matches!(error, FactoryCatalogError::InvalidName { .. }),
+                "{name}: {error:?}"
+            );
+        }
     }
 
     #[test]

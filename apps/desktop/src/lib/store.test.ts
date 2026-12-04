@@ -1754,7 +1754,7 @@ function factoryRestore(bank: number, preset: number, name = `Factory ${bank * 5
         bank,
         preset,
         name,
-        tone: { dry: { level: 175 } },
+        tone: { dry: { level: 100 } },
         tone_set: { bank, presets: [preset, 0, 0, 0] },
       },
     },
@@ -1831,16 +1831,35 @@ describe("panel store factory", () => {
     );
     await store.restoreFactorySlot(0, 0);
     expect(daemon.factoryRestore).toHaveBeenCalledWith(0, 0, true);
-    expect((store.state as any).tone.dry.level).toBe(175);
+    expect((store.state as any).tone.dry.level).toBe(100);
     expect((store.state as any).tone_set).toEqual({ bank: 0, presets: [0, 0, 0, 0] });
     const catalogEntry = store.factoryPresets.find(
       (entry) => entry.bank === 0 && entry.preset === 0,
     );
-    expect(catalogEntry?.name).toBe("Photo");
+    expect(catalogEntry?.name).toBe("Factory 1");
     const deviceEntry = store.presets.find((entry) => entry.bank === 0 && entry.preset === 0);
     expect(deviceEntry?.name).toBe("Photo");
     expect(store.baselines).toEqual({});
     expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 1, total: 1 });
+  });
+
+  it("keeps the catalog name when the device normalizes a restore name", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    store.factoryPresets = store.factoryPresets.map((entry) =>
+      entry.bank === 2 && entry.preset === 0 ? { ...entry, name: "R&B" } : entry,
+    );
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(
+      factoryRestore(2, 0, "R B"),
+    );
+    await store.restoreFactorySlot(2, 0);
+    const catalogEntry = store.factoryPresets.find(
+      (entry) => entry.bank === 2 && entry.preset === 0,
+    );
+    expect(catalogEntry?.name).toBe("R&B");
+    const deviceEntry = store.presets.find((entry) => entry.bank === 2 && entry.preset === 0);
+    expect(deviceEntry?.name).toBe("R B");
   });
 
   it("restores a slot even when state.tone was null", async () => {
@@ -1850,7 +1869,7 @@ describe("panel store factory", () => {
     store.state = { ...(store.state as any), tone: null } as never;
     vi.mocked(daemon.factoryRestore).mockResolvedValue(factoryRestore(0, 0));
     await store.restoreFactorySlot(0, 0);
-    expect((store.state as any).tone.dry.level).toBe(175);
+    expect((store.state as any).tone.dry.level).toBe(100);
   });
 
   it("walks a bank in order and reports progress", async () => {

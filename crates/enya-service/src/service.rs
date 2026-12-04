@@ -1452,6 +1452,8 @@ impl Service {
         let entry = catalog
             .preset(bank, preset)
             .ok_or_else(|| ServiceError::Unavailable("factory_slot_missing".into()))?;
+        let tone = entry.restore_tone();
+        let name = entry.restore_name();
         let _transfer = self.begin_transfer()?;
         let mut slot = self.session.lock().await;
         let outcome: Result<FactoryRestoreResult, ServiceError> = async {
@@ -1490,8 +1492,8 @@ impl Service {
                     &mut slot,
                     bank,
                     preset,
-                    &entry.name,
-                    &entry.tone,
+                    &name,
+                    &tone,
                     PresetValidation::Factory,
                     PresetVerification::Exact,
                 )
