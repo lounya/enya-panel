@@ -1,0 +1,3678 @@
+# Test copy of docs/protocols/models.toml. Only nexg_se/0 flips
+# hardware_verified to true so the factory restore path can be exercised
+# without touching the tracked protocol data.
+
+[[profiles]]
+profile_id = "nexg_se/0"
+enum = "NEXG_SE"
+variant_index = 0
+ble_names = ["NEXG SE System"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = true
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG SE System"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
+# The 4.3.1 app resolves NEXG2 System to this profile before NEXG SE.
+# Verified on a NEXG SE V0.0.5 on 2026-11-27; see the nexg2 proof files.
+[[profiles]]
+profile_id = "nexg2/0"
+enum = "NEXG2"
+variant_index = 0
+ble_names = ["NEXG2 System", "ENYA_Module_BLE", "NEXG II_ble"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = true
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG2 System", "ENYA_Module_BLE", "NEXG II_ble"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
+[[profiles]]
+profile_id = "nexg2n/0"
+enum = "NEXG2N"
+variant_index = 0
+ble_names = ["NEXG2N System"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = false
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG2N System"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
+[[profiles]]
+profile_id = "nexg2n/1"
+enum = "NEXG2N"
+variant_index = 1
+ble_names = ["NEXG2N_LCF System"]
+family = "nexg2"
+write_uuid = "0000ab0c-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
+chunk_size = 20
+origin = "c3981g"
+capability_set = "nexg2_stage2"
+hardware_verified = false
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["NEXG2N_LCF System"]
+service_uuids = []
+probe_command = "get_version"
+expected_fields = ["device_name", "device_version"]
+
+[[profiles]]
+profile_id = "x3_pro/sp1s-g"
+enum = "X3_PRO"
+ble_names = ["SP1S-G_BLE"]
+family = "generic_aa55"
+write_uuid = "0000ab09-0000-1000-8000-00805f9b34fb"
+notify_uuid = "0000ab0a-0000-1000-8000-00805f9b34fb"
+origin = "manual"
+
+[profiles.firmware]
+min = "0.0.0"
+max = "999.999.999"
+
+[profiles.detection]
+names = ["SP1S-G_BLE"]
+service_uuids = []
+expected_fields = []
+
+# Stage 2 capability manifest. `hardware_verified` stays false until Task 6
+# records the prologue evidence.
+[capability_sets.nexg2_stage2]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device"
+label_key = "capability.device"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["device.battery", "device.firmware", "device.boot_version", "device.app_version", "device.name", "device.run_mode", "device.id", "device.level", "device.active_state", "device.reset_status", "device.wireless_fs", "device.wireless_mic"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.battery"
+label_key = "capability.device.battery"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.battery"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.firmware"
+label_key = "capability.device.firmware"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "version"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.device_version"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.boot_version"
+label_key = "capability.device.boot_version"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "version"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.boot_version"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.app_version"
+label_key = "capability.device.app_version"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "version"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.app_version"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.name"
+label_key = "capability.device.name"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "text"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.device_name"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.run_mode"
+label_key = "capability.device.run_mode"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "text"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "version.run_mode"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.id"
+label_key = "capability.device.id"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "text"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "identity.device_id"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.level"
+label_key = "capability.device.level"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "identity.device_level"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.active_state"
+label_key = "capability.device.active_state"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "active_state"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.reset_status"
+label_key = "capability.device.reset_status"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "reset_status"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.wireless_fs"
+label_key = "capability.device.wireless_fs"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "wireless.fs_status"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "device.wireless_mic"
+label_key = "capability.device.wireless_mic"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "wireless.mic_status"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings"
+label_key = "capability.settings"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["settings.master_volume", "settings.screen_light", "settings.auto_close_time", "settings.language", "settings.tuner_sound"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.master_volume"
+label_key = "capability.settings.master_volume"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.master_volume"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.screen_light"
+label_key = "capability.settings.screen_light"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "percent"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.screen_light"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.auto_close_time"
+label_key = "capability.settings.auto_close_time"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.auto_close_time"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.language"
+label_key = "capability.settings.language"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.language"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "settings.tuner_sound"
+label_key = "capability.settings.tuner_sound"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "global.tuner_sound"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global"
+label_key = "capability.global"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["global.master_volume", "global.screen_light", "global.auto_close_time", "global.language", "global.tuner_sound"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.master_volume"
+label_key = "capability.global.master_volume"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 16
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.master_volume"
+param = "master_volume"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.screen_light"
+label_key = "capability.global.screen_light"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+default = 60
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.screen_light"
+param = "screen_light"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.auto_close_time"
+label_key = "capability.global.auto_close_time"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+default = 30
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.global.auto_close_time.0" },
+  { value = "30", label_key = "capability.global.auto_close_time.30" },
+  { value = "60", label_key = "capability.global.auto_close_time.60" },
+  { value = "120", label_key = "capability.global.auto_close_time.120" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.auto_close_time"
+param = "auto_close_time"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.language"
+label_key = "capability.global.language"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+default = 0
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.global.language.0" },
+  { value = "1", label_key = "capability.global.language.1" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.language"
+param = "language"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "global.tuner_sound"
+label_key = "capability.global.tuner_sound"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+default = 1
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.global.tuner_sound.0" },
+  { value = "1", label_key = "capability.global.tuner_sound.1" },
+  { value = "2", label_key = "capability.global.tuner_sound.2" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "global.tuner_sound"
+param = "tuner_sound"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_global_settings"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer"
+label_key = "capability.mixer"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["mixer.switch", "mixer.line_out", "mixer.line_in", "mixer.otg", "mixer.mic", "mixer.hp", "mixer.bt", "mixer.gt"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.switch"
+label_key = "capability.mixer.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console_mode"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.line_out"
+label_key = "capability.mixer.line_out"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.line_out"
+param = "channels.line_out"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.line_in"
+label_key = "capability.mixer.line_in"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.line_in"
+param = "channels.line_in"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.otg"
+label_key = "capability.mixer.otg"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.otg"
+param = "channels.otg"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.mic"
+label_key = "capability.mixer.mic"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.mic"
+param = "channels.mic"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.hp"
+label_key = "capability.mixer.hp"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.hp"
+param = "channels.hp"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.bt"
+label_key = "capability.mixer.bt"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.bt"
+param = "channels.bt"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "mixer.gt"
+label_key = "capability.mixer.gt"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "mixer.channels.gt"
+param = "channels.gt"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_sound_console"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "preset.grid"
+label_key = "capability.preset.grid"
+read_only = false
+safety = "destructive"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "preset_grid"
+banks = 4
+presets_per_bank = 5
+name_max_len = 16
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "preset_grid"
+select = { command = "set_tone_set", source = "ble" }
+rename = { command = "save_tone_name", source = "ble" }
+
+# Stage 3 read-only groups for the NEXG SE. Leaves stay readouts;
+# Tasks 11, 17 and 22 turn the relevant ones into controls.
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone"
+label_key = "capability.tone"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.eq", "tone.effects"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq"
+label_key = "capability.tone.eq"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.eq.guitar", "tone.eq.voice", "tone.eq.bluetooth", "tone.eq.voice_reverb", "tone.eq.clone"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar"
+label_key = "capability.tone.eq.guitar"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.eq.guitar.switch", "tone.eq.guitar.type", "tone.eq.guitar.band0", "tone.eq.guitar.band1", "tone.eq.guitar.band2", "tone.eq.guitar.band3", "tone.eq.guitar.band4", "tone.eq.guitar.band5", "tone.eq.guitar.band6", "tone.eq.guitar.band7", "tone.eq.guitar.band8", "tone.eq.guitar.band9", "tone.eq.guitar.level"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice"
+label_key = "capability.tone.eq.voice"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.eq.voice.switch", "tone.eq.voice.type", "tone.eq.voice.band0", "tone.eq.voice.band1", "tone.eq.voice.band2", "tone.eq.voice.band3", "tone.eq.voice.band4", "tone.eq.voice.band5", "tone.eq.voice.band6", "tone.eq.voice.band7", "tone.eq.voice.band8", "tone.eq.voice.band9", "tone.eq.voice.level"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth"
+label_key = "capability.tone.eq.bluetooth"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.eq.bluetooth.switch", "tone.eq.bluetooth.type", "tone.eq.bluetooth.band0", "tone.eq.bluetooth.band1", "tone.eq.bluetooth.band2", "tone.eq.bluetooth.band3", "tone.eq.bluetooth.band4", "tone.eq.bluetooth.band5", "tone.eq.bluetooth.band6", "tone.eq.bluetooth.band7", "tone.eq.bluetooth.band8", "tone.eq.bluetooth.band9", "tone.eq.bluetooth.level"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice_reverb"
+label_key = "capability.tone.eq.voice_reverb"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.eq.voice_reverb.switch", "tone.eq.voice_reverb.type", "tone.eq.voice_reverb.level"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone"
+label_key = "capability.tone.eq.clone"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.eq.clone.freq0", "tone.eq.clone.freq1", "tone.eq.clone.freq2", "tone.eq.clone.freq3", "tone.eq.clone.freq4", "tone.eq.clone.freq5", "tone.eq.clone.freq6", "tone.eq.clone.freq7", "tone.eq.clone.freq8", "tone.eq.clone.freq9", "tone.eq.clone.freq10", "tone.eq.clone.freq11", "tone.eq.clone.freq12", "tone.eq.clone.freq13", "tone.eq.clone.freq14", "tone.eq.clone.freq15", "tone.eq.clone.freq16", "tone.eq.clone.freq17", "tone.eq.clone.freq18", "tone.eq.clone.freq19", "tone.eq.clone.gain0", "tone.eq.clone.gain1", "tone.eq.clone.gain2", "tone.eq.clone.gain3", "tone.eq.clone.gain4", "tone.eq.clone.gain5", "tone.eq.clone.gain6", "tone.eq.clone.gain7", "tone.eq.clone.gain8", "tone.eq.clone.gain9", "tone.eq.clone.gain10", "tone.eq.clone.gain11", "tone.eq.clone.gain12", "tone.eq.clone.gain13", "tone.eq.clone.gain14", "tone.eq.clone.gain15", "tone.eq.clone.gain16", "tone.eq.clone.gain17", "tone.eq.clone.gain18", "tone.eq.clone.gain19"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects"
+label_key = "capability.tone.effects"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.comp", "tone.effects.dist", "tone.effects.octave", "tone.effects.fx", "tone.effects.dry", "tone.effects.delay", "tone.effects.reverb"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.comp"
+label_key = "capability.tone.comp"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.comp.switch", "tone.effects.comp.attack", "tone.effects.comp.release", "tone.effects.comp.level", "tone.effects.comp.ratio", "tone.effects.comp.threshold"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dist"
+label_key = "capability.tone.dist"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.dist.switch", "tone.effects.dist.level", "tone.effects.dist.gain", "tone.effects.dist.tone", "tone.effects.dist.mix"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.octave"
+label_key = "capability.tone.octave"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.octave.switch", "tone.effects.octave.dry", "tone.effects.octave.wet"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx"
+label_key = "capability.tone.fx"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.fx.switch", "tone.effects.fx.type", "tone.effects.fx.pre_delay", "tone.effects.fx.level", "tone.effects.fx.rate", "tone.effects.fx.depth", "tone.effects.fx.range", "tone.effects.fx.mix"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dry"
+label_key = "capability.tone.dry"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.dry.switch", "tone.effects.dry.level"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.delay"
+label_key = "capability.tone.delay"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.delay.switch", "tone.effects.delay.type", "tone.effects.delay.time", "tone.effects.delay.feedback", "tone.effects.delay.level"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb"
+label_key = "capability.tone.reverb"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tone.effects.reverb.switch", "tone.effects.reverb.type", "tone.effects.reverb.decay", "tone.effects.reverb.pre_delay", "tone.effects.reverb.lp", "tone.effects.reverb.hp", "tone.effects.reverb.level"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools"
+label_key = "capability.tools"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tools.drum", "tools.loop"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.drum"
+label_key = "capability.tools.drum"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tools.drum_follow", "tools.drum_switch", "tools.drum_style", "tools.drum_volume"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.loop"
+label_key = "capability.tools.loop"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["tools.bpm", "tools.loop_volume"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "lamp"
+label_key = "capability.lamp"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "group"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "group"
+children = ["lamp.mode", "lamp.red", "lamp.green", "lamp.blue"]
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.switch"
+label_key = "capability.tone.eq.guitar.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.type"
+label_key = "capability.tone.eq.guitar.type"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "tone.guitar_eq.type"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band0"
+label_key = "capability.tone.eq.band0"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.0"
+param = "band0"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band1"
+label_key = "capability.tone.eq.band1"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.1"
+param = "band1"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band2"
+label_key = "capability.tone.eq.band2"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.2"
+param = "band2"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band3"
+label_key = "capability.tone.eq.band3"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.3"
+param = "band3"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band4"
+label_key = "capability.tone.eq.band4"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.4"
+param = "band4"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band5"
+label_key = "capability.tone.eq.band5"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.5"
+param = "band5"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band6"
+label_key = "capability.tone.eq.band6"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.6"
+param = "band6"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band7"
+label_key = "capability.tone.eq.band7"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.7"
+param = "band7"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band8"
+label_key = "capability.tone.eq.band8"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.8"
+param = "band8"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.band9"
+label_key = "capability.tone.eq.band9"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.bands.9"
+param = "band9"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.guitar.level"
+label_key = "capability.tone.eq.guitar.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.guitar_eq.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_guitar_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.switch"
+label_key = "capability.tone.eq.voice.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.type"
+label_key = "capability.tone.eq.voice.type"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "tone.voice_eq.type"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band0"
+label_key = "capability.tone.eq.band0"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.0"
+param = "band0"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band1"
+label_key = "capability.tone.eq.band1"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.1"
+param = "band1"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band2"
+label_key = "capability.tone.eq.band2"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.2"
+param = "band2"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band3"
+label_key = "capability.tone.eq.band3"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.3"
+param = "band3"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band4"
+label_key = "capability.tone.eq.band4"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.4"
+param = "band4"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band5"
+label_key = "capability.tone.eq.band5"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.5"
+param = "band5"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band6"
+label_key = "capability.tone.eq.band6"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.6"
+param = "band6"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band7"
+label_key = "capability.tone.eq.band7"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.7"
+param = "band7"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band8"
+label_key = "capability.tone.eq.band8"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.8"
+param = "band8"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.band9"
+label_key = "capability.tone.eq.band9"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.bands.9"
+param = "band9"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice.level"
+label_key = "capability.tone.eq.voice.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_eq.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.switch"
+label_key = "capability.tone.eq.bluetooth.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.type"
+label_key = "capability.tone.eq.bluetooth.type"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "tone.bt_eq.type"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band0"
+label_key = "capability.tone.eq.band0"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.0"
+param = "band0"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band1"
+label_key = "capability.tone.eq.band1"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.1"
+param = "band1"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band2"
+label_key = "capability.tone.eq.band2"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.2"
+param = "band2"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band3"
+label_key = "capability.tone.eq.band3"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.3"
+param = "band3"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band4"
+label_key = "capability.tone.eq.band4"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.4"
+param = "band4"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band5"
+label_key = "capability.tone.eq.band5"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.5"
+param = "band5"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band6"
+label_key = "capability.tone.eq.band6"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.6"
+param = "band6"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band7"
+label_key = "capability.tone.eq.band7"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.7"
+param = "band7"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band8"
+label_key = "capability.tone.eq.band8"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.8"
+param = "band8"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.band9"
+label_key = "capability.tone.eq.band9"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.bands.9"
+param = "band9"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.bluetooth.level"
+label_key = "capability.tone.eq.bluetooth.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.bt_eq.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_bt_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice_reverb.switch"
+label_key = "capability.tone.eq.voice_reverb.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_reverb.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice_reverb.type"
+label_key = "capability.tone.eq.voice_reverb.type"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "tone.voice_reverb.type"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.voice_reverb.level"
+label_key = "capability.tone.eq.voice_reverb.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.voice_reverb.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_voice_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq0"
+label_key = "capability.tone.eq.clone.freq0"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.0"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq1"
+label_key = "capability.tone.eq.clone.freq1"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.1"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq2"
+label_key = "capability.tone.eq.clone.freq2"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.2"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq3"
+label_key = "capability.tone.eq.clone.freq3"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.3"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq4"
+label_key = "capability.tone.eq.clone.freq4"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.4"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq5"
+label_key = "capability.tone.eq.clone.freq5"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.5"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq6"
+label_key = "capability.tone.eq.clone.freq6"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.6"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq7"
+label_key = "capability.tone.eq.clone.freq7"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.7"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq8"
+label_key = "capability.tone.eq.clone.freq8"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.8"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq9"
+label_key = "capability.tone.eq.clone.freq9"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.9"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq10"
+label_key = "capability.tone.eq.clone.freq10"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.10"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq11"
+label_key = "capability.tone.eq.clone.freq11"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.11"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq12"
+label_key = "capability.tone.eq.clone.freq12"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.12"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq13"
+label_key = "capability.tone.eq.clone.freq13"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.13"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq14"
+label_key = "capability.tone.eq.clone.freq14"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.14"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq15"
+label_key = "capability.tone.eq.clone.freq15"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.15"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq16"
+label_key = "capability.tone.eq.clone.freq16"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.16"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq17"
+label_key = "capability.tone.eq.clone.freq17"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.17"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq18"
+label_key = "capability.tone.eq.clone.freq18"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.18"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.freq19"
+label_key = "capability.tone.eq.clone.freq19"
+read_only = true
+safety = "safe"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "readout"
+format = "integer"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "readout"
+state_path = "clone_eq.freqs.19"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain0"
+label_key = "capability.tone.eq.clone.gain0"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.0"
+param = "gain0"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain1"
+label_key = "capability.tone.eq.clone.gain1"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.1"
+param = "gain1"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain2"
+label_key = "capability.tone.eq.clone.gain2"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.2"
+param = "gain2"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain3"
+label_key = "capability.tone.eq.clone.gain3"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.3"
+param = "gain3"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain4"
+label_key = "capability.tone.eq.clone.gain4"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.4"
+param = "gain4"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain5"
+label_key = "capability.tone.eq.clone.gain5"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.5"
+param = "gain5"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain6"
+label_key = "capability.tone.eq.clone.gain6"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.6"
+param = "gain6"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain7"
+label_key = "capability.tone.eq.clone.gain7"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.7"
+param = "gain7"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain8"
+label_key = "capability.tone.eq.clone.gain8"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.8"
+param = "gain8"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain9"
+label_key = "capability.tone.eq.clone.gain9"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.9"
+param = "gain9"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain10"
+label_key = "capability.tone.eq.clone.gain10"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.10"
+param = "gain10"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain11"
+label_key = "capability.tone.eq.clone.gain11"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.11"
+param = "gain11"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain12"
+label_key = "capability.tone.eq.clone.gain12"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.12"
+param = "gain12"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain13"
+label_key = "capability.tone.eq.clone.gain13"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.13"
+param = "gain13"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain14"
+label_key = "capability.tone.eq.clone.gain14"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.14"
+param = "gain14"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain15"
+label_key = "capability.tone.eq.clone.gain15"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.15"
+param = "gain15"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain16"
+label_key = "capability.tone.eq.clone.gain16"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.16"
+param = "gain16"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain17"
+label_key = "capability.tone.eq.clone.gain17"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.17"
+param = "gain17"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain18"
+label_key = "capability.tone.eq.clone.gain18"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.18"
+param = "gain18"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.eq.clone.gain19"
+label_key = "capability.tone.eq.clone.gain19"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 24
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "clone_eq.gains.19"
+param = "gain19"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_clone_eq"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.comp.switch"
+label_key = "capability.tone.comp.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.comp.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.comp.attack"
+label_key = "capability.tone.comp.attack"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 200
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.comp.attack"
+param = "attack"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.comp.release"
+label_key = "capability.tone.comp.release"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 200
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.comp.release"
+param = "release"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.comp.level"
+label_key = "capability.tone.comp.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.comp.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.comp.ratio"
+label_key = "capability.tone.comp.ratio"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.comp.ratio"
+param = "ratio"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.comp.threshold"
+label_key = "capability.tone.comp.threshold"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.comp.threshold"
+param = "threshold"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_comp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dist.switch"
+label_key = "capability.tone.dist.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.dist.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dist.level"
+label_key = "capability.tone.dist.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.dist.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dist.gain"
+label_key = "capability.tone.dist.gain"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.dist.gain"
+param = "gain"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dist.tone"
+label_key = "capability.tone.dist.tone"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.dist.tone"
+param = "tone"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dist.mix"
+label_key = "capability.tone.dist.mix"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.dist.mix"
+param = "mix"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dist"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.octave.switch"
+label_key = "capability.tone.octave.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.octave.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_octave"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.octave.dry"
+label_key = "capability.tone.octave.dry"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.octave.dry"
+param = "dry"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_octave"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.octave.wet"
+label_key = "capability.tone.octave.wet"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.octave.wet"
+param = "wet"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_octave"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.switch"
+label_key = "capability.tone.fx.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.type"
+label_key = "capability.tone.fx.type"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tone.fx.type.0" },
+  { value = "1", label_key = "capability.tone.fx.type.1" },
+  { value = "2", label_key = "capability.tone.fx.type.2" },
+  { value = "3", label_key = "capability.tone.fx.type.3" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.type"
+param = "kind"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.pre_delay"
+label_key = "capability.tone.fx.pre_delay"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.pre_delay"
+param = "pre_delay"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.level"
+label_key = "capability.tone.fx.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.rate"
+label_key = "capability.tone.fx.rate"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.rate"
+param = "rate"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.depth"
+label_key = "capability.tone.fx.depth"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.depth"
+param = "depth"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.range"
+label_key = "capability.tone.fx.range"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.range"
+param = "range"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.fx.mix"
+label_key = "capability.tone.fx.mix"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.fx.mix"
+param = "mix"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_fx"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dry.switch"
+label_key = "capability.tone.dry.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.dry.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dry"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.dry.level"
+label_key = "capability.tone.dry.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.dry.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_dry"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.delay.switch"
+label_key = "capability.tone.delay.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.delay.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.delay.type"
+label_key = "capability.tone.delay.type"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tone.delay.type.0" },
+  { value = "1", label_key = "capability.tone.delay.type.1" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.delay.type"
+param = "kind"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.delay.time"
+label_key = "capability.tone.delay.time"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 1000
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.delay.time"
+param = "time"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.delay.feedback"
+label_key = "capability.tone.delay.feedback"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.delay.feedback"
+param = "feedback"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.delay.level"
+label_key = "capability.tone.delay.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.delay.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_delay"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb.switch"
+label_key = "capability.tone.reverb.switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.reverb.switch"
+param = "switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb.type"
+label_key = "capability.tone.reverb.type"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tone.reverb.type.0" },
+  { value = "1", label_key = "capability.tone.reverb.type.1" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.reverb.type"
+param = "kind"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb.decay"
+label_key = "capability.tone.reverb.decay"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.reverb.decay"
+param = "decay"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb.pre_delay"
+label_key = "capability.tone.reverb.pre_delay"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.reverb.pre_delay"
+param = "pre_delay"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb.lp"
+label_key = "capability.tone.reverb.lp"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.reverb.lp"
+param = "lp"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb.hp"
+label_key = "capability.tone.reverb.hp"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.reverb.hp"
+param = "hp"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tone.effects.reverb.level"
+label_key = "capability.tone.reverb.level"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tone.reverb.level"
+param = "level"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_reverb"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.drum_follow"
+label_key = "capability.tools.drum_follow"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tools.drum_follow"
+param = "drum_follow"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.drum_switch"
+label_key = "capability.tools.drum_switch"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "toggle"
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tools.drum_switch"
+param = "drum_switch"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.drum_style"
+label_key = "capability.tools.drum_style"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.tools.drum_style.0" },
+  { value = "1", label_key = "capability.tools.drum_style.1" },
+  { value = "2", label_key = "capability.tools.drum_style.2" },
+  { value = "3", label_key = "capability.tools.drum_style.3" },
+  { value = "4", label_key = "capability.tools.drum_style.4" },
+  { value = "5", label_key = "capability.tools.drum_style.5" },
+  { value = "6", label_key = "capability.tools.drum_style.6" },
+  { value = "7", label_key = "capability.tools.drum_style.7" },
+  { value = "8", label_key = "capability.tools.drum_style.8" },
+  { value = "9", label_key = "capability.tools.drum_style.9" },
+  { value = "10", label_key = "capability.tools.drum_style.10" },
+  { value = "11", label_key = "capability.tools.drum_style.11" },
+  { value = "12", label_key = "capability.tools.drum_style.12" },
+  { value = "13", label_key = "capability.tools.drum_style.13" },
+  { value = "14", label_key = "capability.tools.drum_style.14" },
+  { value = "15", label_key = "capability.tools.drum_style.15" },
+  { value = "16", label_key = "capability.tools.drum_style.16" },
+  { value = "17", label_key = "capability.tools.drum_style.17" },
+  { value = "18", label_key = "capability.tools.drum_style.18" },
+  { value = "19", label_key = "capability.tools.drum_style.19" },
+  { value = "20", label_key = "capability.tools.drum_style.20" },
+  { value = "21", label_key = "capability.tools.drum_style.21" },
+  { value = "22", label_key = "capability.tools.drum_style.22" },
+  { value = "23", label_key = "capability.tools.drum_style.23" },
+  { value = "24", label_key = "capability.tools.drum_style.24" },
+  { value = "25", label_key = "capability.tools.drum_style.25" },
+  { value = "26", label_key = "capability.tools.drum_style.26" },
+  { value = "27", label_key = "capability.tools.drum_style.27" },
+  { value = "28", label_key = "capability.tools.drum_style.28" },
+  { value = "29", label_key = "capability.tools.drum_style.29" },
+  { value = "30", label_key = "capability.tools.drum_style.30" },
+  { value = "31", label_key = "capability.tools.drum_style.31" },
+  { value = "32", label_key = "capability.tools.drum_style.32" },
+  { value = "33", label_key = "capability.tools.drum_style.33" },
+  { value = "34", label_key = "capability.tools.drum_style.34" },
+  { value = "35", label_key = "capability.tools.drum_style.35" },
+  { value = "36", label_key = "capability.tools.drum_style.36" },
+  { value = "37", label_key = "capability.tools.drum_style.37" },
+  { value = "38", label_key = "capability.tools.drum_style.38" },
+  { value = "39", label_key = "capability.tools.drum_style.39" },
+  { value = "40", label_key = "capability.tools.drum_style.40" },
+  { value = "41", label_key = "capability.tools.drum_style.41" },
+  { value = "42", label_key = "capability.tools.drum_style.42" },
+  { value = "43", label_key = "capability.tools.drum_style.43" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tools.drum_style"
+param = "drum_style"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.drum_volume"
+label_key = "capability.tools.drum_volume"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tools.drum_volume"
+param = "drum_volume"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.bpm"
+label_key = "capability.tools.bpm"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 220
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tools.bpm"
+param = "bpm"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "tools.loop_volume"
+label_key = "capability.tools.loop_volume"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 100
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "tools.loop_volume"
+param = "loop_volume"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_tools"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "lamp.mode"
+label_key = "capability.lamp.mode"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "enum"
+options = [
+  { value = "0", label_key = "capability.lamp.mode.0" },
+  { value = "1", label_key = "capability.lamp.mode.1" },
+  { value = "2", label_key = "capability.lamp.mode.2" },
+  { value = "3", label_key = "capability.lamp.mode.3" },
+  { value = "4", label_key = "capability.lamp.mode.4" },
+]
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "lamp.mode"
+param = "mode"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "lamp.red"
+label_key = "capability.lamp.red"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 255
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "lamp.red"
+param = "red"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "lamp.green"
+label_key = "capability.lamp.green"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 255
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "lamp.green"
+param = "green"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"
+
+[[capability_sets.nexg2_stage2.capabilities]]
+id = "lamp.blue"
+label_key = "capability.lamp.blue"
+read_only = false
+safety = "state_changing"
+visible_when = "always"
+
+[capability_sets.nexg2_stage2.capabilities.kind]
+kind = "slider"
+min = 0
+max = 255
+step = 1
+
+[capability_sets.nexg2_stage2.capabilities.binding]
+kind = "scalar"
+state_path = "lamp.blue"
+param = "blue"
+
+[capability_sets.nexg2_stage2.capabilities.binding.set]
+command = "set_lamp"
+source = "ble"

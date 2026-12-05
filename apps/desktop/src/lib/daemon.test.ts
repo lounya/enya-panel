@@ -5,6 +5,8 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 import {
+  factoryPresets,
+  factoryRestore,
   libraryCapabilities,
   libraryCreate,
   libraryUpdate,
@@ -42,6 +44,22 @@ describe("library editor daemon wrappers", () => {
     expect(invoke).toHaveBeenCalledWith("library_create", {
       name: "New",
       tone: null,
+    });
+  });
+});
+
+describe("factory presets daemon wrappers", () => {
+  it("calls factory_presets", async () => {
+    await factoryPresets();
+    expect(invoke).toHaveBeenCalledWith("factory_presets");
+  });
+
+  it("calls factory_restore with camelCase args", async () => {
+    await factoryRestore(1, 2, true);
+    expect(invoke).toHaveBeenCalledWith("factory_restore", {
+      bank: 1,
+      preset: 2,
+      allowDestructive: true,
     });
   });
 });

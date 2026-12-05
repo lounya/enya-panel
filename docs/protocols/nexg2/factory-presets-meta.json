@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "source_sha256": "29e9590e78112000a52170268f0accee5a18a9352acaa587159b3b975acc22d3",
+  "captured_at": "2026-12-03T08:10:55Z",
+  "device": {
+    "model": "ENYA_NEXG_SE",
+    "firmware": "V0.0.5",
+    "boot": "V1.0.0",
+    "app": "V1.0.4",
+    "device_id": "BD60122496C8544B"
+  }
+}

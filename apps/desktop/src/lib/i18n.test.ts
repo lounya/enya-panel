@@ -65,6 +65,7 @@ const errorReasons = [
   "command_missing", "read_only", "resync", "ambiguous_read_back",
   "not_applicable", "set_missing", "connected", "connecting", "active_state",
   "preset.grid.select", "preset.grid.rename",
+  "factory_device_mismatch", "read_only_type_mismatch", "factory_catalog_invalid",
 ];
 
 const gattCacheKeys = [
@@ -111,9 +112,27 @@ const libraryLabels = [
   "library_editor_reload_body", "library_editor_save_as_new",
 ];
 
+const factoryLabels = [
+  "factory_title", "factory_captured_from",
+  "factory_restore", "factory_restore_all",
+  "factory_restore_slot_aria", "factory_restore_bank", "factory_restore_bank_aria",
+  "factory_confirm_title", "factory_confirm_slot", "factory_confirm_slot_unknown",
+  "factory_confirm_bank", "factory_confirm_all",
+  "factory_loading", "factory_load_failed", "factory_retry",
+  "factory_restoring", "factory_cancel", "factory_cancelling",
+  "factory_cancelled", "factory_wrote", "factory_failed_at",
+  "factory_reason.not_connected", "factory_reason.state_missing",
+  "factory_reason.not_loaded", "factory_reason.device_mismatch",
+  "factory_reason.inactive", "factory_reason.writes_unverified",
+  "factory_reason.busy",
+  "factory_restore_failed", "factory_restore_rename_failed",
+  "factory_restore_timed_out", "factory_restore_in_progress",
+];
+
 const required = [
   "app_title", "nav_connect", "nav_device", "nav_tone", "nav_tools", "nav_mixer", "nav_presets", "enum.value",
   "control_reset", "control_reset_default", "control_reset_undo",
+  "control_out_of_range", "control_apply",
   "tone_title", "tone_missing", "tone_preset_bank", "tone_preset_slot", "tone_preset_name", "tone_apply_notice", "tone_eq_curve", "tools_title", "tools_missing",
   ...capabilityIds.map((id) => `capability.${id}`),
   ...toneToolsLabels,
@@ -123,6 +142,7 @@ const required = [
   ...errorReasons.map((id) => `error.reason.${id}`),
   ...gattCacheKeys,
   ...libraryLabels,
+  ...factoryLabels,
 ];
 
 describe("i18n catalogs", () => {

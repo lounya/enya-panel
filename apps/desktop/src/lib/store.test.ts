@@ -31,6 +31,8 @@ vi.mock("./daemon", () => ({
   libraryCreate: vi.fn(),
   presetPull: vi.fn(),
   presetPush: vi.fn(),
+  factoryPresets: vi.fn(),
+  factoryRestore: vi.fn(),
 }));
 
 const writeOk = {
@@ -1725,5 +1727,498 @@ describe("panel store library editor", () => {
       expect.objectContaining({ dist: expect.objectContaining({ gain: 77 }) }),
     );
     expect(store.libraryEditor).toBeNull();
+  });
+});
+
+const factoryDevice = {
+  model: "ENYA_NEXG_SE",
+  firmware: "V0.0.5",
+  boot: "V1.0.0",
+  app: "V0.0.5",
+  captured_at: "2026-01-01T00:00:00Z",
+};
+
+function factoryCatalog() {
+  return Array.from({ length: 20 }, (_, index) => ({
+    bank: Math.floor(index / 5),
+    preset: index % 5,
+    name: `Factory ${index + 1}`,
+  }));
+}
+
+function factoryRestore(bank: number, preset: number, name = `Factory ${bank * 5 + preset + 1}`) {
+  return {
+    type: "factory_restore",
+    data: {
+      result: {
+        bank,
+        preset,
+        name,
+        tone: { dry: { level: 100 } },
+        tone_set: { bank, presets: [preset, 0, 0, 0] },
+      },
+    },
+  } as never;
+}
+
+function factoryReady(store: PanelStore): void {
+  store.connection = "connected";
+  store.hardwareVerified = true;
+  store.factoryDevice = { ...factoryDevice };
+  store.factoryPresets = factoryCatalog();
+  store.factoryWritesVerified = true;
+  store.factoryLoaded = true;
+  store.presets = Array.from({ length: 20 }, (_, index) => ({
+    bank: Math.floor(index / 5),
+    preset: index % 5,
+    name: `Slot ${index + 1}`,
+  }));
+  store.state = {
+    version: {
+      device_name: "ENYA_NEXG_SE",
+      boot_version: "V1.0.0",
+      app_version: "V0.0.5",
+      device_version: "V0.0.5",
+      run_mode: "Normal",
+    },
+    active_state: 1,
+    tone: {},
+  } as never;
+}
+
+function quietFactoryRefresh(store: PanelStore): void {
+  vi.spyOn(store, "refreshState").mockResolvedValue(undefined);
+  vi.spyOn(store, "refreshTone").mockResolvedValue(undefined);
+  vi.spyOn(store, "refreshPresets").mockResolvedValue(undefined);
+}
+
+describe("panel store factory", () => {
+  it("loads the factory list and write readiness", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.factoryPresets).mockResolvedValue({
+      type: "factory_presets",
+      data: { device: factoryDevice, presets: factoryCatalog(), writes_verified: true },
+    } as never);
+    await store.refreshFactoryPresets();
+    expect(store.factoryDevice?.model).toBe("ENYA_NEXG_SE");
+    expect(store.factoryPresets).toHaveLength(20);
+    expect(store.factoryWritesVerified).toBe(true);
+    expect(store.factoryLoaded).toBe(true);
+    expect(store.factoryLoadError).toBeNull();
+  });
+
+  it("keeps the old list when a factory refresh fails", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    vi.mocked(daemon.factoryPresets).mockResolvedValue({
+      type: "error",
+      data: { code: "timeout", message: "timed out", details: null },
+    } as never);
+    await store.refreshFactoryPresets();
+    expect(store.factoryPresets).toHaveLength(20);
+    expect(store.factoryDevice?.firmware).toBe("V0.0.5");
+    expect(store.factoryLoaded).toBe(true);
+    expect(store.factoryLoadError).toBeTruthy();
+  });
+
+  it("restores one slot and applies the read-back tone", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    store.baselines = { "tone.dry.level": 100 };
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(
+      factoryRestore(0, 0, "Photo"),
+    );
+    await store.restoreFactorySlot(0, 0);
+    expect(daemon.factoryRestore).toHaveBeenCalledWith(0, 0, true);
+    expect((store.state as any).tone.dry.level).toBe(100);
+    expect((store.state as any).tone_set).toEqual({ bank: 0, presets: [0, 0, 0, 0] });
+    const catalogEntry = store.factoryPresets.find(
+      (entry) => entry.bank === 0 && entry.preset === 0,
+    );
+    expect(catalogEntry?.name).toBe("Factory 1");
+    const deviceEntry = store.presets.find((entry) => entry.bank === 0 && entry.preset === 0);
+    expect(deviceEntry?.name).toBe("Photo");
+    expect(store.baselines).toEqual({});
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 1, total: 1 });
+  });
+
+  it("keeps the catalog name when the device normalizes a restore name", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    store.factoryPresets = store.factoryPresets.map((entry) =>
+      entry.bank === 2 && entry.preset === 0 ? { ...entry, name: "R&B" } : entry,
+    );
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(
+      factoryRestore(2, 0, "R B"),
+    );
+    await store.restoreFactorySlot(2, 0);
+    const catalogEntry = store.factoryPresets.find(
+      (entry) => entry.bank === 2 && entry.preset === 0,
+    );
+    expect(catalogEntry?.name).toBe("R&B");
+    const deviceEntry = store.presets.find((entry) => entry.bank === 2 && entry.preset === 0);
+    expect(deviceEntry?.name).toBe("R B");
+  });
+
+  it("restores a slot even when state.tone was null", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    store.state = { ...(store.state as any), tone: null } as never;
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(factoryRestore(0, 0));
+    await store.restoreFactorySlot(0, 0);
+    expect((store.state as any).tone.dry.level).toBe(100);
+  });
+
+  it("walks a bank in order and reports progress", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    const progress: Array<{ slot: string; name: string; current: number; total: number }> = [];
+    const busy: boolean[] = [];
+    vi.mocked(daemon.factoryRestore).mockImplementation(async (bank, preset) => {
+      const current = store.factoryRestoring!;
+      progress.push({
+        slot: current.slot,
+        name: current.name,
+        current: current.current,
+        total: current.total,
+      });
+      busy.push(store.busy);
+      return factoryRestore(bank, preset);
+    });
+    await store.restoreFactoryBank(0);
+    expect(daemon.factoryRestore).toHaveBeenCalledTimes(5);
+    for (let preset = 0; preset < 5; preset += 1) {
+      expect(daemon.factoryRestore).toHaveBeenNthCalledWith(preset + 1, 0, preset, true);
+    }
+    expect(progress.map((entry) => entry.slot)).toEqual(["1:1", "1:2", "1:3", "1:4", "1:5"]);
+    expect(progress.map((entry) => entry.name)).toEqual([
+      "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5",
+    ]);
+    expect(progress.map((entry) => entry.current)).toEqual([1, 2, 3, 4, 5]);
+    expect(progress.every((entry) => entry.total === 5)).toBe(true);
+    expect(busy).toEqual([true, true, true, true, true]);
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 5, total: 5 });
+  });
+
+  it("walks all 20 in order", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    const slots: string[] = [];
+    vi.mocked(daemon.factoryRestore).mockImplementation(async (bank, preset) => {
+      slots.push(`${bank}:${preset}`);
+      return factoryRestore(bank, preset);
+    });
+    await store.restoreAllFactory();
+    expect(daemon.factoryRestore).toHaveBeenCalledTimes(20);
+    expect(slots).toEqual(
+      Array.from({ length: 20 }, (_, index) => `${Math.floor(index / 5)}:${index % 5}`),
+    );
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 20, total: 20 });
+  });
+
+  it("cancels between slots, not during one", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    const first = deferred<never>();
+    vi.mocked(daemon.factoryRestore)
+      .mockReturnValueOnce(first.promise)
+      .mockImplementation(async (bank, preset) => factoryRestore(bank, preset));
+    const pending = store.restoreFactoryBank(0);
+    await Promise.resolve();
+    store.cancelFactoryRestore();
+    expect(store.factoryRestoreCancelling).toBe(true);
+    expect(store.factoryRestoreCancelled).toBe(false);
+    first.resolve(factoryRestore(0, 0));
+    await pending;
+    expect(daemon.factoryRestore).toHaveBeenCalledTimes(1);
+    expect(store.factoryRestoreCancelled).toBe(true);
+    expect(store.factoryRestoreCancelling).toBe(false);
+    expect(store.factoryOutcome).toEqual({ kind: "cancelled", written: 1, total: 5 });
+  });
+
+  it("does not cancel a single-slot restore", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    const first = deferred<never>();
+    vi.mocked(daemon.factoryRestore).mockReturnValueOnce(first.promise);
+    const pending = store.restoreFactorySlot(0, 0);
+    await Promise.resolve();
+    store.cancelFactoryRestore();
+    expect(store.factoryRestoreCancelling).toBe(false);
+    first.resolve(factoryRestore(0, 0));
+    await pending;
+    expect(store.factoryRestoreCancelled).toBe(false);
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 1, total: 1 });
+  });
+
+  it("stops a batch on a slot error and keeps the factory error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    vi.mocked(daemon.factoryRestore)
+      .mockResolvedValueOnce(factoryRestore(0, 0))
+      .mockResolvedValueOnce({
+        type: "error",
+        data: {
+          code: "effect_not_applied",
+          message: "effect not applied",
+          details: {
+            type: "tone_block",
+            data: { block: "comp", reason: "mismatch" },
+          },
+        },
+      } as never);
+    const refreshError = {
+      type: "error",
+      data: { code: "unavailable", message: "read failed", details: null },
+    } as never;
+    vi.mocked(daemon.state).mockResolvedValue(refreshError);
+    vi.mocked(daemon.tone).mockResolvedValue(refreshError);
+    vi.mocked(daemon.presets).mockResolvedValue(refreshError);
+    await store.restoreFactoryBank(0);
+    expect(daemon.factoryRestore).toHaveBeenCalledTimes(2);
+    expect(store.factoryFailedSlot).toBe("1:2");
+    expect(store.factoryErrorActive).toBe(true);
+    expect(store.errorCode).toBe("effect_not_applied");
+    expect(store.factoryErrorText).toContain("Restore stopped at");
+    expect(store.factoryErrorText).toContain("Compressor");
+    expect(store.libraryErrorText).toBeNull();
+  });
+
+  it("does not show a library push error as a factory restore error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
+    store.libraryAvailable = true;
+    vi.mocked(daemon.presetPush).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "comp", reason: "mismatch" },
+        },
+      },
+    } as never);
+    await store.pushPreset("preset-1", 0, 0);
+    expect(store.errorCode).toBe("effect_not_applied");
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.errorText).toContain("Push stopped at");
+  });
+
+  it("does not show a factory list load failure as a restore error", async () => {
+    const store = new PanelStore();
+    vi.mocked(daemon.factoryPresets).mockResolvedValue({
+      type: "error",
+      data: { code: "timeout", message: "timed out", details: null },
+    } as never);
+    await store.refreshFactoryPresets();
+    expect(store.factoryLoadError).toBeTruthy();
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryOutcome).toBeNull();
+  });
+
+  it("clears stale restore state after a successful factory load", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    store.factoryFailedSlot = "1:2";
+    store.factoryOutcome = { kind: "wrote", written: 5, total: 5 };
+    store.factoryErrorActive = true;
+    vi.mocked(daemon.factoryPresets).mockResolvedValue({
+      type: "factory_presets",
+      data: { device: factoryDevice, presets: factoryCatalog(), writes_verified: true },
+    } as never);
+    await store.refreshFactoryPresets();
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryOutcome).toBeNull();
+    expect(store.factoryErrorActive).toBe(false);
+  });
+
+  it("clears the previous restore failure when a new batch starts", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    store.factoryFailedSlot = "1:2";
+    store.factoryOutcome = { kind: "wrote", written: 5, total: 5 };
+    store.factoryErrorActive = true;
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(factoryRestore(0, 0));
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 1, total: 1 });
+  });
+
+  it("marks a transport failure during a restore as a factory error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.mocked(daemon.factoryRestore).mockRejectedValue(new Error("socket closed"));
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryFailedSlot).toBe("1:1");
+    expect(store.factoryErrorActive).toBe(true);
+    expect(store.factoryRestoreErrorVisible).toBe(true);
+  });
+
+  it("hides a stale restore failure after a later library error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.spyOn(store, "refreshLibrary").mockResolvedValue(undefined);
+    store.libraryAvailable = true;
+    vi.mocked(daemon.factoryRestore).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "comp", reason: "mismatch" },
+        },
+      },
+    } as never);
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryFailedSlot).toBe("1:1");
+    expect(store.factoryRestoreErrorVisible).toBe(true);
+
+    vi.mocked(daemon.presetPush).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: {
+          type: "tone_block",
+          data: { block: "dist", reason: "mismatch" },
+        },
+      },
+    } as never);
+    await store.pushPreset("preset-1", 0, 0);
+    expect(store.factoryFailedSlot).toBeNull();
+    expect(store.factoryErrorActive).toBe(false);
+    expect(store.factoryRestoreErrorVisible).toBe(false);
+    expect(store.errorText).toContain("Push stopped at");
+  });
+
+  it("keeps a non-busy block reason after a completed restore", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    vi.mocked(daemon.factoryRestore).mockResolvedValue(factoryRestore(0, 0));
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryOutcome).toEqual({ kind: "wrote", written: 1, total: 1 });
+    store.connection = "offline";
+    expect(store.factoryBlockReason).toBe("not_connected");
+  });
+
+  it("reports state_missing instead of inactive", () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    store.state = { ...(store.state as any), active_state: null } as never;
+    expect(store.factoryBlockReason).toBe("state_missing");
+  });
+
+  it("reports not_loaded before the catalog arrives", () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    store.factoryLoaded = false;
+    store.factoryDevice = null;
+    expect(store.factoryBlockReason).toBe("not_loaded");
+  });
+
+  it("does not crash when a connected store has no factory device yet", () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    store.factoryDevice = null;
+    store.factoryLoaded = false;
+    expect(store.factoryDeviceMatches).toBe(false);
+    expect(store.factoryBlockReason).toBe("not_loaded");
+  });
+
+  it("reports device_mismatch for a different model or firmware", () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    store.factoryDevice = { ...factoryDevice, model: "ENYA_NEXG2" };
+    expect(store.factoryBlockReason).toBe("device_mismatch");
+    store.factoryDevice = { ...factoryDevice, firmware: "V0.0.6" };
+    expect(store.factoryBlockReason).toBe("device_mismatch");
+    store.factoryDevice = { ...factoryDevice };
+    expect(store.factoryBlockReason).toBeNull();
+  });
+
+  it("reports writes_unverified when writes_verified is false", () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    store.factoryWritesVerified = false;
+    expect(store.factoryBlockReason).toBe("writes_unverified");
+  });
+
+  it("renders factory errors with the factory context", () => {
+    const response = {
+      type: "error",
+      data: {
+        code: "effect_not_applied",
+        message: "effect not applied",
+        details: { type: "tone_block", data: { block: "comp", reason: "mismatch" } },
+      },
+    } as never;
+    expect(errorText(response, "factory")).toContain("Restore stopped at");
+    expect(errorText(response)).toContain("Push stopped at");
+    expect(errorText(response, "library")).toBe(errorText(response));
+  });
+
+  it("renders the timeout warning with the still-writing text", () => {
+    const response = {
+      type: "error",
+      data: { code: "timeout", message: "timed out", details: null },
+    } as never;
+    const text = errorText(response, "factory");
+    expect(text).toBe(
+      "The guitar did not answer in time. The daemon may still be writing this slot; wait and rerun.",
+    );
+    expect(errorText(response)).toBe(labelFor("error.timeout"));
+  });
+
+  it("renders the transfer-in-progress warning", () => {
+    const response = {
+      type: "error",
+      data: {
+        code: "library",
+        message: "busy",
+        details: { type: "reason", data: { reason: "library.transfer_in_progress" } },
+      },
+    } as never;
+    expect(errorText(response, "factory")).toBe(
+      "The daemon is still writing the previous slot; wait and rerun.",
+    );
+    expect(errorText(response)).toBe(labelFor("library.transfer_in_progress"));
+  });
+
+  it("does not set libraryErrorText for a factory library error", async () => {
+    const store = new PanelStore();
+    factoryReady(store);
+    quietFactoryRefresh(store);
+    store.libraryAvailable = true;
+    store.libraryErrorText = null;
+    vi.mocked(daemon.factoryRestore).mockResolvedValue({
+      type: "error",
+      data: {
+        code: "library",
+        message: "file locked",
+        details: { type: "reason", data: { reason: "library.unavailable" } },
+      },
+    } as never);
+    await store.restoreFactorySlot(0, 0);
+    expect(store.factoryErrorText).toBe(labelFor("library.unavailable"));
+    expect(store.libraryErrorText).toBeNull();
+    expect(store.libraryAvailable).toBe(true);
   });
 });

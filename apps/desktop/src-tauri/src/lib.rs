@@ -399,6 +399,31 @@ async fn preset_push(
         .await
 }
 
+#[tauri::command]
+async fn factory_presets(state: State<'_, AppState>) -> Result<ApiResponse, ApiError> {
+    state.daemon.call(ApiRequest::FactoryPresets).await
+}
+
+#[tauri::command]
+async fn factory_restore(
+    state: State<'_, AppState>,
+    bank: u8,
+    preset: u8,
+    allow_destructive: bool,
+) -> Result<ApiResponse, ApiError> {
+    state
+        .daemon
+        .call_with_timeout(
+            ApiRequest::FactoryRestore {
+                bank,
+                preset,
+                allow_destructive,
+            },
+            PRESET_TRANSFER_TIMEOUT,
+        )
+        .await
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -430,6 +455,8 @@ pub fn run() {
             library_create,
             preset_pull,
             preset_push,
+            factory_presets,
+            factory_restore,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run the Enya panel");
@@ -440,7 +467,8 @@ mod tests {
     use super::*;
     use enya_client::{
         API_VERSION, ApiErrorCode, ApiErrorDetails, ApiRequest, ApiResponse, ClientMessage,
-        RequestId, ServerMessage, read_message, write_message,
+        FactoryPresetDevice, FactoryPresetSummary, RequestId, ServerMessage, read_message,
+        write_message,
     };
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -533,6 +561,66 @@ mod tests {
                 device: None,
             }
         ));
+
+        server.await.unwrap();
+        let _ = std::fs::remove_file(&socket);
+    }
+
+    #[tokio::test]
+    async fn forward_returns_factory_presets() {
+        let socket = test_socket();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            handshake(&mut stream).await;
+            let (request_id, request) = next_request(&mut stream).await;
+            assert_eq!(request, ApiRequest::FactoryPresets);
+            respond(
+                &mut stream,
+                request_id,
+                ApiResponse::FactoryPresets {
+                    device: FactoryPresetDevice {
+                        model: "ENYA_NEXG_SE".into(),
+                        firmware: "V0.0.5".into(),
+                        boot: "V1.0.0".into(),
+                        app: "V1.0.4".into(),
+                        captured_at: "2026-11-27T00:00:00Z".into(),
+                    },
+                    presets: vec![FactoryPresetSummary {
+                        bank: 3,
+                        preset: 2,
+                        name: "Photo".into(),
+                    }],
+                    writes_verified: true,
+                },
+            )
+            .await;
+        });
+
+        let state = AppState {
+            daemon: DaemonClient::new(socket.clone()),
+        };
+        let response = forward(&state.daemon, ApiRequest::FactoryPresets)
+            .await
+            .unwrap();
+        let ApiResponse::FactoryPresets {
+            device,
+            presets,
+            writes_verified,
+        } = response
+        else {
+            panic!("expected factory presets response, got {response:?}");
+        };
+        assert_eq!(device.model, "ENYA_NEXG_SE");
+        assert_eq!(
+            presets,
+            vec![FactoryPresetSummary {
+                bank: 3,
+                preset: 2,
+                name: "Photo".into(),
+            }]
+        );
+        assert!(writes_verified);
 
         server.await.unwrap();
         let _ = std::fs::remove_file(&socket);

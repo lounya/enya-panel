@@ -1,0 +1,111 @@
+{
+  "name": "Photo",
+  "tone": {
+    "guitar_eq": {
+      "switch": 1,
+      "type": 0,
+      "bands": [
+        11,
+        9,
+        8,
+        14,
+        14,
+        16,
+        10,
+        9,
+        9,
+        5
+      ],
+      "level": 60
+    },
+    "voice_eq": {
+      "switch": 1,
+      "type": 0,
+      "bands": [
+        7,
+        12,
+        13,
+        12,
+        10,
+        9,
+        10,
+        8,
+        9,
+        10
+      ],
+      "level": 60
+    },
+    "bt_eq": {
+      "switch": 1,
+      "type": 0,
+      "bands": [
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12,
+        12
+      ],
+      "level": 60
+    },
+    "voice_reverb": {
+      "switch": 1,
+      "type": 0,
+      "level": 50
+    },
+    "comp": {
+      "switch": 0,
+      "attack": 10,
+      "release": 10,
+      "level": 50,
+      "ratio": 5,
+      "threshold": 50
+    },
+    "dist": {
+      "switch": 1,
+      "level": 100,
+      "gain": 0,
+      "tone": 10,
+      "mix": 100
+    },
+    "octave": {
+      "switch": 0,
+      "dry": 100,
+      "wet": 50
+    },
+    "fx": {
+      "switch": 1,
+      "type": 2,
+      "pre_delay": 0,
+      "level": 0,
+      "rate": 9,
+      "depth": 100,
+      "range": 0,
+      "mix": 0
+    },
+    "dry": {
+      "switch": 1,
+      "level": 175
+    },
+    "delay": {
+      "switch": 0,
+      "type": 0,
+      "time": 500,
+      "feedback": 40,
+      "level": 30
+    },
+    "reverb": {
+      "switch": 1,
+      "type": 0,
+      "decay": 65,
+      "pre_delay": 50,
+      "lp": 80,
+      "hp": 80,
+      "level": 60
+    }
+  }
+}

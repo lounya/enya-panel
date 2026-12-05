@@ -9,7 +9,8 @@ use enya_ble::BtleplugTransport;
 use enya_ble_api::{BleError, BleTransport};
 use enya_client::{
     API_VERSION, ApiErrorCode, ApiRequest, ApiResponse, ApiValue, ClientError, ClientMessage,
-    ServerMessage, read_message, write_message,
+    FactoryPresetDevice, FactoryPresetSummary, FactoryRestoreResult, ServerMessage, read_message,
+    write_message,
 };
 #[cfg(debug_assertions)]
 use enya_mock::CannedTransport;
@@ -603,6 +604,44 @@ async fn dispatch_request(
             .preset_push(&id, bank, preset, allow_destructive)
             .await
             .map(|result| ApiResponse::PresetPush { result }),
+        ApiRequest::FactoryPresets => {
+            let info = service.factory_presets()?;
+            Ok(ApiResponse::FactoryPresets {
+                device: FactoryPresetDevice {
+                    model: info.device.model,
+                    firmware: info.device.firmware,
+                    boot: info.device.boot,
+                    app: info.device.app,
+                    captured_at: info.device.captured_at,
+                },
+                presets: info
+                    .presets
+                    .into_iter()
+                    .map(|preset| FactoryPresetSummary {
+                        bank: preset.bank,
+                        preset: preset.preset,
+                        name: preset.name,
+                    })
+                    .collect(),
+                writes_verified: info.writes_verified,
+            })
+        }
+        ApiRequest::FactoryRestore {
+            bank,
+            preset,
+            allow_destructive,
+        } => service
+            .factory_restore(bank, preset, allow_destructive)
+            .await
+            .map(|result| ApiResponse::FactoryRestore {
+                result: FactoryRestoreResult {
+                    bank: result.bank,
+                    preset: result.preset,
+                    name: result.name,
+                    tone: result.tone,
+                    tone_set: result.tone_set,
+                },
+            }),
         ApiRequest::Disconnect => service.disconnect().await.map(|()| ApiResponse::Ok),
         ApiRequest::Hello { .. } => Err(ServiceError::InvalidArgument(
             "unexpected hello after the handshake".into(),

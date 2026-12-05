@@ -793,6 +793,51 @@ async fn library_requests_work_without_a_guitar() {
 }
 
 #[tokio::test]
+async fn factory_presets_does_not_need_a_guitar() {
+    let daemon = Daemon::spawn();
+    wait_for_socket(&daemon.socket).await;
+    let client = connect_client(&daemon.socket).await;
+
+    match client.call(ApiRequest::FactoryPresets).await.unwrap() {
+        ApiResponse::FactoryPresets {
+            device,
+            presets,
+            writes_verified,
+        } => {
+            assert_eq!(presets.len(), 20);
+            assert!(writes_verified);
+            assert!(!device.model.is_empty());
+            assert_eq!(
+                (presets[0].bank, presets[0].preset, presets[0].name.as_str()),
+                (0, 0, "Dread")
+            );
+            assert_eq!(
+                (
+                    presets[19].bank,
+                    presets[19].preset,
+                    presets[19].name.as_str()
+                ),
+                (3, 4, "Pad")
+            );
+        }
+        other => panic!("unexpected factory presets response: {other:?}"),
+    }
+
+    match client
+        .call(ApiRequest::FactoryRestore {
+            bank: 0,
+            preset: 0,
+            allow_destructive: false,
+        })
+        .await
+        .unwrap_err()
+    {
+        ClientError::Api(error) => assert_eq!(error.code, ApiErrorCode::ConfirmationRequired),
+        other => panic!("unexpected factory restore error: {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn library_editor_requests_work_without_a_guitar() {
     let daemon = Daemon::spawn_nexg2();
     wait_for_socket(&daemon.socket).await;

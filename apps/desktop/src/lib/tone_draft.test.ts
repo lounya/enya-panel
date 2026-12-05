@@ -8,7 +8,9 @@ import {
   fxParamApplicable,
   invalidToneFields,
   isToneDirty,
+  parseRangeInput,
   setTonePath,
+  sliderOutOfRange,
 } from "./tone_draft";
 
 function tone(): ToneState {
@@ -104,5 +106,17 @@ describe("tone draft helpers", () => {
     expect(invalidToneFields(capabilities, draft)).toEqual([
       { path: "tone.dist.gain", capabilityId: "tone.effects.dist.gain", reason: "range" },
     ]);
+  });
+
+  it("treats 175 as out of range for a 0..100 slider", () => {
+    expect(sliderOutOfRange({ min: 0, max: 100 }, 175)).toBe(true);
+    expect(sliderOutOfRange({ min: 0, max: 100 }, 100)).toBe(false);
+  });
+
+  it("accepts only integer values inside the slider range", () => {
+    expect(parseRangeInput("175", 0, 100)).toBeNull();
+    expect(parseRangeInput("100", 0, 100)).toBe(100);
+    expect(parseRangeInput("", 0, 100)).toBeNull();
+    expect(parseRangeInput("50.5", 0, 100)).toBeNull();
   });
 });

@@ -42,6 +42,29 @@ export function isToneDirty(initial: ToneState, draft: ToneState): boolean {
   return JSON.stringify(initial) !== JSON.stringify(draft);
 }
 
+export function sliderOutOfRange(
+  kind: { min: number; max: number },
+  value: number | null,
+): boolean {
+  return value !== null && (value < kind.min || value > kind.max);
+}
+
+export function parseRangeInput(
+  raw: string,
+  min: number,
+  max: number,
+): number | null {
+  const text = raw.trim();
+  if (!/^-?\d+$/.test(text)) {
+    return null;
+  }
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    return null;
+  }
+  return value;
+}
+
 export function controlValueForTone(
   kind: CapabilityKind,
   value: CapabilityValue,

@@ -63,6 +63,9 @@ struct Inner {
     fail_connect: bool,
     fail_disconnect: bool,
     device_name: String,
+    boot_version: String,
+    app_version: String,
+    device_version: String,
     mixer_payload: Vec<u8>,
     console_mode_payload: Vec<u8>,
     tone_set_payload: Vec<u8>,
@@ -103,6 +106,8 @@ struct Inner {
     write_calls: usize,
     queued_console_modes: Vec<Vec<u8>>,
     tone_set_after_reads: Option<(usize, Vec<u8>)>,
+    tone_set_after_write: Vec<(u16, Vec<u8>)>,
+    tone_payload_after_write: Vec<(u16, u16, Vec<u8>)>,
     tone_set_reads: usize,
     response_disconnect: ResponseDisconnect,
     ignore_tone_set_writes: bool,
@@ -130,6 +135,9 @@ impl Inner {
             fail_connect: false,
             fail_disconnect: false,
             device_name: device_name.to_string(),
+            boot_version: "1.0.0".to_string(),
+            app_version: "4.3.1".to_string(),
+            device_version: "1.0.0".to_string(),
             mixer_payload: DEFAULT_MIXER.to_vec(),
             console_mode_payload: vec![0, 0, 0, 90],
             tone_set_payload: DEFAULT_TONE_SET.to_vec(),
@@ -170,6 +178,8 @@ impl Inner {
             write_calls: 0,
             queued_console_modes: Vec::new(),
             tone_set_after_reads: None,
+            tone_set_after_write: Vec::new(),
+            tone_payload_after_write: Vec::new(),
             tone_set_reads: 0,
             response_disconnect: ResponseDisconnect::None,
             ignore_tone_set_writes: false,
@@ -188,6 +198,7 @@ impl Inner {
     }
 }
 
+#[derive(Clone)]
 pub struct CannedTransport {
     inner: Arc<Mutex<Inner>>,
     events: broadcast::Sender<BleEvent>,
@@ -221,6 +232,35 @@ impl CannedTransport {
         let transport = Self::with_identity("ENYA_NEXG_SE");
         transport.inner.lock().unwrap().global_payload = vec![0x08, 0x3c, 0x1e, 0x00, 0x01, 0x02];
         transport
+    }
+
+    pub fn nexg_se_factory() -> Self {
+        let transport = Self::with_device_name(
+            vec![(
+                NEXG_SE_DEVICE_ID.to_string(),
+                Some(NEXG_SE_BLE_NAME.to_string()),
+            )],
+            "ENYA_NEXG_SE",
+        );
+        {
+            let mut inner = transport.inner.lock().unwrap();
+            inner.boot_version = "V1.0.0".to_string();
+            inner.app_version = "V1.0.4".to_string();
+            inner.device_version = "V0.0.5".to_string();
+        }
+        transport
+    }
+
+    pub fn with_device_version(self, version: &str) -> Self {
+        self.inner.lock().unwrap().device_version = version.to_string();
+        self
+    }
+
+    // Keeps the advertised devices so the profile still resolves, while the
+    // version reply carries a different name for the device gate.
+    pub fn with_version_name(self, name: &str) -> Self {
+        self.inner.lock().unwrap().device_name = name.to_string();
+        self
     }
 
     pub fn with_identity(device_name: &str) -> Self {
@@ -433,6 +473,27 @@ impl CannedTransport {
         let mut inner = self.inner.lock().unwrap();
         inner.tone_set_reads = 0;
         inner.tone_set_after_reads = Some((reads, payload));
+    }
+
+    pub fn set_tone_set_payload_after_write(&self, opcode: u16, payload: Vec<u8>) {
+        self.inner
+            .lock()
+            .unwrap()
+            .tone_set_after_write
+            .push((opcode, payload));
+    }
+
+    pub fn set_tone_payload_after_write(
+        &self,
+        write_opcode: u16,
+        read_opcode: u16,
+        payload: Vec<u8>,
+    ) {
+        self.inner.lock().unwrap().tone_payload_after_write.push((
+            write_opcode,
+            read_opcode,
+            payload,
+        ));
     }
 
     pub fn set_tone_name(&self, bank: u8, preset: u8, name: &str) {
@@ -860,6 +921,7 @@ fn response_for(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u
     let count = *count;
     inner.response_disconnect = ResponseDisconnect::None;
     let response = build_response(inner, opcode, payload);
+    apply_write_hooks(inner, opcode);
     if let Some(index) = inner
         .drop_responses
         .iter()
@@ -894,6 +956,25 @@ fn response_for(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u
     response
 }
 
+fn apply_write_hooks(inner: &mut Inner, opcode: u16) {
+    if let Some(index) = inner
+        .tone_set_after_write
+        .iter()
+        .position(|(write, _)| *write == opcode)
+    {
+        let (_, payload) = inner.tone_set_after_write.remove(index);
+        inner.tone_set_payload = payload;
+    }
+    if let Some(index) = inner
+        .tone_payload_after_write
+        .iter()
+        .position(|(write, _, _)| *write == opcode)
+    {
+        let (_, read, payload) = inner.tone_payload_after_write.remove(index);
+        inner.tone_payloads.insert(read, payload);
+    }
+}
+
 fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec<u8>, Duration)> {
     let delay = inner.response_delay;
     if let Some(index) = inner
@@ -905,10 +986,7 @@ fn build_response(inner: &mut Inner, opcode: u16, payload: &[u8]) -> Option<(Vec
         return echo_response(opcode, payload, delay);
     }
     match opcode {
-        0x0000 => Some((
-            build_frame(0x2000, &version_payload(&inner.device_name)),
-            delay,
-        )),
+        0x0000 => Some((build_frame(0x2000, &version_payload(inner)), delay)),
         0x1004 => {
             if inner.reset_active_reads_on_next {
                 inner.reset_active_reads_on_next = false;
@@ -1153,12 +1231,12 @@ fn tone_name_payload(inner: &Inner, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn version_payload(device_name: &str) -> Vec<u8> {
+fn version_payload(inner: &Inner) -> Vec<u8> {
     let mut out = Vec::with_capacity(55);
-    out.extend_from_slice(&fixed_text(device_name, 32));
-    out.extend_from_slice(&fixed_text("1.0.0", 7));
-    out.extend_from_slice(&fixed_text("4.3.1", 7));
-    out.extend_from_slice(&fixed_text("1.0.0", 7));
+    out.extend_from_slice(&fixed_text(&inner.device_name, 32));
+    out.extend_from_slice(&fixed_text(&inner.boot_version, 7));
+    out.extend_from_slice(&fixed_text(&inner.app_version, 7));
+    out.extend_from_slice(&fixed_text(&inner.device_version, 7));
     out.extend_from_slice(&fixed_text("AP", 2));
     out
 }
