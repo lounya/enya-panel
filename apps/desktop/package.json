@@ -1,7 +1,7 @@
 {
   "name": "enya-panel",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "generate": "cargo run --manifest-path ../../Cargo.toml -p enya-client --bin export_bindings && paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --emit-ts-declarations",

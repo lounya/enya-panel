@@ -1,7 +1,7 @@
 %{!?build_release:%define build_release 1}
 
 Name:           enya-panel
-Version:        0.1.0
+Version:        0.2.0
 Release:        %{build_release}%{?dist}
 Summary:        Desktop panel and daemon for Enya guitars
 License:        MIT
@@ -49,5 +49,7 @@ done
 %license %{_licensedir}/enya-panel/LICENSE
 
 %changelog
+* Sat Dec 05 2026 lounya - 0.2.0-%{build_release}
+- Factory presets panel, CLI, and hardware-verified NEXG SE profile
 * Tue Dec 01 2026 lounya - 0.1.0-%{build_release}
 - Initial package
