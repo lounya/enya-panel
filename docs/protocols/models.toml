@@ -9,7 +9,7 @@ notify_uuid = "0000ab0d-0000-1000-8000-00805f9b34fb"
 chunk_size = 20
 origin = "c3981g"
 capability_set = "nexg2_stage2"
-hardware_verified = false
+hardware_verified = true
 
 [profiles.firmware]
 min = "0.0.0"
